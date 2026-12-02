@@ -2,9 +2,9 @@
 
 A very simple, clean editor for video scripts: open a Markdown script, edit it, and it saves itself; the person's own agent (over MCP) answers asks on selected text, plans B-roll and works on the script with them.
 What it does, feature by feature: `docs/features.md`; Lex's dated choices there stand until he changes them. Add to it when a step changes what the person sees.
-What things are called: `docs/words.md`. Use those words in code, screens, docs and messages to Lex, and add a word there when a step brings in a new thing a person sees.
+What things are called: `docs/words.md`. Use those words in screens, docs and messages to Lex; in code keep the `code:` name the list gives where there is one, and use the list's word for new names. Add a word there when a step brings in a new thing a person sees.
 
-Owner: Lex (non-technical; explain in plain words). The approved mock-up and the plan are kept outside this repository; this file, `docs/features.md`, `docs/data-shape.md` and the code are the reference here; build steps are in `docs/build/`.
+Owner: Lex (non-technical; explain in plain words). The approved mock-up and the plan are kept outside this repository; this file, `docs/features.md`, `docs/words.md`, `docs/data-shape.md` and the code are the reference here; build steps are in `docs/build/`.
 
 ## Rules
 
