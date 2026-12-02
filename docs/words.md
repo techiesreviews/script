@@ -11,7 +11,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **section** — a part of the script that starts with a `##` section title. A numbered section title (`## 1 · Hook (0:00–0:40)`) means its words are spoken. *Not:* chapter, segment, block. `code:` `heading`.
 - **front matter** — the lines before the first section; the editor folds them away.
 - **spoken words** — the words Lex says out loud. *Not:* copy, content, text body.
-- **reminder** — a short bracketed line that is not spoken, such as `[SILENT: ]`. *Not:* stage direction. `code:` `note`. Open for Lex: the `/` menu calls one kind "Silent note"; keep that name until he picks reminder or note.
+- **note** — a short bracketed line that is not spoken, such as `[SILENT: ]`. *Not:* reminder, stage direction. `code:` `note`. The `/` menu calls one kind "Silent note" (Lex picked "note", 2026-12-02).
 - **`/` menu** — the parts offered when you type `/` at the start of a line or after a space ("Type / for parts"): Hook, Intro, Problem, Point, Demo, Recap, Call to action, Close, Section, On screen, Silent note, B-roll (spoken lines only), Divider. `code:` `PARTS`.
 - **bold words** — words marked with **B** or Ctrl/Cmd+B; they show orange and bold, like the prompter. *Not:* highlight, emphasis. `code:` `cue`, `**words**`; the agent's tools say cue too. Say "bold words" to Lex: in his prompter work a cue is a short speaking line (below).
 - **link** — words with an address, shown as their words; the prompter opens it as it is read.
