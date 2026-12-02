@@ -12,7 +12,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **front matter** — the lines before the first section; the editor folds them away.
 - **spoken words** — the words Lex says out loud. *Not:* copy, content, text body.
 - **reminder** — a short bracketed line that is not spoken, such as `[SILENT: ]`. *Not:* stage direction. `code:` `note`. Open for Lex: the `/` menu calls one kind "Silent note"; keep that name until he picks reminder or note.
-- **`/` menu** — the parts offered when you type `/` at the start of a line ("Type / for parts"): Hook, Intro, Problem, Point, Demo, Recap, Call to action, Close, Section, On screen, Silent note, B-roll, Divider. `code:` `PARTS`.
+- **`/` menu** — the parts offered when you type `/` at the start of a line or after a space ("Type / for parts"): Hook, Intro, Problem, Point, Demo, Recap, Call to action, Close, Section, On screen, Silent note, B-roll (spoken lines only), Divider. `code:` `PARTS`.
 - **bold words** — words marked with **B** or Ctrl/Cmd+B; they show orange and bold, like the prompter. *Not:* highlight, emphasis. `code:` `cue`, `**words**`; the agent's tools say cue too. Say "bold words" to Lex: in his prompter work a cue is a short speaking line (below).
 - **link** — words with an address, shown as their words; the prompter opens it as it is read.
 - **WordPress Dashboard** — what a script says in WordPress land (Lex, 2026-10-30, rule 13 of his script rules). *Not:* back end, backend, admin.
@@ -20,7 +20,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 ## Saving and opening
 
 - **saves itself** — every change goes to the file on its own. There is no Save button and no "Saved" time.
-- **orange dot / Not saved / Saving…** — the save state beside the file name: unsaved changes, a failed save, a save asked for with Ctrl/Cmd+S (saves the editor makes on its own show nothing).
+- **orange dot / Not saved / Saving…** — the save state beside the file name: unsaved changes, a failed save, a save the person asked for (Ctrl/Cmd+S, Save mine, Allow saving, Markdown file; saves the editor makes on its own show nothing).
 - **browser script** — a new script kept in the browser until it is moved to a file with Export → Markdown file. *Not:* local draft, cache.
 - **file name's menu** — the menu of recent scripts under the file name. *Not:* tabs, sidebar. `code:` switcher (older lines in `docs/features.md` say switcher too).
 - **"The file changed on disk"** — the question shown when another program or tab changed the file: Save mine, or Open that version.
