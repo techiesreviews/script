@@ -7,5 +7,5 @@ Status: accepted (Lex, 2026-10-28, plan decision B; `docs/build/step-f-straight-
 ## Consequences
 
 - An answer is refused if the asked words changed before it arrived, so it never lands on the wrong words.
-- Notes, whole-script "Sounds like me" marks and B-roll shots are not script text and keep their own Keep / Undo.
+- Notes stay beside the text until closed with ✕; "Sounds like me" marks stay suggestions until "Use this"; B-roll shots and sketches keep their own Keep / Undo.
 - In a shared script the change lands in the host's script under the agent's name, so the host's own Undo never takes it back.

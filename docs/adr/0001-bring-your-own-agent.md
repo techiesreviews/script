@@ -6,6 +6,6 @@ Status: accepted (Lex, 2026-10-28, plan decision A; `docs/build/handoff.md`, "Le
 
 ## Consequences
 
-- Every AI feature is built as an ask that waits for the person's agent to take and answer it; nothing happens while no agent is connected.
+- Every AI feature is done by the person's agent: asks wait for it to take and answer them, and its tools act only when it calls them; nothing happens while no agent is connected.
 - The agent's name and logo, not the editor's, sit on its changes and its caret.
 - The server stays on the Cloudflare free plan: it relays asks and answers and does no AI work.
