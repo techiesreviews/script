@@ -11,7 +11,7 @@ One video's or livestream's words, kept as a plain Markdown file that belongs to
 _Avoid_: document, draft, file (when talking to Lex)
 
 **Title**:
-The script's first line, its name; while a script is kept in the browser, its file name follows the title.
+The script's first `#` line, its name; while a script is kept in the browser, its file name follows the title.
 
 **Section**:
 A part of the script that starts at a section title; a numbered section title means its words are spoken.
@@ -179,9 +179,9 @@ _Avoid_: cursor (in docs)
 ## Example dialogue
 
 > **Builder:** "When a guest asks for something shorter, does the answer go into the guest's file?"
-> **Lex:** "A guest has no file. The ask goes to the host's agent, the answer lands in the host's script as a marked change, and everyone sees it. Only the person who asked, or the host, can undo it."
+> **Writer:** "A guest has no file. The ask goes to the host's agent, the answer lands in the host's script as a marked change, and everyone sees it. Only the person who asked, or the host, can undo it."
 > **Builder:** "So the bold words are the cues?"
-> **Lex:** "No. In the editor they are bold words. A cue is one short line in the prompter file."
+> **Writer:** "No. In the editor they are bold words. A cue is one short line in the prompter file."
 
 ## Flagged ambiguities
 
