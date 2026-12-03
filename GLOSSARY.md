@@ -10,12 +10,15 @@ The script editor (script.techies.tools) is where a video or livestream script i
 One video's or livestream's words, kept as a plain Markdown file that belongs to the person.
 _Avoid_: document, draft, file (when talking to Lex)
 
+**Title**:
+The script's first line, its name; while a script is kept in the browser, its file name follows the title.
+
 **Section**:
 A part of the script that starts at a section title; a numbered section title means its words are spoken.
 _Avoid_: chapter, segment, block
 
 **Front matter**:
-Everything before the first section: planning lines that are never spoken.
+Everything between the title and the first section: planning lines that are never spoken.
 _Avoid_: header, intro (the intro is a spoken part)
 
 **Spoken words**:
@@ -48,7 +51,7 @@ Words the editor keeps in the browser while a save is pending or has failed, so 
 _Avoid_: backup, autosave
 
 **Script's own key**:
-The identity a script keeps for its safety-net copy and its B-roll link, so two scripts with the same file name never mix.
+The identity a script keeps for its safety-net copy, its B-roll link and list, and its Check flags, so two scripts with the same file name never mix.
 _Avoid_: file name (as identity)
 
 **Recent scripts**:
@@ -70,11 +73,11 @@ A ready-made ask, such as Shorter, Simpler or Sound like me.
 _Avoid_: preset, action button
 
 **Answer**:
-What the agent sends back for an ask: new words, added words, a note beside the text, voice marks or links.
+What the agent sends back for an ask: new words, added words, a note beside the text, voice marks or links; for B-roll asks, shots and sketches.
 _Avoid_: response, completion
 
 **Marked change**:
-The agent's new words, put straight into the script and lightly marked until they are seen or an hour has passed; Undo on the agent's name tag takes them back.
+The agent's new words, put straight into the script and lightly marked until the person scrolls past them, 60 minutes pass, or someone edits inside them; Undo on the agent's name tag takes them back.
 _Avoid_: diff, suggestion, tracked change
 
 **Name tag**:
@@ -135,7 +138,7 @@ _Avoid_: export file, prompter script
 
 **Cue**:
 One short speaking line in the prompter file or recording notes; not the editor's bold words.
-_Avoid_: using it for bold words in screens or messages
+_Avoid_: bold words (as a meaning of cue)
 
 **Camera script**:
 The spoken words only, as a plain text file.
@@ -169,19 +172,20 @@ _Avoid_: cursor (in docs)
 
 - A **script** has many **sections**; **front matter** comes before the first one.
 - A **script** has at most one **B-roll list**; a **B-roll list** has many **shots**, each over one line of **spoken words** and with at most one **sketch**.
-- An **ask** belongs to one **script**, gets at most one **answer**, and a kept answer of new words becomes a **marked change**.
+- An **ask** belongs to one **script** and gets at most one **answer**; an answer of new or added words goes straight in as a **marked change**, unless the asked words changed first and it is refused.
 - In **Share to edit**, one **host** and up to 20 **guests** edit one **script**; the agent's work always runs through the host.
 - **Export** turns a **script** into a **prompter file** (made of **cues**), a **camera script**, a **B-roll list** and a **storyboard**.
 
 ## Example dialogue
 
-> **Dev:** "When a guest asks for something shorter, does the answer go into the guest's file?"
-> **Domain expert:** "A guest has no file. The ask goes to the host's agent, the answer lands in the host's script as a marked change, and everyone sees it. Only the person who asked, or the host, can undo it."
-> **Dev:** "So the bold words are the cues?"
-> **Domain expert:** "No. In the editor they are bold words. A cue is one short line in the prompter file."
+> **Builder:** "When a guest asks for something shorter, does the answer go into the guest's file?"
+> **Lex:** "A guest has no file. The ask goes to the host's agent, the answer lands in the host's script as a marked change, and everyone sees it. Only the person who asked, or the host, can undo it."
+> **Builder:** "So the bold words are the cues?"
+> **Lex:** "No. In the editor they are bold words. A cue is one short line in the prompter file."
 
 ## Flagged ambiguities
 
 - "Cue" means two things: the code and the agent's tools call bold words "cue", while in recording a cue is one short prompter line. Say **bold words** for the first and **cue** only for the second.
 - "Sound like me" (the command, do this) and "Sounds like me" (the check and its marks) are both meant; they are not a typo to fix.
+- "Draft" in code and build notes is the **safety-net copy**, not a script or a browser script.
 - "Switcher" is the older word for the file name's menu of **recent scripts**; newer docs say file name's menu.
