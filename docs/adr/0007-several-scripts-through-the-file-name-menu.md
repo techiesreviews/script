@@ -7,4 +7,4 @@ Status: accepted (Lex, 2026-11-19, prototype round recorded in the Orbit comment
 ## Consequences
 
 - Each script comes back at its own scroll place and caret.
-- Each script keeps its own safety-net copy and B-roll link by its own key, so two scripts with the same file name never mix (TOOLS-361, `docs/build/step-ae-own-keys.md`).
+- Each script keeps its own safety-net copy, B-roll link and list, and Check flags by its own key, so two scripts with the same file name never mix (TOOLS-361, `docs/build/step-ae-own-keys.md`).
