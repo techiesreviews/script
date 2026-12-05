@@ -67,18 +67,19 @@ test("new-script link: the page reads it at the end of startup and whenever the 
   assert.match(APP.slice(at), /\nopenNewLink\(\);\naddEventListener\("hashchange", openNewLink\);\n/);
 });
 
-// Runs the page's openNewLink with the address, the page state and openScript's answer given.
-function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false, conflict = false, askingToOpen = null }) {
+// Runs the page's openNewLink with the address, the page state and openScript's answer given. `question` is a
+// question on screen (the file changed on disk, or an agent wants to open a script).
+function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false, pendingDraft = null, question = false }) {
   const start = APP.indexOf("\nfunction openNewLink() {") + 1;
   const calls = [];
   const sandbox = {
-    roomLink: room ? {} : null, state: { guest, doc, handle, conflict }, together: sharing ? { sharing: true } : null, isDirty: () => dirty,
-    askingToOpen,
+    roomLink: room ? {} : null, state: { guest, doc, handle, pendingDraft }, together: sharing ? { sharing: true } : null, isDirty: () => dirty,
     parseLink: (h) => (h.startsWith("#room=") ? {} : null), readNewLink, location: { hash, pathname: "/", search: "" },
     history: { replaceState: (_, __, url) => { calls.push(["address", url]); sandbox.location.hash = ""; } },
     // A line with its own button records the button's label and what a click on it does.
     quietLine: (text, action) => calls.push(action ? ["line", text, action[0], action[1]] : ["line", text]),
-    addToQuestion: (text) => calls.push(["question", text]),
+    questionOnScreen: () => question,
+    addToQuestion: (text) => question && calls.push(["question", text]) > 0,
     openHandle: (h) => calls.push(["openHandle", h]),
     openScript: (args) => { calls.push(["open", args.markdown]); return answer; },
   };
@@ -107,6 +108,9 @@ test("new-script link: a refused or failed open says so, with what the person ca
     ["line", "Couldn't open the new script. Save the script open now first (Ctrl/Cmd+S), then send it again."]);
   assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, sharing: true })).at(-1),
     ["line", "Couldn't open the new script. Stop sharing first, then send it again."]);
+  // Unsaved changes waiting for Restore or Discard: the line keeps those buttons (quietLine) and says to choose.
+  assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, pendingDraft: {} })).at(-1),
+    ["line", "Couldn't open the new script. Choose Restore or Discard first, then send it again."]);
 });
 
 test("new-script link: a script kept out of sight because another opened meanwhile is named in one line that opens it", async () => {
@@ -124,37 +128,101 @@ test("new-script link: a script kept out of sight because another opened meanwhi
 test("new-script link: a question on screen stays there, and the link's words say to answer it first", async () => {
   const words = linkTo("# Hi\n"), refused = Promise.resolve({ error: "agent-worded reason" });
   // The file changed on disk (saving waits for that answer), or an agent wants to open a script (its open waits).
-  for (const question of [{ doc: {}, handle: {}, conflict: true }, { askingToOpen: "notes.md" }, { doc: {}, askingToOpen: "notes.md" }]) {
+  for (const question of [{ doc: {}, handle: {}, question: true }, { question: true }]) {
     const calls = await go({ hash: words, answer: refused, ...question });
     assert.ok(!calls.some(([kind]) => kind === "line"), "no line replaces the question");
     assert.deepEqual(calls.at(-1), ["question", "Couldn't open the new script. Answer the question first, then send it again."]);
-    // A link that can't be read leaves the question on screen too.
+    // A link that can't be read leaves the question on screen too, and so does a kept script's line.
     assert.deepEqual((await go({ hash: "#new=%%%", ...question })).at(-1), ["question", "This link's script can't be read. Send it again."]);
+    const kept = await go({ hash: words, answer: Promise.resolve({ result: "Saved", kept: { name: "hi.md", listed: true, handle: {} } }), ...question });
+    assert.deepEqual(kept.at(-1), ["question", "hi.md is in your recent scripts"]);
+    assert.ok(!kept.some(([kind]) => kind === "line"));
   }
 });
 
-test("new-script link: words added to a question keep it and its buttons, and a second link's words replace the first's", () => {
-  const from = APP.indexOf("\nfunction addToQuestion(");
-  assert.ok(from > 0);
-  const banner = { hidden: false, span: { textContent: "The file changed on disk at 10:42", dataset: {} } };
+// Runs the page's line helpers (lineOnScreen, markQuestion, questionOnScreen, addToQuestion) over a fake banner and
+// start-screen note.
+function questionFixture() {
+  const from = APP.indexOf("\nfunction lineOnScreen(");
+  const to = APP.indexOf("\n}\n", APP.indexOf("\nfunction addToQuestion(")) + 3;
+  assert.ok(from > 0 && to > from);
+  const banner = { hidden: true, span: { textContent: "", dataset: {} } };
   const note = { hidden: true, span: { textContent: "", dataset: {} } };
   const line = (el) => ({ get hidden() { return el.hidden; }, querySelector: () => el.span });
   const sandbox = { $: (sel) => line(sel === "#banner" ? banner : note) };
-  vm.runInContext(APP.slice(from + 1, APP.indexOf("\n}\n", from) + 2), vm.createContext(sandbox));
-  vm.runInContext("addToQuestion('First. Send it again.')", sandbox);
+  vm.runInContext(APP.slice(from + 1, to).replace("const questionOnScreen", "var questionOnScreen"), vm.createContext(sandbox));
+  const run = (code) => vm.runInContext(code, sandbox);
+  // A new line on screen is a new span, as showBanner and emptyNote make one.
+  const show = (el, text) => { [banner.hidden, note.hidden] = [el !== banner, el !== note]; el.span = { textContent: text, dataset: {} }; };
+  return { banner, note, run, show };
+}
+
+test("new-script link: words added to a question keep it and its buttons, and a second link's words replace the first's", () => {
+  const { banner, note, run, show } = questionFixture();
+  show(banner, "The file changed on disk at 10:42");
+  run("markQuestion()");
+  assert.equal(run("questionOnScreen()"), true);
+  assert.equal(run("addToQuestion('First. Send it again.')"), true);
   assert.equal(banner.span.textContent, "The file changed on disk at 10:42 · First. Send it again");
-  vm.runInContext("addToQuestion('Second.')", sandbox);
+  run("addToQuestion('Second.')");
   assert.equal(banner.span.textContent, "The file changed on disk at 10:42 · Second");
   // On the start screen an agent's wants-to-open line is the empty screen's note.
-  [banner.hidden, note.hidden, note.span.textContent] = [true, false, "Claude wants to open notes.md"];
-  vm.runInContext("addToQuestion('Third.')", sandbox);
+  show(note, "Claude wants to open notes.md");
+  run("markQuestion()");
+  run("addToQuestion('Third.')");
   assert.equal(note.span.textContent, "Claude wants to open notes.md · Third");
 });
 
-test("quiet line: with the Restore/Discard choice open, no full stop comes before the waiting part", () => {
+test("new-script link: a line shown over a question is not a question, so the link's own line takes its place", () => {
+  const { banner, run, show } = questionFixture();
+  assert.equal(run("addToQuestion('x')"), false, "nothing on screen");
+  show(banner, "The file changed on disk at 10:42");
+  run("markQuestion()");
+  // "Open that version" hides the question while the file is read again; another line replaces it.
+  show(banner, "Couldn't save hi.md");
+  assert.equal(run("questionOnScreen()"), false);
+  assert.equal(run("addToQuestion('x')"), false);
+  assert.equal(banner.span.textContent, "Couldn't save hi.md");
+});
+
+test("new-script link: both questions are marked when they are shown", () => {
+  const conflict = APP.slice(APP.indexOf("conflict: (at) =>"), APP.indexOf("\n", APP.indexOf("conflict: (at) =>")));
+  assert.match(conflict, /showBanner\(`The file changed on disk at[^\n]*\); markQuestion\(\); \},$/);
+  assert.match(APP, /else emptyNote\(text, \[\["Open", open\], \["Not now", notNow\]\]\);\n  markQuestion\(\);\n  line = lineSeq;/);
+});
+
+// Runs the page's quietLine with the open script and the banner faked.
+function quietFixture({ doc = {}, pendingDraft = null }) {
   const from = APP.indexOf("\nfunction quietLine(");
-  const body = APP.slice(from, APP.indexOf("\n}\n", from));
-  assert.match(body, /\$\{text\.replace\(\/\\\.\$\/, ""\)\} · Unsaved changes are still waiting/);
+  const calls = [];
+  const sandbox = {
+    state: { doc, pendingDraft },
+    showBanner: (text, buttons) => calls.push(["banner", text, buttons]), emptyNote: (text, buttons) => calls.push(["note", text, buttons]),
+    hideBanner: () => calls.push(["hide"]), openFile: () => calls.push(["openFile"]), restoreDraft: () => {}, discardDraft: () => {},
+  };
+  vm.runInContext(APP.slice(from + 1, APP.indexOf("\n}\n", from) + 2), vm.createContext(sandbox));
+  return { calls, run: (code) => vm.runInContext(code, sandbox) };
+}
+
+test("quiet line: with the Restore/Discard choice open it keeps those buttons, with no full stop before the waiting part", () => {
+  const { calls, run } = quietFixture({ pendingDraft: {} });
+  run("quietLine('hi.md is in your recent scripts.', ['Open hi.md', () => {}])");
+  const [kind, text, buttons] = calls.at(-1);
+  assert.deepEqual([kind, text, [...buttons].map(([label]) => label)],
+    ["banner", "hi.md is in your recent scripts · Unsaved changes are still waiting", ["Restore", "Discard", "Open hi.md"]]);
+});
+
+test("quiet line: over an open script its button hides the line, then does what it says", () => {
+  const { calls, run } = quietFixture({});
+  run("quietLine('This link\\'s script can\\'t be read. Send it again.')");
+  const [kind, text, [[label, click]]] = calls.at(-1);
+  assert.deepEqual([kind, text, label], ["banner", "This link's script can't be read. Send it again.", "Open a script"]);
+  click();
+  assert.deepEqual(calls.slice(-2), [["hide"], ["openFile"]]);
+  // On the start screen it is the empty screen's note.
+  const start = quietFixture({ doc: null });
+  start.run("quietLine('x')");
+  assert.equal(start.calls.at(-1)[0], "note");
 });
 
 test("new-script link: a guest's tab, or an address that is also an edit link, ignores it and keeps the address", async () => {

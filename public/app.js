@@ -2993,14 +2993,25 @@ function quietLine(text, [label, fn] = ["Open a script", openFile]) {
   if (state.doc) return showBanner(text, [[label, () => { hideBanner(); fn(); }]]);
   emptyNote(text, [[label, fn]]);
 }
-// Adds words to the question on screen (the file changed on disk, or an agent wants to open a script) without
-// replacing it or its buttons; words added again replace the earlier ones.
+// The words of the line on screen: over the open script, else on the start screen; null when neither shows.
+function lineOnScreen() {
+  for (const sel of ["#banner", "#emptyNote"]) if (!$(sel).hidden) return $(sel).querySelector("span");
+  return null;
+}
+// Marks the line just shown as a question the person still has to answer (the file changed on disk, or an agent
+// wants to open a script). A line shown over it later is a new span, so the mark goes with the question.
+function markQuestion() {
+  const s = lineOnScreen();
+  if (s) s.dataset.question = s.textContent;
+}
+const questionOnScreen = () => lineOnScreen()?.dataset.question != null;
+// Adds words to the question on screen without replacing it or its buttons; words added again replace the earlier
+// ones. False when no question is on screen.
 function addToQuestion(text) {
-  const line = $("#banner").hidden ? $("#emptyNote") : $("#banner");
-  const s = line.querySelector("span");
-  if (!s) return;
-  s.dataset.question ??= s.textContent;
+  const s = lineOnScreen();
+  if (s?.dataset.question == null) return false;
   s.textContent = `${s.dataset.question} · ${text.replace(/\.$/, "")}`;
+  return true;
 }
 // One quiet line on the start screen, with its buttons.
 function emptyNote(text, actions) {
@@ -3047,7 +3058,7 @@ const saving = createSaving({
   clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id) },
   on: {
     status: () => renderSaveState(),
-    conflict: (at) => showBanner(`The file changed on disk at ${clock(at)}`, [["Save mine", () => { hideBanner(); saving.saveMine(); }], ["Open that version", () => reloadFromDisk()]]),
+    conflict: (at) => { showBanner(`The file changed on disk at ${clock(at)}`, [["Save mine", () => { hideBanner(); saving.saveMine(); }], ["Open that version", () => reloadFromDisk()]]); markQuestion(); },
     async written(handle) {
       if ($("#banner").textContent.startsWith("The file changed")) hideBanner();
       await followTitle(handle);
@@ -4406,6 +4417,7 @@ async function openScript(args, by) {
   };
   if (state.doc) showBanner(text, [["Open", open], ["Not now", notNow]]);
   else emptyNote(text, [["Open", open], ["Not now", notNow]]);
+  markQuestion();
   line = lineSeq;
   askingToOpen = r.name;
   return { result: `The browser needs the person's OK to open ${r.name}: an Open button shows in the editor. Call get_script later to see which script is open.` };
@@ -4823,12 +4835,12 @@ function openNewLink() {
   history.replaceState(null, "", location.pathname + location.search);
   // A question the person still has to answer stays on screen, with the link's words added to it: a line would hide
   // it (saving waits for the file-changed answer, an agent's open for its Open or Not now), and until it is answered
-  // every link is refused the same way.
-  const asking = () => !!askingToOpen || !!(state.doc && state.conflict);
-  const say = (text, action) => (asking() ? addToQuestion(text) : quietLine(text, action));
+  // every link is refused the same way. quietLine keeps the Restore/Discard choice itself.
+  const say = (text, action) => addToQuestion(text) || quietLine(text, action);
   if (link.error) return say(link.error);
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
-  const failed = () => say(`Couldn't open the new script. ${asking() ? "Answer the question first, then send it again."
+  const failed = () => say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
+    : state.doc && state.pendingDraft ? "Choose Restore or Discard first, then send it again."
     : together?.sharing ? "Stop sharing first, then send it again."
     : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
   openScript({ markdown: link.markdown }).then((r) => {
