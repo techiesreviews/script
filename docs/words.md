@@ -23,6 +23,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **orange dot / Not saved / Saving…** — the save state beside the file name: unsaved changes, a failed save, a save the person asked for (Ctrl/Cmd+S, Save mine, Allow saving, Markdown file; saves the editor makes on its own show nothing).
 - **browser script** — a new script kept in the browser until it is moved to a file with Export → Markdown file. *Not:* local draft, cache.
 - **file name's menu** — the menu of recent scripts under the file name. *Not:* tabs, sidebar. `code:` switcher (older lines in `docs/features.md` say switcher too).
+- **new-script link** — a link with a script's words after `#new=`; opening it makes a new browser script with those words. *Not:* import link, share link.
 - **"The file changed on disk"** — the question shown when another program or tab changed the file: Save mine, or Open that version.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
 

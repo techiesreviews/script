@@ -2985,12 +2985,22 @@ async function openOne(handle, was) {
 function openProblem(name) {
   quietLine(`Couldn't open ${name}`);
 }
-// One quiet line where the person is looking: over the open script, else on the start screen.
-function quietLine(text) {
+// One quiet line where the person is looking: over the open script, else on the start screen. Its one button is
+// "Open a script" unless the line brings its own ([label, fn]).
+function quietLine(text, [label, fn] = ["Open a script", openFile]) {
   // While the Restore/Discard choice is open, keep it: the script stays locked until the person chooses.
-  if (state.doc && state.pendingDraft) return showBanner(`${text} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], ["Open a script", openFile]]);
-  if (state.doc) return showBanner(text, [["Open a script", () => { hideBanner(); openFile(); }]]);
-  emptyNote(text, [["Open a script", openFile]]);
+  if (state.doc && state.pendingDraft) return showBanner(`${text.replace(/\.$/, "")} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], [label, fn]]);
+  if (state.doc) return showBanner(text, [[label, () => { hideBanner(); fn(); }]]);
+  emptyNote(text, [[label, fn]]);
+}
+// Adds words to the question on screen (the file changed on disk, or an agent wants to open a script) without
+// replacing it or its buttons; words added again replace the earlier ones.
+function addToQuestion(text) {
+  const line = $("#banner").hidden ? $("#emptyNote") : $("#banner");
+  const s = line.querySelector("span");
+  if (!s) return;
+  s.dataset.question ??= s.textContent;
+  s.textContent = `${s.dataset.question} · ${text.replace(/\.$/, "")}`;
 }
 // One quiet line on the start screen, with its buttons.
 function emptyNote(text, actions) {
@@ -4338,8 +4348,8 @@ async function openScript(args, by) {
       // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
       const listed = await remember(made.handle, true).then(() => true, () => false);
       const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
-      // `kept` is for the new-script link's own line; the relay passes only result and error to the agent.
-      return { result: `Saved as ${name} in the person's browser, not opened: another script opened meanwhile. ${where}`, kept: { name, listed } };
+      // `kept` is for the new-script link's own line and its Open button; the relay passes only result and error to the agent.
+      return { result: `Saved as ${name} in the person's browser, not opened: another script opened meanwhile. ${where}`, kept: { name, listed, handle: made.handle } };
     }
     if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
     if (made) {
@@ -4804,19 +4814,27 @@ renderTop();
 
 // A new-script link (TOOLS-548, the thumbnail canvas's "Send to script editor"): its words open as a new script, the
 // way the agent's new scripts open, and leave the address bar at once, so a reload or a bookmark makes no second copy.
-// Nothing open is replaced. Read at startup and when only the part after "#" changes (a link pasted into an open tab,
-// which does not reload the page); never in a guest's tab.
+// No script's words are changed; pasted into an open tab, it takes that script's place as an agent's new script does.
+// Read at startup and when only the part after "#" changes (a link pasted into an open tab, which does not reload the
+// page); never in a guest's tab.
 function openNewLink() {
   const link = roomLink || state.guest || parseLink(location.hash) ? null : readNewLink(location.hash);
   if (!link) return;
   history.replaceState(null, "", location.pathname + location.search);
-  if (link.error) return quietLine(link.error);
+  // A question the person still has to answer stays on screen, with the link's words added to it: a line would hide
+  // it (saving waits for the file-changed answer, an agent's open for its Open or Not now), and until it is answered
+  // every link is refused the same way.
+  const asking = () => !!askingToOpen || !!(state.doc && state.conflict);
+  const say = (text, action) => (asking() ? addToQuestion(text) : quietLine(text, action));
+  if (link.error) return say(link.error);
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
-  const failed = () => quietLine(`Couldn't open the new script. ${together?.sharing ? "Stop sharing first, then send it again."
+  const failed = () => say(`Couldn't open the new script. ${asking() ? "Answer the question first, then send it again."
+    : together?.sharing ? "Stop sharing first, then send it again."
     : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
   openScript({ markdown: link.markdown }).then((r) => {
     if (r.error) failed();
-    else if (r.kept) quietLine(r.kept.listed ? `${r.kept.name} is in your recent scripts` : `${r.kept.name} is saved in this browser, but your recent scripts couldn't list it`);
+    else if (r.kept) say(r.kept.listed ? `${r.kept.name} is in your recent scripts` : `${r.kept.name} is saved in this browser, but your recent scripts couldn't list it`,
+      [`Open ${r.kept.name}`, () => openHandle(r.kept.handle)]);
   }, failed);
 }
 openNewLink();
