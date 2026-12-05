@@ -4839,7 +4839,10 @@ function openNewLink() {
   const say = (text, action) => addToQuestion(text) || quietLine(text, action);
   if (link.error) return say(link.error);
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
+  // The file-changed answer can still be owed with no question on screen ("Open that version" found no file); Ctrl/Cmd+S
+  // asks it again.
   const failed = () => say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
+    : state.doc && state.conflict ? "The file changed on disk: save the script (Ctrl/Cmd+S) or open another, then send it again."
     : state.doc && state.pendingDraft ? "Choose Restore or Discard first, then send it again."
     : together?.sharing ? "Stop sharing first, then send it again."
     : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
