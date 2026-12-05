@@ -22,13 +22,15 @@ function decode(value) {
   }
 }
 
-/** The link that opens `markdown` as a new script on the editor at `origin`. */
+/** The link that opens `markdown` as a new script on the editor at `origin`: the reference for other tools that make
+ *  one (the thumbnail canvas builds the same link). */
 export const makeNewLink = (origin, markdown) => `${String(origin).replace(/\/+$/, "")}/#new=${encode(markdown)}`;
 
 /** A new-script link's words ({ markdown }), what is wrong with it ({ error }), or null when the address is not one. */
 export function readNewLink(hash) {
   const p = new URLSearchParams(String(hash ?? "").replace(/^#/, ""));
   if (!p.has("new")) return null;
+  if (!p.get("new")) return { error: "This link has no script in it." };
   const markdown = decode(p.get("new"));
   if (markdown == null) return { error: "This link's script can't be read. Send it again." };
   if (!markdown.trim()) return { error: "This link has no script in it." };
