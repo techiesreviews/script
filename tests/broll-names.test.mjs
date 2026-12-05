@@ -145,7 +145,7 @@ test("new script from words: a script the person opens during the wait stays ope
   assert.deepEqual(f.loaded, [], "nothing replaced the person's script");
   assert.equal(f.run("remembered.join()"), "from-the-canvas.md");
   assert.match(kept.result, /not opened.*It is in their recent scripts\.$/);
-  assert.equal(JSON.stringify(kept.kept), '{"name":"from-the-canvas.md","listed":true}', "the link's own line names it");
+  assert.equal(JSON.stringify(kept.kept), '{"name":"from-the-canvas.md","listed":true,"handle":{"name":"from-the-canvas.md"}}', "the link's own line names it");
   // The recent scripts are its only way back, so a failure there is named, not swallowed.
   f.run("remember = async () => { throw new Error('history refused'); };");
   assert.match((await f.run("openScript({ markdown: '# From the canvas\\n' })")).result, /not opened.*couldn't list it\.$/);
