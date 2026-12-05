@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { makeNewLink, readNewLink } from "../public/new-link.js";
 import { parseLink } from "../public/together/link.js";
 import { SCRIPT_LIMITS } from "../public/doc.js";
@@ -56,19 +57,75 @@ test("new-script link: a guest's edit link wins, because the page reads the new-
   assert.deepEqual(readNewLink(both), { markdown: "# Hi\n" });
 });
 
-test("new-script link: the page opens it as a new script, clears the address, and never in a guest's tab", () => {
-  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.match(app, /import \{ readNewLink \} from "\.\/new-link\.js";/);
-  const at = app.indexOf("const newLink = ");
-  assert.ok(at > 0, "the page reads the link");
-  const part = app.slice(at);
-  assert.match(part, /roomLink \? null : readNewLink\(location\.hash\)/);
-  assert.match(part, /history\.replaceState\(/, "the words leave the address bar, so a reload makes no second copy");
-  assert.match(part, /openScript\(\{ markdown: newLink\.markdown \}/, "opened the way the agent's new scripts are");
-  assert.match(part, /if \(newLink\.error\) emptyNote\(newLink\.error, /, "a bad link shows on the start screen");
-  assert.match(part, /\.then\(\(r\) => \{ if \(r\.error\) failed\(\); \}, failed\)/, "a refused or failed open says so too");
-  // Read after everything openScript needs is set up.
-  assert.ok(at > app.indexOf("window.__scriptEditor = {"), "it runs at the end of startup");
+const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+
+test("new-script link: the page reads it at the end of startup and whenever the part after # changes", () => {
+  assert.match(APP, /import \{ readNewLink \} from "\.\/new-link\.js";/);
+  const at = APP.indexOf("\nfunction openNewLink() {");
+  assert.ok(at > APP.indexOf("window.__scriptEditor = {"), "read after everything openScript needs is set up");
+  // A link pasted into a tab already open changes only the part after "#", which does not reload the page.
+  assert.match(APP.slice(at), /\nopenNewLink\(\);\naddEventListener\("hashchange", openNewLink\);\n/);
+});
+
+// Runs the page's openNewLink with the address, the page state and openScript's answer given.
+function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false }) {
+  const start = APP.indexOf("\nfunction openNewLink() {") + 1;
+  const calls = [];
+  const sandbox = {
+    roomLink: room ? {} : null, state: { guest, doc, handle }, together: sharing ? { sharing: true } : null, isDirty: () => dirty,
+    parseLink: (h) => (h.startsWith("#room=") ? {} : null), readNewLink, location: { hash, pathname: "/", search: "" },
+    history: { replaceState: (_, __, url) => { calls.push(["address", url]); sandbox.location.hash = ""; } },
+    quietLine: (text) => calls.push(["line", text]),
+    openScript: (args) => { calls.push(["open", args.markdown]); return answer; },
+  };
+  vm.runInContext(APP.slice(start, APP.indexOf("\n}\n", start) + 2), vm.createContext(sandbox));
+  vm.runInContext("openNewLink()", sandbox);
+  return calls;
+}
+const go = async (opts) => {
+  const calls = linkFixture(opts);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return calls;
+};
+const linkTo = (markdown) => "#new=" + Buffer.from(markdown).toString("base64url");
+
+test("new-script link: the words leave the address first, then open as a new script; a bad link says why", async () => {
+  assert.deepEqual(await go({ hash: linkTo("# Hi\n"), answer: Promise.resolve({ result: "Opened" }) }), [["address", "/"], ["open", "# Hi\n"]]);
+  assert.deepEqual(await go({ hash: "#new=%%%" }), [["address", "/"], ["line", "This link's script can't be read. Send it again."]]);
+  assert.deepEqual(await go({ hash: "" }), [], "an ordinary address is left alone");
+});
+
+test("new-script link: a refused or failed open says so, with what the person can do about it", async () => {
+  const words = linkTo("# Hi\n"), refused = Promise.resolve({ error: "agent-worded reason" });
+  assert.deepEqual((await go({ hash: words, answer: refused })).at(-1), ["line", "Couldn't open the new script. Send it again."]);
+  assert.deepEqual((await go({ hash: words, answer: Promise.reject(new Error("x")) })).at(-1), ["line", "Couldn't open the new script. Send it again."]);
+  assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, dirty: true })).at(-1),
+    ["line", "Couldn't open the new script. Save the script open now first (Ctrl/Cmd+S), then send it again."]);
+  assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, sharing: true })).at(-1),
+    ["line", "Couldn't open the new script. Stop sharing first, then send it again."]);
+});
+
+test("new-script link: a script kept out of sight because another opened meanwhile is named in one line", async () => {
+  const words = linkTo("# Hi\n");
+  assert.deepEqual((await go({ hash: words, answer: Promise.resolve({ result: "Saved", kept: { name: "hi.md", listed: true } }) })).at(-1),
+    ["line", "hi.md is in your recent scripts"]);
+  assert.deepEqual((await go({ hash: words, answer: Promise.resolve({ result: "Saved", kept: { name: "hi.md", listed: false } }) })).at(-1),
+    ["line", "hi.md is saved in this browser, but your recent scripts couldn't list it"]);
+});
+
+test("new-script link: a guest's tab, or an address that is also an edit link, ignores it and keeps the address", async () => {
+  const words = linkTo("# Hi\n");
+  assert.deepEqual(await go({ hash: words, guest: true }), []);
+  assert.deepEqual(await go({ hash: words, room: true }), []);
+  assert.deepEqual(await go({ hash: "#room=abcdefghijklmnopqrstuv&k=" + "a".repeat(43) + "&" + words.slice(1) }), []);
+});
+
+test("new script from words: the open counter is wired into loadText", () => {
+  // Both "meanwhile" checks rely on it; the vm tests replace openedNow, so this checks the real one.
+  const from = APP.indexOf("\nfunction loadText(");
+  assert.ok(from > 0);
+  assert.match(APP.slice(from, APP.indexOf("\n}\n", from)), /\n  opens\+\+;\n/);
+  assert.match(APP, /\nconst openedNow = \(\) => opens;\n/);
 });
 
 test("new script from words: a script the person opened meanwhile is never replaced", () => {

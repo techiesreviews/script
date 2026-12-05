@@ -145,6 +145,7 @@ test("new script from words: a script the person opens during the wait stays ope
   assert.deepEqual(f.loaded, [], "nothing replaced the person's script");
   assert.equal(f.run("remembered.join()"), "from-the-canvas.md");
   assert.match(kept.result, /not opened.*It is in their recent scripts\.$/);
+  assert.equal(JSON.stringify(kept.kept), '{"name":"from-the-canvas.md","listed":true}', "the link's own line names it");
   // The recent scripts are its only way back, so a failure there is named, not swallowed.
   f.run("remember = async () => { throw new Error('history refused'); };");
   assert.match((await f.run("openScript({ markdown: '# From the canvas\\n' })")).result, /not opened.*couldn't list it\.$/);
@@ -152,7 +153,7 @@ test("new script from words: a script the person opens during the wait stays ope
   // Without a browser copy the words would only live in the tab: it is refused instead, and nothing opens.
   f.run("createBrowserScript = async () => { opened++; throw new Error('no storage'); };");
   const refused = await f.run("openScript({ markdown: '# From the canvas\\n' })");
-  assert.match(refused.error, /opened another script meanwhile/);
+  assert.match(refused.error, /^Another script opened meanwhile/);
   assert.deepEqual(f.loaded, []);
   // With nothing opened meanwhile it opens as before.
   f.run("createBrowserScript = async (name) => ({ handle: { name }, modified: 1 });");
