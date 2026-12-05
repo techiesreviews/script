@@ -6,12 +6,14 @@ import * as Links from "./links.js";
 import * as Cues from "./cues.js";
 import * as Span from "./span.js";
 import { createTogether, parseLink, fitAsks, overlappingAsks, guestMayAct } from "./together-adapter.js";
+import { readNewLink } from "./new-link.js";
 import { agentBrand } from "./agent-brand.js";
 import { TOKEN_MAX_AGE_MS as AGENT_MAX_AGE, NO_ASKS } from "./agent-link.js";
 import { listState, settleFolder, folderNote } from "./folder-note.js";
 import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot, phoneDock, popSpot, seenFrom } from "./edit-bar.js";
 import * as Aside from "./aside.js";
 import { createScriptKeys, createHandOver, createInUse } from "./script-keys.js";
+import { createHandleStore } from "./handle-store.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -819,6 +821,9 @@ let replaced = null;
 let lineSeq = 0;
 // The file a "wants to open" line asks about, until the person answers or another line takes its place.
 let askingToOpen = null;
+// Counts the scripts opened in this tab (loadText), so a wait can tell whether another script opened meanwhile.
+let opens = 0;
+const openedNow = () => opens;
 function changed() {
   if (replaced && Doc.serialize(state.doc) !== replaced.text) hideBanner();
   followMarks();
@@ -2590,85 +2595,8 @@ $("#vcUse").addEventListener("click", () => {
 const canPick = "showOpenFilePicker" in window;
 // Scripts saved in the browser (step J): its own private file system, where the browser can write to it.
 const browserSaving = !!navigator.storage?.getDirectory && typeof FileSystemFileHandle === "function" && "createWritable" in FileSystemFileHandle.prototype;
-function idb() {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open("script-editor", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("handles");
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-async function idbGet(k) {
-  try {
-    const db = await idb();
-    return await new Promise((res) => { const q = db.transaction("handles").objectStore("handles").get(k); q.onsuccess = () => res(q.result ?? null); q.onerror = () => res(null); });
-  } catch { return null; }
-}
-// Like idbGet, but a failed read is an error, never "nothing stored" (the files' ids must not be written over, TOOLS-361).
-async function idbRead(k) {
-  const db = await idb();
-  // Nothing stored gives undefined; a link or list removed on purpose is a stored null.
-  return new Promise((res, rej) => { const q = db.transaction("handles").objectStore("handles").get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error || new Error("IndexedDB read failed")); });
-}
-// A failed write is an error (a B-roll list kept in the browser must not vanish silently).
-async function idbPut(k, v) {
-  const db = await idb();
-  await new Promise((res, rej) => {
-    const t = db.transaction("handles", "readwrite");
-    t.objectStore("handles").put(v, k);
-    t.oncomplete = res;
-    t.onerror = t.onabort = () => rej(t.error || new Error("IndexedDB write failed"));
-  });
-}
-// Like idbPut, but only where nothing was ever stored, and looked at and written in one transaction, so no other tab
-// comes in between (the hand-over of old keys, script-keys.js). Gives whether it wrote.
-async function idbFill(k, v) {
-  const db = await idb();
-  return new Promise((res, rej) => {
-    const t = db.transaction("handles", "readwrite"), s = t.objectStore("handles"), q = s.get(k);
-    let wrote = false, failed = null;
-    // A put that throws is kept for the answer: thrown from here it would only reach the window as an error.
-    q.onsuccess = () => { if (q.result !== undefined) return; try { s.put(v, k); wrote = true; } catch (e) { failed = e; t.abort(); } };
-    t.oncomplete = () => res(wrote);
-    t.onerror = t.onabort = () => rej(failed || t.error || new Error("IndexedDB write failed"));
-  });
-}
-// The names that still have a B-roll link stored (a cleared link is stored as null and doesn't count; the demo's
-// unlinked { none: true } does).
-async function idbLinkedNames() {
-  // Storage the browser blocks as a whole (local storage refuses too) never opens: no link or list can be read under
-  // any name there, so none is reserved, as without browser saving (TOOLS-460). Any other failed open may come back
-  // with its lists, and a read that starts and then fails, still refuses.
-  let db;
-  try { db = await idb(); } catch (e) {
-    try { void localStorage.length; } catch { return []; }
-    throw e;
-  }
-  return new Promise((res, rej) => {
-    const out = [], t = db.transaction("handles");
-    const q = t.objectStore("handles").openCursor();
-    q.onsuccess = () => {
-      const c = q.result;
-      if (!c) return;
-      // A B-roll link, or a B-roll list kept in the browser (step K).
-      if (typeof c.key === "string" && c.value != null) {
-        if (c.key.startsWith("broll:")) out.push(c.key.slice(6));
-        else if (c.key.startsWith("brollList:")) out.push(c.key.slice(10));
-      }
-      c.continue();
-    };
-    // Naming needs every reservation. An incomplete read must never free the names it missed (TOOLS-436).
-    q.onerror = () => rej(q.error || new Error("B-roll names could not be checked"));
-    t.onerror = t.onabort = () => rej(t.error || new Error("B-roll names could not be checked"));
-    t.oncomplete = () => res(out);
-  });
-}
-async function idbSet(k, v) {
-  try {
-    await idbPut(k, v);
-    return true;
-  } catch { return false; } // Optional storage stays usable; callers can check whether it was kept.
-}
+// File handles, B-roll links and lists, and the files' ids, kept in the browser (handle-store.js).
+const { get: idbGet, read: idbRead, put: idbPut, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
 
 function persistDraft() {
   clearTimeout(draftTimer);
@@ -2687,6 +2615,7 @@ function persistDraft() {
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
 // `draft`: this script's own draft, handed over (a script kept aside whose file changed), instead of the one by its name.
 function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: given = null }) {
+  opens++;
   // Leaving a script: keep its place (and the script itself while its agent works in it), write what is still waiting
   // to its own file, and keep a draft as a safety net, under the script's own key (TOOLS-361), also for a script
   // kept aside: its asks and the agent's marked changes then come back after a reload.
@@ -3054,11 +2983,35 @@ async function openOne(handle, was) {
 }
 // A file that could not be opened: one quiet line where the person is looking.
 function openProblem(name) {
-  const text = `Couldn't open ${name}`;
+  quietLine(`Couldn't open ${name}`);
+}
+// One quiet line where the person is looking: over the open script, else on the start screen. Its one button is
+// "Open a script" unless the line brings its own ([label, fn]).
+function quietLine(text, [label, fn] = ["Open a script", openFile]) {
   // While the Restore/Discard choice is open, keep it: the script stays locked until the person chooses.
-  if (state.doc && state.pendingDraft) return showBanner(`${text} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], ["Open a script", openFile]]);
-  if (state.doc) return showBanner(text, [["Open a script", () => { hideBanner(); openFile(); }]]);
-  emptyNote(text, [["Open a script", openFile]]);
+  if (state.doc && state.pendingDraft) return showBanner(`${text.replace(/\.$/, "")} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], [label, fn]]);
+  if (state.doc) return showBanner(text, [[label, () => { hideBanner(); fn(); }]]);
+  emptyNote(text, [[label, fn]]);
+}
+// The words of the line on screen: over the open script, else on the start screen; null when neither shows.
+function lineOnScreen() {
+  for (const sel of ["#banner", "#emptyNote"]) if (!$(sel).hidden) return $(sel).querySelector("span");
+  return null;
+}
+// Marks the line just shown as a question the person still has to answer (the file changed on disk, or an agent
+// wants to open a script). A line shown over it later is a new span, so the mark goes with the question.
+function markQuestion() {
+  const s = lineOnScreen();
+  if (s) s.dataset.question = s.textContent;
+}
+const questionOnScreen = () => lineOnScreen()?.dataset.question != null;
+// Adds words to the question on screen without replacing it or its buttons; words added again replace the earlier
+// ones. False when no question is on screen.
+function addToQuestion(text) {
+  const s = lineOnScreen();
+  if (s?.dataset.question == null) return false;
+  s.textContent = `${s.dataset.question} · ${text.replace(/\.$/, "")}`;
+  return true;
 }
 // One quiet line on the start screen, with its buttons.
 function emptyNote(text, actions) {
@@ -3105,7 +3058,7 @@ const saving = createSaving({
   clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id) },
   on: {
     status: () => renderSaveState(),
-    conflict: (at) => showBanner(`The file changed on disk at ${clock(at)}`, [["Save mine", () => { hideBanner(); saving.saveMine(); }], ["Open that version", () => reloadFromDisk()]]),
+    conflict: (at) => { showBanner(`The file changed on disk at ${clock(at)}`, [["Save mine", () => { hideBanner(); saving.saveMine(); }], ["Open that version", () => reloadFromDisk()]]); markQuestion(); },
     async written(handle) {
       if ($("#banner").textContent.startsWith("The file changed")) hideBanner();
       await followTitle(handle);
@@ -4396,10 +4349,20 @@ async function openScript(args, by) {
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
     if (problem) return { error: problem };
+    // The waits below leave the person time to open a script themselves (New script, Reopen); theirs then stays open.
+    const was = openedNow();
     const name = Doc.scriptFileName(args.fileName, Doc.parse(args.markdown), await nameTaken());
     // Saved in the browser at once (step J), where the browser can.
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
+    if (made && openedNow() !== was) {
+      // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
+      const listed = await remember(made.handle, true).then(() => true, () => false);
+      const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
+      // `kept` is for the new-script link's own line and its Open button; the relay passes only result and error to the agent.
+      return { result: `Saved as ${name} in the person's browser, not opened: another script opened meanwhile. ${where}`, kept: { name, listed, handle: made.handle } };
+    }
+    if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});
@@ -4454,6 +4417,7 @@ async function openScript(args, by) {
   };
   if (state.doc) showBanner(text, [["Open", open], ["Not now", notNow]]);
   else emptyNote(text, [["Open", open], ["Not now", notNow]]);
+  markQuestion();
   line = lineSeq;
   askingToOpen = r.name;
   return { result: `The browser needs the person's OK to open ${r.name}: an Open button shows in the editor. Call get_script later to see which script is open.` };
@@ -4859,3 +4823,34 @@ window.__scriptEditor = {
   },
 };
 renderTop();
+
+// A new-script link (TOOLS-548, the thumbnail canvas's "Send to script editor"): its words open as a new script, the
+// way the agent's new scripts open, and leave the address bar at once, so a reload or a bookmark makes no second copy.
+// No script's words are changed; pasted into an open tab, it takes that script's place as an agent's new script does.
+// Read at startup and when only the part after "#" changes (a link pasted into an open tab, which does not reload the
+// page); never in a guest's tab.
+function openNewLink() {
+  const link = roomLink || state.guest || parseLink(location.hash) ? null : readNewLink(location.hash);
+  if (!link) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  // A question the person still has to answer stays on screen, with the link's words added to it: a line would hide
+  // it (saving waits for the file-changed answer, an agent's open for its Open or Not now), and until it is answered
+  // every link is refused the same way. quietLine keeps the Restore/Discard choice itself.
+  const say = (text, action) => addToQuestion(text) || quietLine(text, action);
+  if (link.error) return say(link.error);
+  // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
+  // The file-changed answer can still be owed with no question on screen ("Open that version" found no file, so saving
+  // can't read it either); opening another script is the step that clears it.
+  const failed = () => say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
+    : state.doc && state.conflict ? "The file changed on disk: open another script, then send it again."
+    : state.doc && state.pendingDraft ? "Choose Restore or Discard first, then send it again."
+    : together?.sharing ? "Stop sharing first, then send it again."
+    : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+  openScript({ markdown: link.markdown }).then((r) => {
+    if (r.error) failed();
+    else if (r.kept) say(r.kept.listed ? `${r.kept.name} is in your recent scripts` : `${r.kept.name} is saved in this browser, but your recent scripts couldn't list it`,
+      [`Open ${r.kept.name}`, () => openHandle(r.kept.handle)]);
+  }, failed);
+}
+openNewLink();
+addEventListener("hashchange", openNewLink);
