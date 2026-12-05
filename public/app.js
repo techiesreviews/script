@@ -6,6 +6,7 @@ import * as Links from "./links.js";
 import * as Cues from "./cues.js";
 import * as Span from "./span.js";
 import { createTogether, parseLink, fitAsks, overlappingAsks, guestMayAct } from "./together-adapter.js";
+import { readNewLink } from "./new-link.js";
 import { agentBrand } from "./agent-brand.js";
 import { TOKEN_MAX_AGE_MS as AGENT_MAX_AGE, NO_ASKS } from "./agent-link.js";
 import { listState, settleFolder, folderNote } from "./folder-note.js";
@@ -4783,3 +4784,16 @@ window.__scriptEditor = {
   },
 };
 renderTop();
+
+// A new-script link (TOOLS-548, the thumbnail canvas's "Send to script editor"): its words open as a new script, the
+// way the agent's new scripts open, and leave the address bar at once, so a reload or a bookmark makes no second copy.
+// Nothing open is touched: the link opens in a tab of its own. A guest's edit link wins.
+const newLink = roomLink ? null : readNewLink(location.hash);
+if (newLink) {
+  history.replaceState(null, "", location.pathname + location.search);
+  if (newLink.error) emptyNote(newLink.error, [["Open a script", openFile]]);
+  else {
+    const failed = () => emptyNote("Couldn't open the new script", [["Open a script", openFile]]);
+    openScript({ markdown: newLink.markdown }).then((r) => { if (r.error) failed(); }, failed);
+  }
+}

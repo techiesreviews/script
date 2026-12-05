@@ -46,6 +46,10 @@ _Avoid_: auto-save (in screens), Save button
 A new script kept in the browser until the person moves it to a file on their computer.
 _Avoid_: local draft, cache
 
+**New-script link**:
+A link to the editor with a script's words after `#new=`; opening it makes a new browser script with those words and changes no other script.
+_Avoid_: import link, share link (that is Share to edit)
+
 **Safety-net copy**:
 Words the editor keeps in the browser while a save is pending or has failed, so nothing typed is lost; they come back as Unsaved changes.
 _Avoid_: backup, autosave
