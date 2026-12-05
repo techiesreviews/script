@@ -2983,7 +2983,10 @@ async function openOne(handle, was) {
 }
 // A file that could not be opened: one quiet line where the person is looking.
 function openProblem(name) {
-  const text = `Couldn't open ${name}`;
+  quietLine(`Couldn't open ${name}`);
+}
+// One quiet line where the person is looking: over the open script, else on the start screen.
+function quietLine(text) {
   // While the Restore/Discard choice is open, keep it: the script stays locked until the person chooses.
   if (state.doc && state.pendingDraft) return showBanner(`${text} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], ["Open a script", openFile]]);
   if (state.doc) return showBanner(text, [["Open a script", () => { hideBanner(); openFile(); }]]);
@@ -4335,9 +4338,10 @@ async function openScript(args, by) {
       // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
       const listed = await remember(made.handle, true).then(() => true, () => false);
       const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
-      return { result: `Saved as ${name} in the person's browser, not opened: they opened another script meanwhile. ${where}` };
+      // `kept` is for the new-script link's own line; the relay passes only result and error to the agent.
+      return { result: `Saved as ${name} in the person's browser, not opened: another script opened meanwhile. ${where}`, kept: { name, listed } };
     }
-    if (openedNow() !== was) return { error: "The person opened another script meanwhile. Try again." };
+    if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});
@@ -4800,13 +4804,20 @@ renderTop();
 
 // A new-script link (TOOLS-548, the thumbnail canvas's "Send to script editor"): its words open as a new script, the
 // way the agent's new scripts open, and leave the address bar at once, so a reload or a bookmark makes no second copy.
-// Nothing open is touched: the link opens in a tab of its own. A guest's edit link wins.
-const newLink = roomLink ? null : readNewLink(location.hash);
-if (newLink) {
+// Nothing open is replaced. Read at startup and when only the part after "#" changes (a link pasted into an open tab,
+// which does not reload the page); never in a guest's tab.
+function openNewLink() {
+  const link = roomLink || state.guest || parseLink(location.hash) ? null : readNewLink(location.hash);
+  if (!link) return;
   history.replaceState(null, "", location.pathname + location.search);
-  if (newLink.error) emptyNote(newLink.error, [["Open a script", openFile]]);
-  else {
-    const failed = () => emptyNote("Couldn't open the new script", [["Open a script", openFile]]);
-    openScript({ markdown: newLink.markdown }).then((r) => { if (r.error) failed(); }, failed);
-  }
+  if (link.error) return quietLine(link.error);
+  // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
+  const failed = () => quietLine(`Couldn't open the new script. ${together?.sharing ? "Stop sharing first, then send it again."
+    : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+  openScript({ markdown: link.markdown }).then((r) => {
+    if (r.error) failed();
+    else if (r.kept) quietLine(r.kept.listed ? `${r.kept.name} is in your recent scripts` : `${r.kept.name} is saved in this browser, but your recent scripts couldn't list it`);
+  }, failed);
 }
+openNewLink();
+addEventListener("hashchange", openNewLink);

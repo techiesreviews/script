@@ -4,6 +4,7 @@
 import { SCRIPT_LIMITS } from "./doc.js";
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+const NO_SCRIPT = "This link has no script in it.";
 
 function encode(text) {
   const bytes = new TextEncoder().encode(text);
@@ -30,10 +31,10 @@ export const makeNewLink = (origin, markdown) => `${String(origin).replace(/\/+$
 export function readNewLink(hash) {
   const p = new URLSearchParams(String(hash ?? "").replace(/^#/, ""));
   if (!p.has("new")) return null;
-  if (!p.get("new")) return { error: "This link has no script in it." };
+  if (!p.get("new")) return { error: NO_SCRIPT };
   const markdown = decode(p.get("new"));
   if (markdown == null) return { error: "This link's script can't be read. Send it again." };
-  if (!markdown.trim()) return { error: "This link has no script in it." };
+  if (!markdown.trim()) return { error: NO_SCRIPT };
   if (markdown.length > SCRIPT_LIMITS.markdown) return { error: "This link's script is too long to open." };
   return { markdown };
 }
