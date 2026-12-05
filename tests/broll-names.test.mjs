@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as Doc from "../public/doc.js";
+import { createHandleStore } from "../public/handle-store.js";
 
 // Run the app's naming boundary with IndexedDB failures, without starting its UI.
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -66,8 +67,10 @@ function fixture({ blocked = false } = {}) {
     moveKeys: async () => {}, updateRecent: async () => {}, holdOpen() {}, renderSaveState() {}, persistDraft() {},
   };
   if (blocked) Object.defineProperty(sandbox, "localStorage", { get() { throw new Error("storage blocked"); } });
+  // The browser store as app.js makes it (handle-store.js): the stand-in IndexedDB, and local storage read from the sandbox.
+  sandbox.idbLinkedNames = createHandleStore(sandbox).linkedNames;
   const context = vm.createContext(sandbox);
-  vm.runInContext(`let brollKeys = Promise.resolve();\n${["idb", "idbLinkedNames", "keyed", "nameTaken", "newScript", "followTitle", "openScript"].map(functionSource).join("\n")}`, context);
+  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "followTitle", "openScript"].map(functionSource).join("\n")}`, context);
   return { fail, stored, state, loaded, notices, renamed, created, run: (code) => vm.runInContext(code, context) };
 }
 
