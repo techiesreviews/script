@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { createHandleStore } from "../public/handle-store.js";
 
 // Exercise the app's history boundary with storage failures, without starting its UI.
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -10,7 +11,7 @@ function functionSource(name) {
   assert.notEqual(start, undefined, name);
   return source.slice(start, source.indexOf("\n}", start) + 2);
 }
-const functions = ["idb", "idbGet", "idbRead", "idbPut", "idbSet", "sameFile", "recentScripts", "anySame", "without", "updateRecent"].map(functionSource).join("\n");
+const functions = ["sameFile", "recentScripts", "anySame", "without", "updateRecent"].map(functionSource).join("\n");
 const handle = (name) => ({ name, isSameEntry: async (other) => other.name === name });
 const row = (name) => ({ handle: handle(name), name, at: 1 });
 
@@ -54,7 +55,9 @@ function fixture(entries = []) {
       return request;
     },
   };
-  const context = vm.createContext({ indexedDB, asides, dropKept: (h) => dropped.push(h.name), browserScripts: async () => [] });
+  // The browser store as app.js makes it (handle-store.js), on the stand-in IndexedDB.
+  const { get: idbGet, read: idbRead, put: idbPut, set: idbSet } = createHandleStore({ indexedDB });
+  const context = vm.createContext({ idbGet, idbRead, idbPut, idbSet, asides, dropKept: (h) => dropped.push(h.name), browserScripts: async () => [] });
   const recentActions = source.slice(source.indexOf("const remember = (handle"), source.indexOf("\n\n", source.indexOf("const remember = (handle")));
   vm.runInContext(`const RECENT_MAX = 20; let recentQueue = Promise.resolve(), lastHandle = null;\n${functions}\n${recentActions}`, context);
   const run = (code) => vm.runInContext(code, context);

@@ -12,6 +12,7 @@ import { listState, settleFolder, folderNote } from "./folder-note.js";
 import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot, phoneDock, popSpot, seenFrom } from "./edit-bar.js";
 import * as Aside from "./aside.js";
 import { createScriptKeys, createHandOver, createInUse } from "./script-keys.js";
+import { createHandleStore } from "./handle-store.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -2590,85 +2591,8 @@ $("#vcUse").addEventListener("click", () => {
 const canPick = "showOpenFilePicker" in window;
 // Scripts saved in the browser (step J): its own private file system, where the browser can write to it.
 const browserSaving = !!navigator.storage?.getDirectory && typeof FileSystemFileHandle === "function" && "createWritable" in FileSystemFileHandle.prototype;
-function idb() {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open("script-editor", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("handles");
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-async function idbGet(k) {
-  try {
-    const db = await idb();
-    return await new Promise((res) => { const q = db.transaction("handles").objectStore("handles").get(k); q.onsuccess = () => res(q.result ?? null); q.onerror = () => res(null); });
-  } catch { return null; }
-}
-// Like idbGet, but a failed read is an error, never "nothing stored" (the files' ids must not be written over, TOOLS-361).
-async function idbRead(k) {
-  const db = await idb();
-  // Nothing stored gives undefined; a link or list removed on purpose is a stored null.
-  return new Promise((res, rej) => { const q = db.transaction("handles").objectStore("handles").get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error || new Error("IndexedDB read failed")); });
-}
-// A failed write is an error (a B-roll list kept in the browser must not vanish silently).
-async function idbPut(k, v) {
-  const db = await idb();
-  await new Promise((res, rej) => {
-    const t = db.transaction("handles", "readwrite");
-    t.objectStore("handles").put(v, k);
-    t.oncomplete = res;
-    t.onerror = t.onabort = () => rej(t.error || new Error("IndexedDB write failed"));
-  });
-}
-// Like idbPut, but only where nothing was ever stored, and looked at and written in one transaction, so no other tab
-// comes in between (the hand-over of old keys, script-keys.js). Gives whether it wrote.
-async function idbFill(k, v) {
-  const db = await idb();
-  return new Promise((res, rej) => {
-    const t = db.transaction("handles", "readwrite"), s = t.objectStore("handles"), q = s.get(k);
-    let wrote = false, failed = null;
-    // A put that throws is kept for the answer: thrown from here it would only reach the window as an error.
-    q.onsuccess = () => { if (q.result !== undefined) return; try { s.put(v, k); wrote = true; } catch (e) { failed = e; t.abort(); } };
-    t.oncomplete = () => res(wrote);
-    t.onerror = t.onabort = () => rej(failed || t.error || new Error("IndexedDB write failed"));
-  });
-}
-// The names that still have a B-roll link stored (a cleared link is stored as null and doesn't count; the demo's
-// unlinked { none: true } does).
-async function idbLinkedNames() {
-  // Storage the browser blocks as a whole (local storage refuses too) never opens: no link or list can be read under
-  // any name there, so none is reserved, as without browser saving (TOOLS-460). Any other failed open may come back
-  // with its lists, and a read that starts and then fails, still refuses.
-  let db;
-  try { db = await idb(); } catch (e) {
-    try { void localStorage.length; } catch { return []; }
-    throw e;
-  }
-  return new Promise((res, rej) => {
-    const out = [], t = db.transaction("handles");
-    const q = t.objectStore("handles").openCursor();
-    q.onsuccess = () => {
-      const c = q.result;
-      if (!c) return;
-      // A B-roll link, or a B-roll list kept in the browser (step K).
-      if (typeof c.key === "string" && c.value != null) {
-        if (c.key.startsWith("broll:")) out.push(c.key.slice(6));
-        else if (c.key.startsWith("brollList:")) out.push(c.key.slice(10));
-      }
-      c.continue();
-    };
-    // Naming needs every reservation. An incomplete read must never free the names it missed (TOOLS-436).
-    q.onerror = () => rej(q.error || new Error("B-roll names could not be checked"));
-    t.onerror = t.onabort = () => rej(t.error || new Error("B-roll names could not be checked"));
-    t.oncomplete = () => res(out);
-  });
-}
-async function idbSet(k, v) {
-  try {
-    await idbPut(k, v);
-    return true;
-  } catch { return false; } // Optional storage stays usable; callers can check whether it was kept.
-}
+// File handles, B-roll links and lists, and the files' ids, kept in the browser (handle-store.js).
+const { get: idbGet, read: idbRead, put: idbPut, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
 
 function persistDraft() {
   clearTimeout(draftTimer);
