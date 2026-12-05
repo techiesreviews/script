@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 19 files, 549104 bytes; on first use: broll-app.js + broll.js, 164824 bytes
+ℹ startup: 20 files, 550089 bytes; on first use: broll-app.js + broll.js, 164824 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -341,6 +341,14 @@
 ✔ the Tab key takes its room all the time, so showing it never changes the input's size
 ✔ phone: no zoom on focus, room for the thumb, and the bar clear of the home bar
 ✔ a panned phone page: the first free spot is the lower of the top bar's end and the pan, not their sum (TOOLS-52, step T follow-up)
+✔ handle store: get gives what is stored, and null when nothing is stored or the read fails
+✔ handle store: read tells nothing stored (undefined) from a stored null, and a failed read is an error
+✔ handle store: put keeps the value, and a failed write is an error
+✔ handle store: set gives true when kept and false when the write fails
+✔ handle store: fill writes only where nothing was ever stored, and says whether it wrote
+✔ handle store: linkedNames lists the names with a B-roll link or list, skipping cleared ones
+✔ handle store: linkedNames refuses when the read fails, unless the browser blocks all site storage
+✔ handle store: app.js gives each of its storage names the matching call
 ✔ headers: every file is checked with the server before it is reused, never kept blindly or refused
 ✔ headers: a strict Content-Security-Policy that allows only what the editor uses
 ✔ headers: the usual security headers
@@ -409,7 +417,7 @@
 ✔ press: onEnd runs after the listeners are gone, so it may start a new press
 ✔ press: a lift that ends the press itself (the shot re-rendered away) gets no move after it
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 19 files, 549104 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
+ℹ startup: 20 files, 550089 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -728,9 +736,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 726
+ℹ tests 734
 ℹ suites 0
-ℹ pass 726
+ℹ pass 734
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

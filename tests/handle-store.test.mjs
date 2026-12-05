@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { createHandleStore } from "../public/handle-store.js";
 
 // A small stand-in for the browser's IndexedDB: one "handles" store kept in a Map. `fail` makes one step refuse.
@@ -39,6 +41,7 @@ function fakeBrowser(entries = []) {
                 let at = 0;
                 const next = () => queueMicrotask(() => {
                   if (fail.cursor && at === 1) { q.error = new Error("cursor refused"); q.onerror(); return; }
+                  if (fail.abort && at === 1) { transaction.onabort?.(); return; }
                   const row = rows[at++];
                   q.result = row ? { key: row[0], value: row[1], continue: next } : null;
                   q.onsuccess();
@@ -87,7 +90,8 @@ test("handle store: put keeps the value, and a failed write is an error", async 
     await store.put("brollList:a.md", "# Shots\n");
     assert.equal(b.stored.get("brollList:a.md"), "# Shots\n");
     b.fail.write = outcome;
-    await assert.rejects(store.put("brollList:a.md", "# Other\n"), outcome);
+    const why = { error: /write refused/, abort: /IndexedDB write failed/, throw: /put refused/ }[outcome];
+    await assert.rejects(store.put("brollList:a.md", "# Other\n"), why, outcome);
     assert.equal(b.stored.get("brollList:a.md"), "# Shots\n", `${outcome}: the old value stays`);
   }
 });
@@ -135,8 +139,23 @@ test("handle store: linkedNames refuses when the read fails, unless the browser 
   b.fail.cursor = true;
   await assert.rejects(store.linkedNames(), /cursor refused/);
   delete b.fail.cursor;
+  b.fail.abort = true;
+  await assert.rejects(store.linkedNames(), /B-roll names could not be checked/, "a read cut short frees no names");
+  delete b.fail.abort;
   b.fail.open = true;
   await assert.rejects(store.linkedNames(), /open refused/, "local storage still works, so the names are unknown");
   Object.defineProperty(b.env, "localStorage", { get() { throw new Error("storage blocked"); } });
   assert.deepEqual(await store.linkedNames(), [], "blocked storage reserves no names");
+});
+
+// app.js takes its six names from one line; a swap there (say read for get) would turn a failed read into "nothing stored".
+test("handle store: app.js gives each of its storage names the matching call", () => {
+  const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const line = source.split("\n").filter((l) => l.includes("= createHandleStore("));
+  assert.equal(line.length, 1, "app.js makes the store once");
+  const calls = { get: "get", read: "read", put: "put", fill: "fill", set: "set", linkedNames: "linkedNames" };
+  const context = vm.createContext({ createHandleStore: () => calls });
+  vm.runInContext(`${line[0].replace(/^\s*const /, "var ")}`, context);
+  const names = { idbGet: "get", idbRead: "read", idbPut: "put", idbFill: "fill", idbSet: "set", idbLinkedNames: "linkedNames" };
+  for (const [name, call] of Object.entries(names)) assert.equal(context[name], call, name);
 });
