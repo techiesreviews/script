@@ -84,6 +84,6 @@ test("new script from words: a script the person opened meanwhile is never repla
   const refuse = branch.indexOf("if (openedNow() !== was) return { error:");
   const loads = [branch.indexOf("loadText(args.markdown, { name, handle: made.handle"), branch.indexOf("loadText(args.markdown, { name });")];
   assert.ok(waits > 0 && keep > waits && refuse > keep, "checked after the waits: a browser copy is kept, an unsaved one refused");
-  assert.match(branch.slice(keep, refuse), /remember\(made\.handle, true\)/, "the kept copy waits in the recent scripts");
+  assert.match(branch.slice(keep, refuse), /await remember\(made\.handle, true\)/, "the kept copy waits in the recent scripts");
   for (const at of loads) assert.ok(at > refuse, "both checks come before anything is opened");
 });

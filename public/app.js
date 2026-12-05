@@ -4332,8 +4332,10 @@ async function openScript(args, by) {
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
     if (made && openedNow() !== was) {
-      remember(made.handle, true).catch(() => {});
-      return { result: `Saved as ${name} in the person's browser, not opened: they opened another script meanwhile. It is in their recent scripts.` };
+      // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
+      const listed = await remember(made.handle, true).then(() => true, () => false);
+      const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
+      return { result: `Saved as ${name} in the person's browser, not opened: they opened another script meanwhile. ${where}` };
     }
     if (openedNow() !== was) return { error: "The person opened another script meanwhile. Try again." };
     if (made) {
