@@ -113,7 +113,7 @@ test("new-script link: a refused or failed open says so, with what the person ca
     ["line", "Couldn't open the new script. Choose Restore or Discard first, then send it again."]);
   // The file-changed answer still owed with its question gone ("Open that version" found no file): the line says so.
   assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, conflict: true })).at(-1),
-    ["line", "Couldn't open the new script. The file changed on disk: save the script (Ctrl/Cmd+S) or open another, then send it again."]);
+    ["line", "Couldn't open the new script. The file changed on disk: open another script, then send it again."]);
 });
 
 test("new-script link: a script kept out of sight because another opened meanwhile is named in one line that opens it", async () => {
