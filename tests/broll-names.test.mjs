@@ -61,7 +61,7 @@ function fixture({ blocked = false } = {}) {
     recentScripts: async () => [], copies: { names: () => [], rename: (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
     LS: "script:", localStorage: { length: 0 }, saving: { drafts: { get: () => null } },
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
-    askingToOpen: null, together: null, busyChoice: () => "", isDirty: () => false, scriptProblem: () => "",
+    askingToOpen: null, together: null, busyChoice: () => "", isDirty: () => false, scriptProblem: () => "", openedNow: () => 0,
     openProblem: (name) => notices.push(name),
     loadText: (...args) => loaded.push(args), renderTop() {}, renderAll() {}, renderDerived() {}, selectTitle() {},
     moveKeys: async () => {}, updateRecent: async () => {}, holdOpen() {}, renderSaveState() {}, persistDraft() {},
@@ -134,6 +134,26 @@ test("New script: storage the browser blocks opens an unsaved script, as without
   assert.equal(f.loaded.length, 1, "a script opens");
   assert.equal(f.loaded[0][1].name, "untitled-script.md");
   assert.equal(f.loaded[0][1].fresh, true);
+});
+
+test("new script from words: a script the person opens during the wait stays open; the new one waits in the recent scripts (TOOLS-548)", async () => {
+  const f = fixture();
+  // The person clicks Reopen while the browser copy is being made.
+  f.run(`var opened = 0, remembered = []; openedNow = () => opened; remember = async (handle) => { remembered.push(handle.name); };
+    createBrowserScript = async (name) => { opened++; return { handle: { name }, modified: 1 }; };`);
+  const kept = await f.run("openScript({ markdown: '# From the canvas\\n' })");
+  assert.deepEqual(f.loaded, [], "nothing replaced the person's script");
+  assert.equal(f.run("remembered.join()"), "from-the-canvas.md");
+  assert.match(kept.result, /not opened/);
+  // Without a browser copy the words would only live in the tab: it is refused instead, and nothing opens.
+  f.run("createBrowserScript = async () => { opened++; throw new Error('no storage'); };");
+  const refused = await f.run("openScript({ markdown: '# From the canvas\\n' })");
+  assert.match(refused.error, /opened another script meanwhile/);
+  assert.deepEqual(f.loaded, []);
+  // With nothing opened meanwhile it opens as before.
+  f.run("createBrowserScript = async (name) => ({ handle: { name }, modified: 1 });");
+  assert.equal((await f.run("openScript({ markdown: '# From the canvas\\n' })")).error, undefined);
+  assert.equal(f.loaded.length, 1);
 });
 
 test("B-roll names: storage the browser blocks stops neither a rename nor the agent's new script", async () => {

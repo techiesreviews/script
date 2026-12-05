@@ -821,6 +821,9 @@ let replaced = null;
 let lineSeq = 0;
 // The file a "wants to open" line asks about, until the person answers or another line takes its place.
 let askingToOpen = null;
+// Counts the scripts opened in this tab (loadText), so a wait can tell whether another script opened meanwhile.
+let opens = 0;
+const openedNow = () => opens;
 function changed() {
   if (replaced && Doc.serialize(state.doc) !== replaced.text) hideBanner();
   followMarks();
@@ -2612,6 +2615,7 @@ function persistDraft() {
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
 // `draft`: this script's own draft, handed over (a script kept aside whose file changed), instead of the one by its name.
 function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: given = null }) {
+  opens++;
   // Leaving a script: keep its place (and the script itself while its agent works in it), write what is still waiting
   // to its own file, and keep a draft as a safety net, under the script's own key (TOOLS-361), also for a script
   // kept aside: its asks and the agent's marked changes then come back after a reload.
@@ -4321,10 +4325,17 @@ async function openScript(args, by) {
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
     if (problem) return { error: problem };
+    // The waits below leave the person time to open a script themselves (New script, Reopen); theirs then stays open.
+    const was = openedNow();
     const name = Doc.scriptFileName(args.fileName, Doc.parse(args.markdown), await nameTaken());
     // Saved in the browser at once (step J), where the browser can.
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
+    if (made && openedNow() !== was) {
+      remember(made.handle, true).catch(() => {});
+      return { result: `Saved as ${name} in the person's browser, not opened: they opened another script meanwhile. It is in their recent scripts.` };
+    }
+    if (openedNow() !== was) return { error: "The person opened another script meanwhile. Try again." };
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});

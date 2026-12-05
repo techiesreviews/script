@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 21 files, 552722 bytes; on first use: broll-app.js + broll.js, 164824 bytes
+ℹ startup: 21 files, 553558 bytes; on first use: broll-app.js + broll.js, 164824 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -108,6 +108,7 @@
 ✔ New script: an unread reservation leaves the current script alone instead of opening a colliding fallback
 ✔ New script: a file-creation failure still falls back to an unsaved script, using its checked name
 ✔ New script: storage the browser blocks opens an unsaved script, as without browser saving
+✔ new script from words: a script the person opens during the wait stays open; the new one waits in the recent scripts (TOOLS-548)
 ✔ B-roll names: storage the browser blocks stops neither a rename nor the agent's new script
 ✔ parses the demo list: 10 shots, 3 motion plates, 2 screen recordings, 10 sketches
 ✔ every demo shot is found on the demo script's lines, the range covers three lines
@@ -409,9 +410,10 @@
 ✔ new-script link: the words go after #new= and come back exactly, accents and emoji too
 ✔ new-script link: other addresses are not new-script links
 ✔ new-script link: a link whose words can't be read says so in plain words
-✔ new-script link: a script over the editor's limit is refused, not cut
-✔ new-script link: a guest's edit link still wins
+✔ new-script link: the limit is the editor's own, counted the same way
+✔ new-script link: a guest's edit link wins, because the page reads the new-script part only without one
 ✔ new-script link: the page opens it as a new script, clears the address, and never in a guest's tab
+✔ new script from words: a script the person opened meanwhile is never replaced
 ✔ press: a mouse lifts after 5 px, moves follow, and a release after the lift is a drop; the listeners go
 ✔ press: a release before the lift is a tap, for a mouse and a finger
 ✔ press: a finger lifts after holding still for HOLD_MS, at where it is; a small wobble is fine
@@ -423,7 +425,7 @@
 ✔ press: onEnd runs after the listeners are gone, so it may start a new press
 ✔ press: a lift that ends the press itself (the shot re-rendered away) gets no move after it
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 21 files, 552722 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
+ℹ startup: 21 files, 553558 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -742,9 +744,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 740
+ℹ tests 742
 ℹ suites 0
-ℹ pass 740
+ℹ pass 742
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
