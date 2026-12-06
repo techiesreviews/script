@@ -1,6 +1,7 @@
 // Step F: the agent's replace and add answers go straight into the text, lightly marked, with Undo on its name tag.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as D from "../public/doc.js";
 import * as C from "../public/changes.js";
 import { agentCaret, shareAsks, fitAsks, guestMayAct, mayAct, readBlocks } from "../public/together-adapter.js";
@@ -478,7 +479,7 @@ test("step M: an old draft's mark without its time never becomes the newest", ()
   assert.equal(C.newestMarked([old, fresh]), fresh);
 });
 
-// One rule for the asks that travel with the script: the safety-net copy and what guests get (daily architecture fix).
+// One rule for the asks that travel with the script: the safety-net copy and what guests get.
 test("carriedAsks: open asks and marked changes travel, copied with their places and without waiting pictures; shareAsks is the same rule", () => {
   const doc = script(), p = paras(doc)[0];
   const marked = answered(doc, p.id, "start here", { kind: "replace", text: "begin" });
@@ -500,4 +501,15 @@ test("carriedAsks: open asks and marked changes travel, copied with their places
 test("skippedText: names each skipped quote and why, or nothing", () => {
   assert.equal(C.skippedText([]), "");
   assert.equal(C.skippedText([{ quote: "a b", why: "not found" }, { quote: "c", why: "in a link" }]), ' Skipped: "a b" (not found); "c" (in a link).');
+});
+
+test("carriedAsks: the safety-net copy and a script kept aside both use the one rule", () => {
+  const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  for (const head of ["\nfunction persistDraft(", "\nfunction keptDraft("]) {
+    const from = APP.indexOf(head);
+    assert.ok(from > 0, head);
+    const body = APP.slice(from, APP.indexOf("\n}\n", from));
+    assert.match(body, /Changes\.carriedAsks\(/, head);
+    assert.doesNotMatch(body, /Changes\.withContext\(/, head);
+  }
 });

@@ -196,6 +196,7 @@
 ✔ step M: an old draft's mark without its time never becomes the newest
 ✔ carriedAsks: open asks and marked changes travel, copied with their places and without waiting pictures; shareAsks is the same rule
 ✔ skippedText: names each skipped quote and why, or nothing
+✔ carriedAsks: the safety-net copy and a script kept aside both use the one rule
 ✔ connection prompt: the server and header come first, for any MCP client
 ✔ connection prompt: the Claude Code, Codex and JSON settings are well formed
 ✔ connection prompt: it names the prompt and the tools that answer asks
@@ -757,9 +758,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 755
+ℹ tests 756
 ℹ suites 0
-ℹ pass 755
+ℹ pass 756
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
