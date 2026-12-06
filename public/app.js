@@ -1852,7 +1852,6 @@ function landAgentCues(plan, mode, by) {
   changed();
   return parts.reduce((n, p) => n + p.ask.answer.cues.length, 0);
 }
-const cueSkips = (skipped) => (skipped.length ? ` Skipped: ${skipped.map((x) => `${JSON.stringify(x.quote)} (${x.why})`).join("; ")}.` : "");
 // How many cues a rewrite dropped, per ask, for the agent's answer_ask result.
 const cueDrops = new Map();
 
@@ -2605,7 +2604,7 @@ function persistDraft() {
   // after a reload only there).
   // Waiting pictures (step K) stay out: local storage is small. After a reload a sketch ask's shot waits for its
   // sketch again; a suggested add shows without its picture.
-  const open = Changes.withContext(state.asks.filter((a) => isOpen(a) || Changes.isMarked(a)), state.doc).map(Doc.withoutPictures);
+  const open = Changes.carriedAsks(state.asks, state.doc);
   const dirty = isDirty();
   const flags = brollFlags();
   if (!dirty && !open.length && !flags) { saving.drafts.del(scriptKey()); return; }
@@ -2856,7 +2855,7 @@ function persistKept(s) {
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
 // A kept script's own draft, handed over when it opens from its file after all: its words when the file does not hold them, its open asks and marked changes, its flags.
 function keptDraft(s) {
-  const open = Changes.withContext(s.asks.filter((a) => isOpen(a) || Changes.isMarked(a)), s.doc).map(Doc.withoutPictures);
+  const open = Changes.carriedAsks(s.asks, s.doc);
   const text = Doc.serialize(s.doc), dirty = text !== s.savedText;
   const broll = keptFlags(s);
   return dirty || open.length || broll ? { text: dirty ? text : null, at: Date.now(), asks: open, ...(broll ? { broll } : {}) } : null;
@@ -4293,8 +4292,8 @@ function handleCall(call, ws = agent.ws) {
       const mode = tool === "mark_cue" ? "mark" : "unmark";
       const plan = Changes.planCues(state.doc, mode, args.cues, { asks: state.asks });
       const n = plan.segments.length ? landAgentCues(plan, mode, agentBy()) : 0;
-      if (!n) return send({ error: `No cue changed.${cueSkips(plan.skipped)}` });
-      return send({ result: `Done: ${n} ${n === 1 ? "cue" : "cues"} ${mode === "mark" ? "marked" : "removed"} in the text now. The person can undo it.${cueSkips(plan.skipped)}` });
+      if (!n) return send({ error: `No cue changed.${Changes.skippedText(plan.skipped)}` });
+      return send({ result: `Done: ${n} ${n === 1 ? "cue" : "cues"} ${mode === "mark" ? "marked" : "removed"} in the text now. The person can undo it.${Changes.skippedText(plan.skipped)}` });
     }
     if (tool === "answer_ask") {
       const ask = state.asks.find((a) => a.id === args.askId);

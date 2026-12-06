@@ -73,7 +73,8 @@ export function answerResult(kind, { linked = 0, skipped = [], cuesDropped = 0 }
   if (kind === "links") return `Done: ${linked} ${linked === 1 ? "link is" : "links are"} in the text now. The person can undo them.${skippedText(skipped)}`;
   return "Done: the change is in the text now. The person can undo it.";
 }
-const skippedText = (skipped) => (skipped.length ? ` Skipped: ${skipped.map((x) => `${JSON.stringify(x.quote)} (${x.why})`).join("; ")}.` : "");
+/** " Skipped: …" naming each quote the agent gave that did not go in, and why; empty when none was skipped. */
+export const skippedText = (skipped) => (skipped.length ? ` Skipped: ${skipped.map((x) => `${JSON.stringify(x.quote)} (${x.why})`).join("; ")}.` : "");
 /** The agent's answer_ask error when none of its links could go in. */
 export const noLinksError = (skipped) => `No link went in.${skippedText(skipped)} Quote words exactly as they are in the asked text, outside links, open asks and changes, headings and reminders.`;
 
@@ -303,6 +304,10 @@ export function withContext(asks, doc) {
     return a;
   });
 }
+/** The asks that travel with the script: the open asks and the marked changes, copied, each marked change with its
+ *  place from `doc` (withContext), waiting pictures without the image (Doc.withoutPictures). One rule for what the
+ *  safety-net copy keeps and what the host shares with guests. */
+export const carriedAsks = (asks, doc) => withContext(asks.filter((a) => Doc.OPEN_STATUSES.includes(a.status) || isMarked(a)), doc).map(Doc.withoutPictures);
 /**
  * Place a marked change in another copy of the script: a guest's (the same block ids) or, `byIndex`, the script
  * read again after a reload or a Discard (new ids: its block is found by its place). Only where its text and up to

@@ -477,3 +477,27 @@ test("step M: an old draft's mark without its time never becomes the newest", ()
   C.endExpired([old, fresh], T + 1000);
   assert.equal(C.newestMarked([old, fresh]), fresh);
 });
+
+// One rule for the asks that travel with the script: the safety-net copy and what guests get (daily architecture fix).
+test("carriedAsks: open asks and marked changes travel, copied with their places and without waiting pictures; shareAsks is the same rule", () => {
+  const doc = script(), p = paras(doc)[0];
+  const marked = answered(doc, p.id, "start here", { kind: "replace", text: "begin" });
+  landIn(doc, [marked], marked, 7);
+  const waiting = D.makeAsk(doc, { blockId: p.id, start: 18, end: 22, action: "shorter", by: { id: "lex" } });
+  const closed = { ...D.makeAsk(doc, { blockId: p.id, start: 0, end: 2, action: "facts", by: { id: "lex" } }), status: "kept" };
+  const pic = "data:image/jpeg;base64,/9j/AA==";
+  const sketch = { id: "s1", scope: "broll", action: "sketch", status: "answered", shots: [{ id: "B1" }], answer: { kind: "sketches", sketches: { B1: pic }, done: {} } };
+  const before = JSON.stringify([marked, waiting, closed, sketch]);
+  const carried = C.carriedAsks([marked, waiting, closed, sketch], doc);
+  assert.deepEqual(carried.map((a) => a.id), [marked.id, waiting.id, sketch.id], "a closed ask stays behind");
+  assert.notEqual(carried[1], waiting, "copies");
+  assert.deepEqual(carried[0].change.ctx, { index: 2, before: "We ", after: ". Then we go on." });
+  assert.ok(!JSON.stringify(carried).includes("data:"), "waiting pictures travel without the image");
+  assert.equal(JSON.stringify([marked, waiting, closed, sketch]), before, "the asks themselves stay as they are");
+  assert.equal(shareAsks, C.carriedAsks);
+});
+
+test("skippedText: names each skipped quote and why, or nothing", () => {
+  assert.equal(C.skippedText([]), "");
+  assert.equal(C.skippedText([{ quote: "a b", why: "not found" }, { quote: "c", why: "in a link" }]), ' Skipped: "a b" (not found); "c" (in a link).');
+});
