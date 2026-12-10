@@ -4086,13 +4086,12 @@ const NOT_HERE = "This tab is editing someone else's shared script. Your agent w
 // offerName, the name the link gave) until Lex clicks it.
 const agent = { key: null, agentKey: null, offer: null, offerName: "", ready: false, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
 
-// Keeps the pairing, and marks for good that this browser paired: from now on an agent's link needs Lex's click.
-// Disconnect forgets the pairing, never the mark.
+// Keeps the pairing. The mark that this browser paired comes only when the relay takes it (onRelayMessage), so a
+// first link the relay refuses leaves the browser as it was.
 function keepPairing(agentKey, key = tabKeyFor(parsePairKey(agentKey).id)) {
   agent.key = key;
   agent.agentKey = agentKey;
   store.set("agent", { key, agent: agentKey });
-  store.set("pairedBefore", true);
 }
 // A kept pairing is used only when both halves are well formed and belong together.
 function keptPairing(saved) {
@@ -4116,7 +4115,7 @@ Header: Authorization: ${auth}
      { "mcpServers": { "script-editor": { "url": "${url}", "headers": { "Authorization": "${auth}" } } } }
    If you can't change your settings yourself, tell me exactly what to paste where.
 2. Reload MCP servers, then use the watch_script prompt (or call wait_for_asks in a loop and answer each ask with answer_ask, answer_broll or sketch_shot, as the ask calls for).
-Keep the token private. It works until I press Disconnect MCP.`;
+Keep the token private. It works until I press Disconnect MCP or the editor goes unused for 60 days.`;
 }
 
 const relayUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/relay`;
@@ -4158,7 +4157,9 @@ function connectRelay() {
 }
 function onRelayMessage(m) {
   // The relay took the kept pairing: an agent's link that came meanwhile is dropped, so no later refusal can take it.
-  if (m.type === "ready") { agent.ready = true; agent.offer = null; agent.offerName = ""; }
+  // This browser is marked for good as one that paired: from now on an agent's link needs Lex's click. Disconnect
+  // forgets the pairing, never the mark.
+  if (m.type === "ready") { agent.ready = true; agent.offer = null; agent.offerName = ""; store.set("pairedBefore", true); }
   else if (m.type === "agent") {
     agent.info = { name: String(m.name || ""), version: String(m.version || "") };
     agent.state = "on";
@@ -4491,8 +4492,10 @@ function renderAgent() {
   // An agent's link waiting for the click names that agent, with its logo when the link gave a name.
   const offered = agent.offerName ? agentBrand(agent.offerName) : null;
   const offerLabel = agentOfferLabel(agent.offerName);
-  // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29).
-  const key = agent.state === "on" ? brand.icon : agent.state === "offered" && offered ? offered.icon : "mcp", mark = btn.querySelector("svg.i");
+  // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29). A waiting link
+  // never shows the MCP mark: its agent's logo, or the link mark when the link names none, on the link's own colour
+  // (app.css), so it stands apart from the plain button also where the labels are hidden.
+  const key = agent.state === "on" ? brand.icon : agent.state === "offered" ? (offered ? offered.icon : "link") : "mcp", mark = btn.querySelector("svg.i");
   if (mark && mark.dataset.key !== key) mark.outerHTML = icon(key).replace("<svg ", `<svg data-key="${key}" `);
   $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : agent.state === "offered" ? offerLabel : "Connect your agent";
   btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : agent.state === "offered" ? offerLabel : "";

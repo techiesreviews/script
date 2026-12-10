@@ -29,7 +29,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 
 ## Asks and the agent
 
-- **your agent** — the person's own AI, connected over MCP ("Connect your agent"). In screens it may be "AI" ("AI working", "AI done"). *Not:* assistant, bot, copilot, built-in AI. The editor never calls an AI itself. An agent's pairing link waiting for the click reads "Connect <agent>", or "Connect linked agent" when the link has no name (or a name that copies the plain button, or has letters outside plain ASCII); it never reads "Connect your agent".
+- **your agent** — the person's own AI, connected over MCP ("Connect your agent"). In screens it may be "AI" ("AI working", "AI done"). *Not:* assistant, bot, copilot, built-in AI. The editor never calls an AI itself. An agent's pairing link waiting for the click reads "Connect <agent>", or "Connect linked agent" when the link has no name (or a name that copies the plain button, or has letters outside plain ASCII); it never reads "Connect your agent". Where the labels are hidden it shows its warm tint and its own mark, never the MCP mark.
 - **ask** — a request to your agent on selected words, typed in the edit bar or picked as a command. *Not:* prompt, query, pin, request (in screens). `code:` `ask`.
 - **edit bar** — the bar under selected words: **B**, the link icon and the ask input. *Not:* toolbar, popup, bubble menu.
 - **command** — a ready-made ask: Shorter, Simpler, Sound like me, B-roll, Add B-roll, More (Explain how it works, Check facts, Find links). The command is "Sound like me" (do this); the button and its marks are "Sounds like me" (a check). Both are meant; don't make them match.
