@@ -269,8 +269,8 @@ async function pairLink() {
   const longKey = newPairing().agentKey;
   await page.eval(`location.hash = ${JSON.stringify(`#pair=${longKey}&agent=${"A".repeat(60)}`)}`);
   await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a long-named link waits on the agent button");
-  const fits = await page.eval(`(() => { const b = document.querySelector("#agentBtn"), end = b.closest(".top__end"); return b.getBoundingClientRect().width <= 14 * 16 && end.scrollWidth <= end.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()`);
-  check(fits, `${tag} a long agent name is cut off and the top bar does not overflow`);
+  const fits = await page.eval(`(() => document.querySelector("#agentBtn").getBoundingClientRect().width <= 14 * 16 && document.documentElement.scrollWidth <= innerWidth)()`);
+  check(fits, `${tag} a long agent name is cut off and the page does not scroll sideways`);
   check(await page.eval(`document.querySelector("#agentBtn").popoverTargetElement === null`), `${tag} while a link waits the agent button is not a menu button`);
   await page.send("Page.reload");
   await sleep(300);
@@ -291,6 +291,29 @@ async function pairLink() {
   for (let i = 0; i < 40 && !linked; i++) { try { await mcp(bridge, "list_scripts", {}); linked = true; } catch { await sleep(150); } }
   check(linked, `${tag} after the click the link's key reaches the tab`);
   await clean(page, tag, "a link after Disconnect and the click");
+
+  // In the editor the top bar is full: a long-named link waiting on the button leaves the switch centred and the
+  // script's name room, just above the width where labels hide and at the usual width.
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "on"`, "the agent shows as connected again");
+  await page.click("#agentBtn");
+  await page.until(`document.querySelector("#agentMenu").matches(":popover-open")`, "the agent menu");
+  await page.click("#mcpAction");
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "off"`, "Disconnect");
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await page.click("#emptySample");
+  await page.until(`!document.querySelector("#viewSwitch").hidden && document.querySelectorAll(".shot-frame").length >= 8`, "the demo in the editor");
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}&agent=${"A".repeat(60)}`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a long-named link waits in the editor");
+  const layout = `(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), b = r("#agentBtn"), s = r("#viewSwitch"), d = r("#docInfo");
+    return { button: Math.round(b.width), off: Math.round(Math.abs(s.left + s.width / 2 - document.documentElement.clientWidth / 2)), name: Math.round(d.width), gaps: d.right <= s.left && s.right <= b.left, scroll: document.documentElement.scrollWidth <= innerWidth }; })()`;
+  for (const width of [1280, 1100]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    const m = await page.eval(layout);
+    check(m.button <= 14 * 16 && m.off <= 2 && m.name >= 6 * 16 && m.gaps && m.scroll, `${tag} at ${width}px in the editor a long-named link keeps the switch centred and the script's name in view`, JSON.stringify(m));
+  }
+  await clean(page, tag, "a long-named link in the editor");
   await page.close();
 }
 
