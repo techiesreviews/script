@@ -116,9 +116,10 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .voice-btn:disabled svg { color: var(--faint); }
 .status-dot { inline-size: 8px; block-size: 8px; border-radius: 50%; flex: none; background: var(--faint); opacity: 0.6; }
 .agent-btn > svg { display: none; }
-/* Not connected yet: the MCP mark in place of the grey dot, at every width (Lex, 2026-10-29). */
-.agent-btn[data-state="off"] > svg { display: block; }
-.agent-btn[data-state="off"] > .status-dot { display: none; }
+/* Not connected yet: the MCP mark in place of the grey dot, at every width (Lex, 2026-10-29). An agent's link waiting
+   for Lex's click ("offered") shows that agent's logo the same way. */
+.agent-btn:is([data-state="off"], [data-state="offered"]) > svg { display: block; }
+.agent-btn:is([data-state="off"], [data-state="offered"]) > .status-dot { display: none; }
 .voice-btn[data-state="waiting"] .count, .agent-btn[data-state="waiting"] .status-dot { background: var(--accent); opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .agent-btn[data-state="waiting"] .status-dot { animation: pulse 1.2s ease-in-out infinite; }

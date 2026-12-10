@@ -228,8 +228,9 @@ async function run(width, height) {
   await fresh.close();
 }
 
-// TOOLS-586: the bridge's first pairing is a #pair= link. The tab takes it, clears the address bar, keeps the pairing
-// and answers the agent; after a reload the same key still reaches it, and a second link (another pairing) is not taken.
+// TOOLS-586: the bridge's first pairing is a #pair= link. A browser that never paired takes it with no click, clears the
+// address bar, keeps the pairing and answers the agent; after a reload the same key still reaches it, and a second link
+// (another pairing) is not taken. After Disconnect a link waits on the agent button until it is clicked.
 async function pairLink() {
   const tag = "pair link:";
   const { agentKey } = newPairing();
@@ -253,6 +254,29 @@ async function pairLink() {
   check((await page.eval(`location.hash`)) === "" && (await page.eval(kept))?.agent === agentKey, `${tag} a second link does not replace the kept pairing`);
   check(await reaches(), `${tag} the kept pairing still answers`);
   await clean(page, tag, "pair link and reload");
+
+  // After Disconnect this browser has paired before: a link waits on the agent button with the agent's name, the
+  // click pairs (and does not open the menu).
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "on"`, "the agent shows as connected");
+  await page.click("#agentBtn");
+  await page.until(`document.querySelector("#agentMenu").matches(":popover-open")`, "the agent menu");
+  await page.click("#mcpAction");
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "off"`, "Disconnect");
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const bridge = newPairing().agentKey;
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${bridge}&agent=Claude%20Code`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "the link waits on the agent button");
+  check((await page.eval(`location.hash`)) === "" && (await page.eval(kept)) === null, `${tag} after Disconnect a link is not taken without the click`);
+  check((await page.eval(`document.querySelector("#agentBtnLabel").textContent`)) === "Connect Claude", `${tag} the agent button names the link's agent`);
+  check(!(await mcp(bridge, "list_scripts", {}).then(() => true, () => false)), `${tag} the link's key reaches nothing before the click`);
+  await page.click("#agentBtn");
+  check(!(await page.eval(`document.querySelector("#agentMenu").matches(":popover-open")`)), `${tag} the click pairs instead of opening the menu`);
+  check((await page.eval(kept))?.agent === bridge, `${tag} the click keeps the link's pairing`);
+  let linked = false;
+  for (let i = 0; i < 40 && !linked; i++) { try { await mcp(bridge, "list_scripts", {}); linked = true; } catch { await sleep(150); } }
+  check(linked, `${tag} after the click the link's key reaches the tab`);
+  await clean(page, tag, "a link after Disconnect and the click");
   await page.close();
 }
 

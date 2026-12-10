@@ -35,8 +35,12 @@ export async function sha256hex(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-// The agent's key from a "#pair=<key>" link (the fleet bridge opens one for the first pairing), else null.
+// { key, name } from a "#pair=<agent key>" link, with "&agent=<name>" optional (the fleet bridge opens one to pair),
+// else null. The name is only shown on the agent button; a name that can't be read is left out.
 export function readPairLink(hash) {
-  const m = typeof hash === "string" ? hash.match(/^#pair=(.+)$/) : null;
-  return m && parsePairKey(m[1]) ? m[1] : null;
+  const m = typeof hash === "string" ? hash.match(/^#pair=([^&]+)(?:&agent=([^&]*))?$/) : null;
+  if (!m || !parsePairKey(m[1])) return null;
+  let name = "";
+  try { name = decodeURIComponent(m[2] || "").trim().slice(0, 60); } catch { /* a broken name is no name */ }
+  return { key: m[1], name };
 }
