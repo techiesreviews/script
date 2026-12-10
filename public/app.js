@@ -4474,6 +4474,11 @@ function undoScript() {
   changed();
 }
 
+// The label of a link waiting on the agent button. It never reads "Connect your agent", so a click meant to open the
+// menu is never taken as a yes to a link.
+function agentOfferLabel(name) {
+  return name ? `Connect ${agentBrand(name).name}` : "Connect linked agent";
+}
 function renderAgent() {
   const btn = $("#agentBtn"), act = $("#mcpAction");
   btn.dataset.state = agent.state;
@@ -4481,7 +4486,7 @@ function renderAgent() {
   const brand = agentBrand(agent.info?.name), name = brand.name;
   // An agent's link waiting for the click names that agent, with its logo when the link gave a name.
   const offered = agent.offerName ? agentBrand(agent.offerName) : null;
-  const offerLabel = offered ? `Connect ${offered.name}` : "Connect your agent";
+  const offerLabel = agentOfferLabel(agent.offerName);
   // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29).
   const key = agent.state === "on" ? brand.icon : agent.state === "offered" && offered ? offered.icon : "mcp", mark = btn.querySelector("svg.i");
   if (mark && mark.dataset.key !== key) mark.outerHTML = icon(key).replace("<svg ", `<svg data-key="${key}" `);
