@@ -3675,7 +3675,7 @@ $$("#editBar [data-act]").forEach((b) => (b.innerHTML = `${icon(ACT_ICON[b.datas
 // when a script has a linked list or B-roll asks, when the Storyboard opens, or when the agent sends B-roll; opening a
 // script without any of that downloads none of it. Until it is here, the app answers for it below: no list.
 // Bump with createBroll's: a tab opened before a release that loads the module after it stops instead of mixing them.
-const BROLL_SEAM = 5;
+const BROLL_SEAM = 6;
 let brollApi = null, brollLoading = null, brollFailed = false;
 // Before the module is here: the open script (`token`, which only opening another script changes), whether its link
 // is being looked up and the link found, the draft's "Check" flags and, for a guest, the host's list as it came last.
@@ -4080,7 +4080,8 @@ const SCRIPT_MOVED = "The person opened another script meanwhile, so nothing cha
 const NOT_HERE = "This tab is editing someone else's shared script. Your agent works only in your own scripts.";
 // The pairing (TOOLS-586): this tab's key (key) and the agent's key (agentKey), two halves of one pairing made here in
 // the browser. Both are kept in this browser, so a reload reconnects; the relay keeps only their hashes. offer is an
-// agent's pairing link (#pair=) that came while another pairing was kept: it is taken only if the kept one is refused.
+// agent's pairing link (#pair=) that came while another pairing was kept: it is taken only if the relay refuses the kept
+// one on this try, and dropped as soon as the relay takes it.
 const agent = { key: null, agentKey: null, offer: null, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
 
 function keepPairing(agentKey, key = tabKeyFor(parsePairKey(agentKey).id)) {
@@ -4151,7 +4152,9 @@ function connectRelay() {
   });
 }
 function onRelayMessage(m) {
-  if (m.type === "agent") {
+  // The relay took the kept pairing: an agent's link that came meanwhile is dropped, so no later refusal can take it.
+  if (m.type === "ready") agent.offer = null;
+  else if (m.type === "agent") {
     agent.info = { name: String(m.name || ""), version: String(m.version || "") };
     agent.state = "on";
     renderAgent();
@@ -4550,7 +4553,9 @@ $("#voiceGuideInput").addEventListener("change", async (e) => {
 setInterval(() => { try { if (agent.ws?.readyState === WebSocket.OPEN) agent.ws.send('{"type":"ping"}'); } catch { /* closed */ } }, 45_000);
 // An agent's pairing link (TOOLS-586): the fleet bridge opens https://script.techies.tools/#pair=<its key> once, so the
 // first pairing needs no click. The key leaves the address bar at once. It is taken only when this browser keeps no
-// pairing; while one is kept, it waits as the offer and is taken only if the kept one is refused. Never in a guest's tab.
+// pairing; while one is kept, it waits as the offer and is taken only if the relay refuses the kept one before taking
+// it (a pairing that ended while the editor was closed). Never in a guest's tab. Anyone can make such a link, so a
+// browser without a pairing takes one it is sent; the agent's name then shows on the agent button.
 function takePairLink() {
   const agentKey = roomLink || state.guest ? null : readPairLink(location.hash);
   if (!agentKey) return false;

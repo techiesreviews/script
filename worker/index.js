@@ -27,7 +27,8 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/agent-token") {
       // The agent's check (and the fleet bridge's renew step) that its pairing still holds. It hands out no key:
-      // a pairing starts only from the tab. Disconnected answers blocked, so the agent stops trying.
+      // a pairing starts only from the tab, and it does not extend one. Disconnected answers blocked, so the agent
+      // stops trying; any other 401 (expired among them) tells a bridge to pair again by its #pair= link.
       const say = (status, body, headers = {}) => noindex(Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } }));
       if (request.method !== "POST") return say(405, { error: "Method not allowed" }, { Allow: "POST" });
       const origin = request.headers.get("Origin");
