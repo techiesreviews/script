@@ -10,6 +10,7 @@
 // Chrome, then: node scripts/smoke-broll-lazy.mjs <base URL> <Chrome debugging port>
 // Its traffic goes to the base URL and the debugging port only.
 import { setMaxListeners } from "node:events";
+import { newPairing } from "../public/agent-link.js";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -110,11 +111,16 @@ async function clean(page, tag, what) {
   check(seen.length === 0, `${tag} ${what}: no CSP violation or error`, [...new Set(seen)].join(" | ").slice(0, 400));
 }
 const loaded = (page) => new Set(page.broll.map((r) => r.url));
-async function startScreen(page, token = null) {
+// A pairing made as the tab makes one; its agent key is the token the agent sends.
+function paired() {
+  const { agentKey, tabKey } = newPairing();
+  return { token: agentKey, saved: { key: tabKey, agent: agentKey } };
+}
+async function startScreen(page, pairing = null) {
   await page.send("Page.navigate", { url: `${BASE}/` });
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the start screen");
-  if (token) {
-    await page.eval(`localStorage.setItem("script-editor:agent", JSON.stringify({ token: ${JSON.stringify(token)}, createdAt: Date.now() }))`);
+  if (pairing) {
+    await page.eval(`localStorage.setItem("script-editor:agent", ${JSON.stringify(JSON.stringify(pairing.saved))})`);
     await page.send("Page.reload");
     await sleep(300);
     await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the start screen");
@@ -159,9 +165,9 @@ async function run(width, height) {
   await fresh.close();
 
   // The agent's B-roll call loads the module too: upload_image answers with an address in a script without a list.
-  const { token } = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
+  const agentPairing = paired(), { token } = agentPairing;
   const agentPage = await openPage(width, height);
-  await startScreen(agentPage, token);
+  await startScreen(agentPage, agentPairing);
   await agentPage.click("#emptyNew");
   await agentPage.until(`!document.querySelector("#layout").hidden`, "the new script");
   let linked = false;
@@ -279,10 +285,10 @@ async function runEdges(width, height) {
   await draftPage.close();
 
   // The module can't load: the Storyboard says so, the agent is told, and a script without B-roll still saves.
-  const { token } = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
+  const failPairing = paired(), { token } = failPairing;
   const failPage = await openPage(width, height, { failBroll: true });
   failPage.failBroll = true;
-  await startScreen(failPage, token);
+  await startScreen(failPage, failPairing);
   await newScript(failPage, "Fail check");
   await failPage.click('#viewSwitch [data-view="board"]');
   check(await failPage.until(`/Couldn't load the storyboard/.test(document.querySelector("#board").textContent)`, "the note on the storyboard"), `${tag} a module that can't load: the Storyboard says to reload`);
@@ -308,9 +314,9 @@ async function runEdges(width, height) {
 
   // An agent's suggestion sent while the module loads is for the script open then: another script opened meanwhile
   // gets nothing, and the agent is told.
-  const { token: t2 } = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
+  const holdPairing = paired(), { token: t2 } = holdPairing;
   const holdPage = await openPage(width, height, { holdBroll: true });
-  await startScreen(holdPage, t2);
+  await startScreen(holdPage, holdPairing);
   await newScript(holdPage, "Hold check A");
   let on = false;
   for (let i = 0; i < 40 && !on; i++) { on = !(await mcp(t2, "get_script", {})).error; if (!on) await sleep(150); }

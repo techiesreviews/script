@@ -6,6 +6,7 @@
 //   node scripts/smoke-several-scripts.mjs <base URL> <Chrome debugging port> [screenshot folder]
 // Its traffic goes to the base URL and the debugging port only.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { newPairing } from "../public/agent-link.js";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -147,11 +148,11 @@ const where = (page) => page.eval(`(() => { const s = getSelection(), el = docum
 // A fresh profile with the agent connected.
 async function connect(width, height, extra = "") {
   const page = await openTab(width, height, extra);
-  const minted = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
-  const mcp = agentFor(minted.token);
+  const pairing = newPairing();
+  const mcp = agentFor(pairing.agentKey);
   await page.send("Page.navigate", { url: `${BASE}/` });
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the start screen");
-  await page.eval(`localStorage.setItem("script-editor:agent", ${JSON.stringify(JSON.stringify({ token: minted.token, createdAt: Date.now() }))}); true`);
+  await page.eval(`localStorage.setItem("script-editor:agent", ${JSON.stringify(JSON.stringify({ key: pairing.tabKey, agent: pairing.agentKey }))}); true`);
   await page.send("Page.reload", {});
   await sleep(300);
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the start screen after the token");

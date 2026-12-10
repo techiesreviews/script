@@ -5,6 +5,7 @@
 // node scripts/smoke-keep-all.mjs <base URL> <Chrome debugging port> [folder for screenshots]
 // It plays the agent over fetch to /mcp and the person with real clicks over CDP. Its traffic goes to the base URL and the debugging port.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { newPairing } from "../public/agent-link.js";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -99,11 +100,11 @@ const drawing = (n) => `<svg viewBox="0 0 260 140"><circle cx="${40 + n * 20}" c
 
 // A fresh person with the demo open, and the agent connected to their tab.
 async function openDemo(width, height) {
-  const { token } = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
+  const { agentKey: token, tabKey } = newPairing();
   const page = await openPage(width, height);
   await page.send("Page.navigate", { url: `${BASE}/` });
   await page.until(`document.readyState === "complete"`, "the page loads");
-  await page.eval(`localStorage.setItem("script-editor:agent", JSON.stringify({ token: ${JSON.stringify(token)}, createdAt: Date.now() }))`);
+  await page.eval(`localStorage.setItem("script-editor:agent", ${JSON.stringify(JSON.stringify({ key: tabKey, agent: token }))})`);
   await page.send("Page.reload");
   await sleep(300);
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen");

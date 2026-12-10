@@ -2,6 +2,8 @@
 // Smoke test for the relay and MCP. Start the Worker first: npx wrangler@4 dev
 // Then: node scripts/smoke-relay.mjs [base URL, default http://127.0.0.1:8787]
 // It plays the editor tab over WebSocket and the agent over fetch to /mcp. No network beyond the local Worker.
+import { newPairing } from "../public/agent-link.js";
+
 const BASE = (process.argv[2] || process.env.SMOKE_BASE || "http://127.0.0.1:8787").replace(/\/$/, "");
 const WS_BASE = BASE.replace(/^http/, "ws");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -10,26 +12,20 @@ const check = (ok, label, extra = "") => {
   console.log(`${ok ? "ok" : "FAIL"} ${label}${extra && !ok ? ` (${extra})` : ""}`);
   if (!ok) failures++;
 };
-// Tokens come from the Worker, with its own time inside: se2-<birth time in base36>-<random>.
-async function agentToken() {
-  const res = await fetch(`${BASE}/api/agent-token`, { method: "POST" });
-  const body = await res.json();
-  if (res.status !== 200 || !/^se2-[0-9a-z]{8,10}-[A-Za-z0-9_-]{43}$/.test(body.token)) throw new Error(`POST /api/agent-token: ${res.status} ${JSON.stringify(body)}`);
-  return body;
-}
-// A token made by hand with any birth time: it has the right form, so only its time can refuse it.
-const handMade = (born) => `se2-${born.toString(36)}-${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}`;
-// What a tab hears when it connects with this token: the close code, or "open" if it stays open.
-function relayAnswer(t) {
+// A pairing is made by the tab (TOOLS-586): the tab's key and the agent's key share one id. The agent's key is the token.
+const pairing = newPairing();
+const token = pairing.agentKey;
+const protocols = (p) => ["script-editor", `t.${p.tabKey}`, `a.${p.agentKey}`];
+// What a tab hears when it connects with these keys: the close code, or "open" if it stays open.
+function relayAnswer(p) {
   return new Promise((resolve) => {
-    const s = new WebSocket(`${WS_BASE}/api/relay`, ["script-editor", `t.${t}`]);
+    const s = new WebSocket(`${WS_BASE}/api/relay`, protocols(p));
     const timer = setTimeout(() => { try { s.close(); } catch { /* closed */ } resolve("open"); }, 2000);
     s.addEventListener("close", (e) => { clearTimeout(timer); resolve(e.code); });
     s.addEventListener("error", () => {});
   });
 }
-const minted = await agentToken();
-const token = minted.token;
+const renew = (key, headers = {}) => fetch(`${BASE}/api/agent-token`, { method: "POST", headers: { ...headers, ...(key ? { Authorization: `Bearer ${key}` } : {}) } });
 
 /* ---------- The fake tab ---------- */
 const asks = [];
@@ -38,7 +34,7 @@ const received = { agent: null, answers: [], broll: [] };
 let ws;
 function tabConnect() {
   return new Promise((resolve, reject) => {
-    ws = new WebSocket(`${WS_BASE}/api/relay`, ["script-editor", `t.${token}`]);
+    ws = new WebSocket(`${WS_BASE}/api/relay`, protocols(pairing));
     ws.addEventListener("open", () => resolve());
     ws.addEventListener("error", (e) => reject(new Error(e.message || "WebSocket error")));
     ws.addEventListener("message", (e) => onTabMessage(JSON.parse(e.data)));
@@ -115,22 +111,20 @@ async function mcp(method, params, { auth = token, origin, notification = false 
 const toolText = (r) => r.body?.result?.content?.[0]?.text ?? "";
 
 try {
-  check(Math.abs(minted.createdAt - Date.now()) < 5 * 60_000 && parseInt(token.split("-")[1], 36) === minted.createdAt, "POST /api/agent-token gives a token with its birth time inside", JSON.stringify(minted));
+  // The renew step mints nothing: without a pairing's key it is refused (TOOLS-586).
   const tokenGet = await fetch(`${BASE}/api/agent-token`);
   check(tokenGet.status === 405, "GET /api/agent-token gets 405", tokenGet.status);
-  const tokenForeign = await fetch(`${BASE}/api/agent-token`, { method: "POST", headers: { Origin: "https://evil.example" } });
+  const tokenForeign = await renew(token, { Origin: "https://evil.example" });
   check(tokenForeign.status === 403, "POST /api/agent-token from another site gets 403", tokenForeign.status);
+  const noKey = await renew(null);
+  check(noKey.status === 401 && !("token" in (await noKey.json())), "POST /api/agent-token without a key gets 401 and no token", noKey.status);
 
-  // A token past its time, or from the future, is refused by the Worker itself.
-  for (const [label, born] of [["9 hours old", Date.now() - 9 * 3600_000], ["1 hour in the future", Date.now() + 3600_000]]) {
-    const t = handMade(born);
-    const code = await relayAnswer(t);
-    check(code === 4003, `a token ${label}: the relay closes the tab with 4003`, code);
-    const r = await mcp("tools/list", null, { auth: t });
-    check(r.status === 401, `a token ${label}: /mcp gets 401`, r.status);
-  }
+  // A tab whose two keys don't belong together is refused.
+  const other = newPairing();
+  const mixed = await relayAnswer({ tabKey: pairing.tabKey, agentKey: other.agentKey });
+  check(mixed !== "open", "a tab with keys from two pairings is refused", mixed);
 
-  // Before any tab: the token is unknown, so the relay refuses it.
+  // Before any tab: the pairing is unknown, so the relay refuses it.
   const early = await mcp("tools/list");
   check(early.status === 401, "unknown token gets 401", early.status);
   const none = await mcp("tools/list", null, { auth: null });
@@ -218,17 +212,25 @@ try {
   await tabConnect();
   check((await Promise.race([closed, sleep(3000).then(() => "none")])) === 4001, "an older tab is closed with 4001");
 
-  // Disconnect: the tab revokes the token, then the agent is refused.
+  // The renew step answers while the pairing lives.
+  const renewed = await renew(token);
+  const renewedBody = await renewed.json();
+  check(renewed.status === 200 && renewedBody.ok === true && renewedBody.expiresAt > Date.now(), "the renew step answers 200 with the pairing's end", JSON.stringify(renewedBody));
+
+  // Disconnect: the tab revokes the pairing, then the agent is refused and told so.
   ws.send(JSON.stringify({ type: "revoke" }));
   await sleep(400);
   const after = await mcp("tools/list");
-  check(after.status === 401, "a revoked token gets 401", after.status);
-  const reopened = await relayAnswer(token);
-  check(reopened === 4003, "a revoked token stays refused for a new tab", reopened);
+  check(after.status === 401 && after.body?.error?.data?.blocked === true, "a revoked pairing gets 401, marked blocked", JSON.stringify(after.body));
+  const renewAfter = await renew(token);
+  check(renewAfter.status === 401 && (await renewAfter.json()).blocked === true, "the renew step says a revoked pairing is blocked", renewAfter.status);
+  const reopened = await relayAnswer(pairing);
+  check(reopened === 4003, "a revoked pairing stays refused for a new tab", reopened);
 
   // No tab connected: tools say the editor is not open.
-  const { token: token2 } = await agentToken();
-  const ws2 = new WebSocket(`${WS_BASE}/api/relay`, ["script-editor", `t.${token2}`]);
+  const second = newPairing();
+  const token2 = second.agentKey;
+  const ws2 = new WebSocket(`${WS_BASE}/api/relay`, protocols(second));
   await new Promise((r) => ws2.addEventListener("open", r));
   ws2.close();
   await sleep(400);
