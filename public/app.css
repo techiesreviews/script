@@ -117,13 +117,12 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .status-dot { inline-size: 8px; block-size: 8px; border-radius: 50%; flex: none; background: var(--faint); opacity: 0.6; }
 .agent-btn > svg { display: none; }
 /* Not connected yet: the MCP mark in place of the grey dot, at every width (Lex, 2026-10-29). An agent's link waiting
-   for Lex's click ("offered") shows that agent's logo (the link mark when it names none) the same way. */
+   for Lex's click ("offered") shows that agent's logo (the unknown agent's sparkle when it names none) the same way. */
 .agent-btn:is([data-state="off"], [data-state="offered"]) > svg { display: block; }
 .agent-btn:is([data-state="off"], [data-state="offered"]) > .status-dot { display: none; }
 /* A link waiting for Lex's click stands apart from the plain button at every width, also where the labels are hidden:
    the warm tint and border (as Share's warning), never the plain button's MCP mark (app.js). */
 .tb.agent-btn[data-state="offered"] { background: var(--accent-faint); border-color: color-mix(in oklch, var(--accent) 45%, transparent); color: var(--accent-ink); }
-.tb.agent-btn[data-state="offered"]:active { background: var(--accent-soft); }
 .voice-btn[data-state="waiting"] .count, .agent-btn[data-state="waiting"] .status-dot { background: var(--accent); opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .agent-btn[data-state="waiting"] .status-dot { animation: pulse 1.2s ease-in-out infinite; }
@@ -135,11 +134,13 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
   :is(.tb.tb--primary, .menu-action.menu-action--primary):hover { background: color-mix(in oklch, var(--accent) 90%, var(--ink)); }
   .tb.agent-btn[data-state="offered"]:hover { background: color-mix(in oklch, var(--accent) 12%, transparent); }
 }
+/* After the hover, so a held press shows (as Share's warning). */
+.tb.agent-btn[data-state="offered"]:active { background: var(--accent-soft); }
 /* A connected agent's name, or a waiting link's "Connect <name>", is cut off with an ellipsis (the full name is in the tooltip). The fixed labels are never cut off. */
 .agent-btn[data-state="on"] .lbl { max-inline-size: 7rem; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 .agent-btn[data-state="offered"] .lbl { max-inline-size: 11rem; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 /* Labels go first, so the actions fit in their half of the bar and the switch stays centred.
-   Hidden labels stay readable for screen readers; the icon (the MCP mark, or the connected agent's logo) shows next to the status dot (none while not connected). */
+   Hidden labels stay readable for screen readers; the icon (the MCP mark, the connected agent's logo, or a waiting link's own mark on its tint) shows next to the status dot (none while not connected). */
 @container app (width < 68rem) {
   .voice-btn, .agent-btn { position: relative; }
   .voice-btn .lbl, .agent-btn .lbl { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; }

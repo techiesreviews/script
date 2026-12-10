@@ -363,6 +363,29 @@ async function pairLink() {
       `${tag} at ${width}px, with the labels hidden, a link without a name shows its own mark and tint, unlike the plain button`, JSON.stringify({ plain: plainBtn, link: linkBtn }));
   }
   await clean(page, tag, "a link without a name under the label width");
+
+  // While sharing, the labels hide under 100rem and Share shows the chain ("Copy edit link"): a waiting link without a
+  // name must not wear Share's mark or colour beside it (release review round 1).
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await page.send("Page.reload");
+  await sleep(300);
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen at 1280px");
+  await page.click("#emptySample");
+  await page.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the demo to share");
+  await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
+  await page.click("#shareBtn");
+  await page.until(`!!window.__link && document.querySelector("#shareLabel").textContent === "Copy edit link"`, "sharing, with Share's chain", 8000);
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a link without a name waits while sharing");
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  await sleep(200);
+  const beside = await page.eval(`(() => { const a = document.querySelector("#agentBtn"), s = document.querySelector("#shareBtn"), mark = a.querySelector("svg.i").cloneNode(true);
+    mark.removeAttribute("data-key");
+    return { agentKey: a.querySelector("svg.i").dataset.key, sameMark: mark.outerHTML === document.querySelector("#shareIcon svg")?.outerHTML, agentBg: getComputedStyle(a).backgroundColor, shareBg: getComputedStyle(s).backgroundColor,
+      labels: Math.round(document.querySelector("#agentBtnLabel").getBoundingClientRect().width) }; })()`);
+  check(beside.labels <= 1 && beside.agentKey !== "link" && !beside.sameMark && beside.agentBg !== beside.shareBg,
+    `${tag} at 1280px while sharing, a link without a name has neither Share's mark nor its colour`, JSON.stringify(beside));
+  await clean(page, tag, "a link without a name beside Share");
   await page.close();
 }
 
