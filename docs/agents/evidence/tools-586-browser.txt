@@ -44,8 +44,16 @@ ok a revoked pairing stays refused for a new tab
 ok with no tab, tools say the editor is not open
 RESULT: ok smoke
 
-== node scripts/smoke-csp.mjs (summary)
-ok lines: 51, FAIL lines: 0
+== node scripts/smoke-csp.mjs (summary; rerun after review round 1 with the pair-link check)
+ok lines: 59, FAIL lines: 0
+ok pair link: the link's key leaves the address bar
+ok pair link: the tab keeps the pairing with its own half
+ok pair link: the agent reaches the tab
+ok pair link: a reload keeps the same pairing
+ok pair link: after a reload the same key still reaches the tab
+ok pair link: a second link does not replace the kept pairing
+ok pair link: the kept pairing still answers
+ok pair link: pair link and reload: no CSP violation or error
 ok all
 
 == node scripts/smoke-several-scripts.mjs (summary)

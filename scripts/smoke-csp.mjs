@@ -228,8 +228,37 @@ async function run(width, height) {
   await fresh.close();
 }
 
+// TOOLS-586: the bridge's first pairing is a #pair= link. The tab takes it, clears the address bar, keeps the pairing
+// and answers the agent; after a reload the same key still reaches it, and a second link (another pairing) is not taken.
+async function pairLink() {
+  const tag = "pair link:";
+  const { agentKey } = newPairing();
+  const kept = `(() => { try { return JSON.parse(localStorage.getItem("script-editor:agent")); } catch { return null; } })()`;
+  const page = await openPage(1280, 800);
+  await page.send("Page.navigate", { url: `${BASE}/#pair=${agentKey}` });
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen");
+  check((await page.eval(`location.hash`)) === "", `${tag} the link's key leaves the address bar`);
+  const first = await page.eval(kept);
+  check(first?.agent === agentKey && typeof first?.key === "string" && first.key !== agentKey, `${tag} the tab keeps the pairing with its own half`);
+  const reaches = async () => { for (let i = 0; i < 40; i++) { try { await mcp(agentKey, "list_scripts", {}); return true; } catch { await sleep(150); } } return false; };
+  check(await reaches(), `${tag} the agent reaches the tab`);
+  await page.send("Page.reload");
+  await sleep(300);
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
+  check(JSON.stringify(await page.eval(kept)) === JSON.stringify(first), `${tag} a reload keeps the same pairing`);
+  check(await reaches(), `${tag} after a reload the same key still reaches the tab`);
+  const other = newPairing().agentKey;
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${other}`)}`);
+  await sleep(500);
+  check((await page.eval(`location.hash`)) === "" && (await page.eval(kept))?.agent === agentKey, `${tag} a second link does not replace the kept pairing`);
+  check(await reaches(), `${tag} the kept pairing still answers`);
+  await clean(page, tag, "pair link and reload");
+  await page.close();
+}
+
 await run(1280, 800);
 await run(390, 844);
+await pairLink();
 cdp.close();
 console.log(failures ? `FAIL ${failures}` : "ok all");
 process.exit(failures ? 1 : 0);

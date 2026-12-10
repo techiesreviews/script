@@ -28,6 +28,74 @@ test("connection prompt: the Claude Code, Codex and JSON settings are well forme
   assert.deepEqual(json.mcpServers["script-editor"], { url: `${origin}/mcp`, headers: { Authorization: `Bearer ${token}` } });
 });
 
+// The tab's side of the pairing (TOOLS-586): the functions are read from app.js and run with a stand-in store,
+// address bar and relay messages.
+const fn = (name) => app.match(new RegExp(`^function ${name}\\(.*\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, "m"))?.[0];
+async function pairingSide({ hash = "", guest = false, room = null, saved } = {}) {
+  const link = await import("../public/agent-link.js");
+  const kept = new Map(saved === undefined ? [] : [["agent", saved]]);
+  const location = { hash, pathname: "/", search: "" };
+  const history = { replaceState: (_s, _t, url) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
+  const store = { get: (k) => kept.get(k), set: (k, v) => (kept.set(k, v), true), del: (k) => kept.delete(k) };
+  const agent = { key: null, agentKey: null, offer: null, state: "off", info: null };
+  const body = ["keepPairing", "keptPairing", "takePairLink", "onRelayMessage"].map((n) => { assert.ok(fn(n), `${n} is found in app.js`); return fn(n); }).join("\n");
+  const make = new Function("agent", "store", "location", "history", "roomLink", "state", "parsePairKey", "tabKeyFor", "readPairLink", "renderAgent",
+    `${body}\nreturn { keepPairing, keptPairing, takePairLink, onRelayMessage };`);
+  const side = make(agent, store, location, history, room, { guest }, link.parsePairKey, link.tabKeyFor, link.readPairLink, () => {});
+  return { ...side, agent, kept, location, link };
+}
+
+test("pairing in the tab: a kept pairing is used only when both halves are well formed and share an id", async () => {
+  const { keptPairing, link } = await pairingSide();
+  const p = link.newPairing(), q = link.newPairing();
+  assert.deepEqual(keptPairing({ key: p.tabKey, agent: p.agentKey }), { key: p.tabKey, agentKey: p.agentKey });
+  assert.equal(keptPairing({ key: p.tabKey, agent: q.agentKey }), null, "halves of two pairings");
+  assert.equal(keptPairing({ token: "se2-old-8-hour-token" }), null, "an 8-hour token from before");
+  assert.equal(keptPairing({ key: "A".repeat(43), agent: "B".repeat(43) }), null, "43-character keys from before");
+  assert.equal(keptPairing(undefined), null);
+});
+
+test("pairing in the tab: a #pair= link pairs a tab that has none and leaves the address bar at once", async () => {
+  const { link } = await pairingSide();
+  const p = link.newPairing();
+  const { takePairLink, agent, kept, location } = await pairingSide({ hash: `#pair=${p.agentKey}` });
+  assert.equal(takePairLink(), true);
+  assert.equal(location.hash, "", "the key left the address bar");
+  assert.equal(agent.agentKey, p.agentKey);
+  assert.equal(link.parsePairKey(agent.key).id, link.parsePairKey(p.agentKey).id, "the tab's half shares the link's id");
+  assert.notEqual(agent.key, p.agentKey, "the tab makes its own secret");
+  assert.deepEqual(kept.get("agent"), { key: agent.key, agent: p.agentKey }, "kept for the next reload");
+});
+
+test("pairing in the tab: a guest's or a room's tab ignores a #pair= link", async () => {
+  const { link } = await pairingSide();
+  const p = link.newPairing();
+  for (const opts of [{ guest: true }, { room: { id: "room" } }]) {
+    const { takePairLink, agent, kept } = await pairingSide({ hash: `#pair=${p.agentKey}`, ...opts });
+    assert.equal(takePairLink(), false);
+    assert.equal(agent.key, null);
+    assert.equal(kept.has("agent"), false);
+  }
+});
+
+test("pairing in the tab: a link while a pairing is kept waits as the offer, and goes once the kept one holds", async () => {
+  const { link } = await pairingSide();
+  const mine = link.newPairing(), other = link.newPairing();
+  const same = await pairingSide({ hash: `#pair=${mine.agentKey}` });
+  same.keepPairing(mine.agentKey, mine.tabKey);
+  assert.equal(same.takePairLink(), false);
+  assert.equal(same.agent.offer, null, "the link of the kept pairing itself is no offer");
+
+  const s = await pairingSide({ hash: `#pair=${other.agentKey}` });
+  s.keepPairing(mine.agentKey, mine.tabKey);
+  assert.equal(s.takePairLink(), false);
+  assert.equal(s.agent.offer, other.agentKey, "another pairing's link waits");
+  assert.equal(s.agent.agentKey, mine.agentKey, "the kept pairing stays");
+  assert.deepEqual(s.kept.get("agent"), { key: mine.tabKey, agent: mine.agentKey }, "the offer is not stored");
+  s.onRelayMessage({ type: "ready", createdAt: 1, expiresAt: 2 });
+  assert.equal(s.agent.offer, null, "the relay took the kept pairing, so the offer is dropped and can't be taken later");
+});
+
 test("connection prompt: it names the prompt and the tools that answer asks", () => {
   for (const name of ["watch_script", "wait_for_asks", "answer_ask", "answer_broll", "sketch_shot"]) assert.ok(prompt.includes(name), name);
 });
