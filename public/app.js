@@ -4158,7 +4158,7 @@ function connectRelay() {
 }
 function onRelayMessage(m) {
   // The relay took the kept pairing: an agent's link that came meanwhile is dropped, so no later refusal can take it.
-  if (m.type === "ready") { agent.ready = true; agent.offer = null; }
+  if (m.type === "ready") { agent.ready = true; agent.offer = null; agent.offerName = ""; }
   else if (m.type === "agent") {
     agent.info = { name: String(m.name || ""), version: String(m.version || "") };
     agent.state = "on";
@@ -4487,6 +4487,8 @@ function renderAgent() {
   if (mark && mark.dataset.key !== key) mark.outerHTML = icon(key).replace("<svg ", `<svg data-key="${key}" `);
   $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : agent.state === "offered" ? offerLabel : "Connect your agent";
   btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : agent.state === "offered" ? offerLabel : "";
+  // While a link waits, the button is a plain button that pairs, not a menu button.
+  btn.popoverTargetElement = agent.state === "offered" ? null : $("#agentMenu");
   $("#mcpActionText").textContent = agent.state === "on" ? "Disconnect MCP" : agent.state === "elsewhere" ? "Use this tab" : "Wait for MCP";
   $("#mcpCopy").hidden = agent.state === "on" || agent.state === "elsewhere";
   const rows = $("#agentRows");
@@ -4613,7 +4615,8 @@ addEventListener("hashchange", () => {
   connectRelay();
   renderAgent();
 });
-// While a link waits on it, the agent button pairs instead of opening its menu.
+// While a link waits on it, the agent button pairs instead of opening its menu. Pairing gives the button its menu
+// back during this click, so the click's default must not open it.
 $("#agentBtn").addEventListener("click", (e) => {
   if (agent.state !== "offered") return;
   e.preventDefault();

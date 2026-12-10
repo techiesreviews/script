@@ -264,6 +264,19 @@ async function pairLink() {
   await page.until(`document.querySelector("#agentBtn").dataset.state === "off"`, "Disconnect");
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  // A waiting link with a long name stays in its place, the button is not a menu button while it waits, and a
+  // reload drops the link (the bridge opens it again).
+  const longKey = newPairing().agentKey;
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${longKey}&agent=${"A".repeat(60)}`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a long-named link waits on the agent button");
+  const fits = await page.eval(`(() => { const b = document.querySelector("#agentBtn"), end = b.closest(".top__end"); return b.getBoundingClientRect().width <= 14 * 16 && end.scrollWidth <= end.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()`);
+  check(fits, `${tag} a long agent name is cut off and the top bar does not overflow`);
+  check(await page.eval(`document.querySelector("#agentBtn").popoverTargetElement === null`), `${tag} while a link waits the agent button is not a menu button`);
+  await page.send("Page.reload");
+  await sleep(300);
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
+  check((await page.eval(`document.querySelector("#agentBtn").dataset.state`)) === "off" && (await page.eval(kept)) === null, `${tag} a reload drops a waiting link`);
+  check(!(await mcp(longKey, "list_scripts", {}).then(() => true, () => false)), `${tag} a dropped link's key reaches nothing`);
   const bridge = newPairing().agentKey;
   await page.eval(`location.hash = ${JSON.stringify(`#pair=${bridge}&agent=Claude%20Code`)}`);
   await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "the link waits on the agent button");
@@ -273,6 +286,7 @@ async function pairLink() {
   await page.click("#agentBtn");
   check(!(await page.eval(`document.querySelector("#agentMenu").matches(":popover-open")`)), `${tag} the click pairs instead of opening the menu`);
   check((await page.eval(kept))?.agent === bridge, `${tag} the click keeps the link's pairing`);
+  check(await page.eval(`document.querySelector("#agentBtn").popoverTargetElement === document.querySelector("#agentMenu")`), `${tag} after the click the agent button opens its menu again`);
   let linked = false;
   for (let i = 0; i < 40 && !linked; i++) { try { await mcp(bridge, "list_scripts", {}); linked = true; } catch { await sleep(150); } }
   check(linked, `${tag} after the click the link's key reaches the tab`);
