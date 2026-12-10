@@ -111,6 +111,32 @@ test("pairing in the tab: a first link the relay refuses (4003) before ready lea
   assert.equal(s.agent.agentKey, next.agentKey);
 });
 
+test("pairing in the tab: a second link that came while the first was unanswered waits for the click when the relay refuses the first, and the browser stays unmarked", async () => {
+  const { link } = await pairingSide();
+  const first = link.newPairing(), second = link.newPairing();
+  const s = await pairingSide({ hash: `#pair=${first.agentKey}` });
+  assert.equal(s.takePairLink(), true, "the first link is taken with no click");
+  s.connectRelay();
+  s.location.hash = `#pair=${second.agentKey}`;
+  assert.equal(s.takePairLink(), false, "the second link is not taken while the first is in place");
+  s.sockets[0].fire("close", { code: 4003 });
+  assert.equal(s.agent.state, "offered", "the second link waits on the agent button (stricter, never without the click)");
+  assert.equal(s.agent.key, null);
+  assert.equal(s.kept.has("pairedBefore"), false, "the relay never took a pairing, so the browser stays unmarked");
+});
+
+test("pairing in the tab: a pairing kept from before gets the 'paired before' mark on load only when the relay takes it", async () => {
+  const { link } = await pairingSide();
+  const p = link.newPairing();
+  const s = await pairingSide({ saved: { key: p.tabKey, agent: p.agentKey } });
+  const saved = s.keptPairing(s.kept.get("agent"));
+  s.keepPairing(saved.agentKey, saved.key); // the page load
+  s.connectRelay();
+  assert.equal(s.kept.has("pairedBefore"), false, "not on load");
+  s.sockets[0].fire("message", { data: JSON.stringify({ type: "ready", createdAt: 1, expiresAt: 2 }) });
+  assert.equal(s.kept.get("pairedBefore"), true, "once the relay takes it");
+});
+
 test("pairing in the tab: a browser that paired before shows a #pair= link on the agent button, and only the click pairs", async () => {
   const { link } = await pairingSide();
   const p = link.newPairing();
@@ -316,8 +342,21 @@ test("top bar (Lex, 2026-10-29): Export last and primary with Export all first; 
   assert.match(html, /id="shareBtn"[^>]*class|class="tb tb--icon share__btn" id="shareBtn"/);
   assert.match(html, /id="agentBtn"[^>]*>.*data-icon="mcp"/);
   // The MCP mark until connected. A link waiting for the click never shows it: a named link shows that agent's logo,
-  // one without a name the link mark.
-  assert.match(app, /const key = agent\.state === "on" \? brand\.icon : agent\.state === "offered" \? \(offered \? offered\.icon : "link"\) : "mcp"/);
+  // one without a name the unknown agent's sparkle, never the chain Share shows as "Copy edit link".
+  assert.match(app, /const key = agent\.state === "on" \? brand\.icon : agent\.state === "offered" \? agentBrand\(agent\.offerName\)\.icon : "mcp"/);
+});
+
+test("top bar: a waiting link without a name shows a mark nothing else in the top bar uses", async () => {
+  const { agentBrand } = await import("../public/agent-brand.js");
+  const nameless = agentBrand("").icon;
+  assert.equal(nameless, "ai-sparkle");
+  const share = readFileSync(new URL("../public/together/share-button.js", import.meta.url), "utf8");
+  const shareMarks = share.match(/icons\[([^\]]*)\]/)[1].match(/"[\w-]+"/g).map((k) => JSON.parse(k));
+  assert.ok(shareMarks.includes("link"), "Share's marks are read from its button");
+  assert.ok(!shareMarks.includes(nameless), "not one of Share's marks");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const bar = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+  assert.ok(!bar.includes(`data-icon="${nameless}"`), "and no other top-bar button shows it");
 });
 
 test("top bar: a waiting link stands out from the plain agent button at every width, not only by its label", () => {
@@ -327,6 +366,9 @@ test("top bar: a waiting link stands out from the plain agent button at every wi
   assert.ok(rule, "a top-level rule for the waiting link");
   assert.match(rule, /background: var\(--accent-faint\)/);
   assert.match(rule, /border-color: color-mix\(in oklch, var\(--accent\) 45%, transparent\)/);
+  // A held press shows on a desktop too: the pressed rule comes after the hover one (same weight, the later wins).
+  const hover = css.indexOf('.tb.agent-btn[data-state="offered"]:hover'), press = css.indexOf('.tb.agent-btn[data-state="offered"]:active');
+  assert.ok(hover > 0 && press > hover, "the pressed look comes after the hover look");
 });
 
 test("pairing in the tab: a waiting link never reads like the plain agent button, also without a name", () => {

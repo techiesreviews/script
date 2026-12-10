@@ -4145,7 +4145,8 @@ function connectRelay() {
     if (e.code === 4001) { agent.state = "elsewhere"; renderAgent(); return; }
     if (e.code === 4003) {
       // The kept pairing is over (Disconnect elsewhere, its time, or not this browser's): an agent's link that came
-      // meanwhile now waits on the agent button for Lex's click, as this browser paired before.
+      // meanwhile waits on the agent button for Lex's click, also in a browser the relay never marked (stricter: a
+      // second link while the first was still unanswered is never taken without the click).
       forgetAgent();
       if (agent.offer) { agent.state = "offered"; renderAgent(); }
       return;
@@ -4489,13 +4490,12 @@ function renderAgent() {
   btn.dataset.state = agent.state;
   act.dataset.state = agent.state === "elsewhere" || agent.state === "offered" ? "off" : agent.state;
   const brand = agentBrand(agent.info?.name), name = brand.name;
-  // An agent's link waiting for the click names that agent, with its logo when the link gave a name.
-  const offered = agent.offerName ? agentBrand(agent.offerName) : null;
   const offerLabel = agentOfferLabel(agent.offerName);
   // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29). A waiting link
-  // never shows the MCP mark: its agent's logo, or the link mark when the link names none, on the link's own colour
-  // (app.css), so it stands apart from the plain button also where the labels are hidden.
-  const key = agent.state === "on" ? brand.icon : agent.state === "offered" ? (offered ? offered.icon : "link") : "mcp", mark = btn.querySelector("svg.i");
+  // never shows the MCP mark: its agent's logo, or the sparkle of an unknown agent when the link names none (not the
+  // chain, which is Share's "Copy edit link"), on the link's own colour (app.css), so it stands apart from the plain
+  // button also where the labels are hidden.
+  const key = agent.state === "on" ? brand.icon : agent.state === "offered" ? agentBrand(agent.offerName).icon : "mcp", mark = btn.querySelector("svg.i");
   if (mark && mark.dataset.key !== key) mark.outerHTML = icon(key).replace("<svg ", `<svg data-key="${key}" `);
   $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : agent.state === "offered" ? offerLabel : "Connect your agent";
   btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : agent.state === "offered" ? offerLabel : "";
