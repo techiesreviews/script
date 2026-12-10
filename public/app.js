@@ -4475,9 +4475,11 @@ function undoScript() {
 }
 
 // The label of a link waiting on the agent button. It never reads "Connect your agent", so a click meant to open the
-// menu is never taken as a yes to a link.
+// menu is never taken as a yes to a link: a link without a name, or one whose name copies the plain button (in any
+// case or spacing, "your-agent" too), reads "Connect linked agent".
 function agentOfferLabel(name) {
-  return name ? `Connect ${agentBrand(name).name}` : "Connect linked agent";
+  const label = name ? `Connect ${agentBrand(name).name}` : "";
+  return label && label.toLowerCase().replace(/[^a-z]/g, "") !== "connectyouragent" ? label : "Connect linked agent";
 }
 function renderAgent() {
   const btn = $("#agentBtn"), act = $("#mcpAction");
