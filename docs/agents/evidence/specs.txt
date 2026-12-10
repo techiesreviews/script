@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 21 files, 562422 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 21 files, 562669 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -213,6 +213,7 @@
 ✔ connection prompt: it names the prompt and the tools that answer asks
 ✔ top bar: no "Saved" time is shown (Lex, 2026-10-29); unsaved, saving and not saved still are
 ✔ top bar (Lex, 2026-10-29): Export last and primary with Export all first; Share icon-only; the MCP mark until connected
+✔ pairing in the tab: a waiting link never reads like the plain agent button, also without a name
 ✔ format: **words** in a line; no brackets, * or line breaks inside; a letter or digit; inside a link's words too (Lex 2026-11-07)
 ✔ toggle: marks the selected words, a second toggle takes the marks off, the words stay
 ✔ toggle: half a cue or across two joins into one cue; holds whole links; refuses line breaks and no words
@@ -450,7 +451,7 @@
 ✔ press: onEnd runs after the listeners are gone, so it may start a new press
 ✔ press: a lift that ends the press itself (the shot re-rendered away) gets no move after it
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 21 files, 562422 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
+ℹ startup: 21 files, 562669 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -776,9 +777,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 774
+ℹ tests 775
 ℹ suites 0
-ℹ pass 774
+ℹ pass 775
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
