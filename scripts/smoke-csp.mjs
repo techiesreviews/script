@@ -277,6 +277,17 @@ async function pairLink() {
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
   check((await page.eval(`document.querySelector("#agentBtn").dataset.state`)) === "off" && (await page.eval(kept)) === null, `${tag} a reload drops a waiting link`);
   check(!(await mcp(longKey, "list_scripts", {}).then(() => true, () => false)), `${tag} a dropped link's key reaches nothing`);
+  // A link without a name, or one named like the plain button, still reads as a link on the button and in its
+  // tooltip, never "Connect your agent" (PR review R10-1).
+  for (const [hash, what] of [[`#pair=${newPairing().agentKey}`, "without a name"], [`#pair=${newPairing().agentKey}&agent=your%20agent`, "named like the plain button"]]) {
+    await page.eval(`location.hash = ${JSON.stringify(hash)}`);
+    await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, `a link ${what} waits on the agent button`);
+    const shown = await page.eval(`JSON.stringify([document.querySelector("#agentBtnLabel").textContent, document.querySelector("#agentBtn").title])`);
+    check(shown === JSON.stringify(["Connect linked agent", "Connect linked agent"]), `${tag} a link ${what} reads "Connect linked agent" ${shown}`);
+    await page.send("Page.reload");
+    await sleep(300);
+    await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
+  }
   const bridge = newPairing().agentKey;
   await page.eval(`location.hash = ${JSON.stringify(`#pair=${bridge}&agent=Claude%20Code`)}`);
   await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "the link waits on the agent button");

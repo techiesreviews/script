@@ -293,5 +293,9 @@ test("pairing in the tab: a waiting link never reads like the plain agent button
   assert.equal(label("codex"), "Connect Codex", "a named link names its agent");
   assert.equal(label(""), "Connect linked agent", "a link without a name says it comes from a link");
   assert.notEqual(label(""), "Connect your agent", "so a click meant for the menu is not taken as a yes");
+  for (const n of ["your agent", "Your Agent", "your-agent", " YOUR  agent "]) {
+    assert.equal(label(n), "Connect linked agent", `a link named ${JSON.stringify(n)} does not copy the plain button`);
+  }
+  assert.equal(label("your agent helper"), "Connect your agent helper", "only an exact copy is replaced");
   assert.match(fn("renderAgent"), /const offerLabel = agentOfferLabel\(agent\.offerName\);/);
 });
