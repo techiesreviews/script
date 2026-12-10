@@ -31,8 +31,8 @@ export default {
     if (url.pathname === "/api/agent-token") {
       // The agent's check (and the fleet bridge's renew step) that its pairing still holds. It hands out no key:
       // a pairing starts only from the tab, and it does not extend one. A 401 says why: blocked (disconnected: stop),
-      // expired (its time ran out: pair again by a new #pair= link) or pending (no tab has started it yet: wait, and
-      // open no other link); a plain 401 is a key that is not this pairing's.
+      // expired (its time ran out: pair again by a new #pair= link) or pending (no tab has started it yet: open the
+      // same link again now and then, never a new pairing); a plain 401 is a key that is not this pairing's.
       const say = (status, body, headers = {}) => noindex(Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } }));
       if (request.method !== "POST") return say(405, { error: "Method not allowed" }, { Allow: "POST" });
       const origin = request.headers.get("Origin");
