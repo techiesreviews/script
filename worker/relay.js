@@ -6,7 +6,8 @@
 // leaked agent key alone cannot keep a pairing alive. An alarm just after expiresAt ends a pairing whose tab is gone.
 // When a pairing ends (Disconnect, or its time) everything is erased except
 //   gone: { reason: "revoked" | "expired", agentHash }
-// so its keys can never start it again, and the agent of a disconnected pairing hears so (blocked).
+// so its keys can never start it again. The pairing's own agent hears why it is refused: disconnected (blocked), ended
+// by its time (expired), or not started by a tab yet (pending).
 import { DurableObject } from "cloudflare:workers";
 import { PAIR_IDLE_MS } from "../public/agent-link.js";
 
@@ -143,13 +144,22 @@ export class Relay extends DurableObject {
     await this.end("expired", meta.agentHash);
   }
 
+  // Why the agent's key is refused when no pairing holds, for its check: disconnected (blocked: it stops), ended by its
+  // time (expired: a bridge pairs again), or never started by a tab (pending: a bridge waits rather than opening another
+  // link; an id nothing was stored for looks the same). A key that is not this pairing's is only refused.
+  async refusal(key, stored) {
+    if (stored) return key === stored.agentHash ? { status: "unauthorized", expired: true } : { status: "unauthorized" };
+    const gone = await this.gone();
+    if (!gone) return { status: "unauthorized", pending: true };
+    if (key !== gone.agentHash) return { status: "unauthorized" };
+    return gone.reason === "revoked" ? { status: "unauthorized", blocked: true } : { status: "unauthorized", expired: true };
+  }
+
   // Called by the Worker for each MCP request (and for the agent's check); message.key is the hash of the agent's key.
   async op(message) {
-    const meta = await this.live(await this.meta());
-    if (!meta) {
-      const gone = await this.gone();
-      return gone?.reason === "revoked" && message.key === gone.agentHash ? { status: "unauthorized", blocked: true } : { status: "unauthorized" };
-    }
+    const stored = await this.meta();
+    const meta = await this.live(stored);
+    if (!meta) return this.refusal(message.key, stored);
     if (message.key !== meta.agentHash) return { status: "unauthorized" };
     if (message.op === "auth") return { status: "ok" };
     if (message.op === "check") return { status: "ok", expiresAt: meta.expiresAt };

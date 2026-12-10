@@ -8,6 +8,9 @@ import { IMAGE_UPLOAD_MAX, IMAGE_TYPES } from "../public/broll.js";
 import { ROOM_RE, KEY_RE } from "../public/together/link.js";
 
 export { Relay, Room };
+// The agent's check, when its pairing ran out of time or no tab has started it yet.
+const EXPIRED = "This agent connection expired: the script editor was not used for 60 days. Pair again.";
+const NOT_STARTED = "No script editor tab has taken this pairing yet. Open its pairing link in the browser and wait.";
 // A picture from the agent (step K): /mcp/images/<the pairing id's hash>/<a one-time code the tab gave out>.
 const IMAGE_PATH_RE = /^\/mcp\/images\/([0-9a-f]{64})\/([A-Za-z0-9_-]{22})$/;
 
@@ -27,8 +30,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/agent-token") {
       // The agent's check (and the fleet bridge's renew step) that its pairing still holds. It hands out no key:
-      // a pairing starts only from the tab, and it does not extend one. Disconnected answers blocked, so the agent
-      // stops trying; any other 401 (expired among them) tells a bridge to pair again by its #pair= link.
+      // a pairing starts only from the tab, and it does not extend one. A 401 says why: blocked (disconnected: stop),
+      // expired (its time ran out: pair again by a new #pair= link) or pending (no tab has started it yet: wait, and
+      // open no other link); a plain 401 is a key that is not this pairing's.
       const say = (status, body, headers = {}) => noindex(Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } }));
       if (request.method !== "POST") return say(405, { error: "Method not allowed" }, { Allow: "POST" });
       const origin = request.headers.get("Origin");
@@ -37,7 +41,10 @@ export default {
       if (!auth) return say(401, { error: UNAUTHORIZED });
       const r = await (await relayStub(env, auth.id)).op({ op: "check", key: await sha256hex(auth.key) });
       if (r.status === "ok") return say(200, { ok: true, expiresAt: r.expiresAt });
-      return say(401, r.blocked ? { error: DISCONNECTED, blocked: true } : { error: UNAUTHORIZED });
+      if (r.blocked) return say(401, { error: DISCONNECTED, blocked: true });
+      if (r.expired) return say(401, { error: EXPIRED, expired: true });
+      if (r.pending) return say(401, { error: NOT_STARTED, pending: true });
+      return say(401, { error: UNAUTHORIZED });
     }
     if (url.pathname === "/api/relay") {
       if (request.headers.get("Upgrade") !== "websocket") return noindex(Response.json({ error: "Expected a WebSocket" }, { status: 426 }));

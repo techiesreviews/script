@@ -127,6 +127,10 @@ try {
   // Before any tab: the pairing is unknown, so the relay refuses it.
   const early = await mcp("tools/list");
   check(early.status === 401, "unknown token gets 401", early.status);
+  const pendingCheck = await renew(token);
+  const pendingBody = await pendingCheck.json();
+  check(pendingCheck.status === 401 && pendingBody.pending === true && !pendingBody.blocked && !pendingBody.expired,
+    "the check says a pairing no tab started yet is pending, so a bridge waits", JSON.stringify(pendingBody));
   const none = await mcp("tools/list", null, { auth: null });
   check(none.status === 401, "no token gets 401", none.status);
   const get = await fetch(`${BASE}/mcp`);

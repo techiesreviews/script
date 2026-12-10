@@ -1,11 +1,12 @@
-TOOLS-586 lasting pairing: smoke runs on 2026-12-10T16:41Z against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome.
+TOOLS-586 lasting pairing: smoke runs on 2026-12-10 against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome; smoke-relay and smoke-csp rerun after review round 2.
 
-== node scripts/smoke-relay.mjs
+== node scripts/smoke-relay.mjs (rerun after review round 2)
 ok GET /api/agent-token gets 405
 ok POST /api/agent-token from another site gets 403
 ok POST /api/agent-token without a key gets 401 and no token
 ok a tab with keys from two pairings is refused
 ok unknown token gets 401
+ok the check says a pairing no tab started yet is pending, so a bridge waits
 ok no token gets 401
 ok GET /mcp gets 405
 ok relay answers with the script-editor subprotocol
@@ -44,7 +45,7 @@ ok a revoked pairing stays refused for a new tab
 ok with no tab, tools say the editor is not open
 RESULT: ok smoke
 
-== node scripts/smoke-csp.mjs (summary; rerun after review round 1 with the pair-link check)
+== node scripts/smoke-csp.mjs (summary; rerun after review round 1 with the pair-link check, and again after review round 2: the same 59 ok, 0 FAIL)
 ok lines: 59, FAIL lines: 0
 ok pair link: the link's key leaves the address bar
 ok pair link: the tab keeps the pairing with its own half

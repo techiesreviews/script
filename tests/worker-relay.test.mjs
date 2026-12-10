@@ -163,7 +163,9 @@ test("relay: after 60 days without the tab the pairing ends; only a note that it
   const ws = await tab();
   ws.close(1000, "bye");
   now.t = T0 + PAIR_IDLE_MS;
-  assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "unauthorized" }, "past expiresAt: refused before the alarm");
+  assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "unauthorized", expired: true }, "past expiresAt: refused before the alarm");
+  assert.deepEqual(await relay.op({ op: "check", key: AH }), { status: "unauthorized", expired: true }, "the check says it expired, before the alarm too");
+  assert.deepEqual(await relay.op({ op: "check", key: sha("someone else") }), { status: "unauthorized" }, "another key hears nothing more");
   now.t = T0 + PAIR_IDLE_MS + ALARM_SLACK_MS;
   await relay.alarm();
   assert.deepEqual([...ctx.storage.data.keys()], ["gone"]);
@@ -172,8 +174,20 @@ test("relay: after 60 days without the tab the pairing ends; only a note that it
   const again = await tab();
   assert.deepEqual([again.accepted, again.tags, again.code, again.reason], [true, undefined, 4003, "expired"]);
   assert.equal(ctx.storage.data.has("meta"), false, "an old pair of keys does not make a new pairing");
-  assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "unauthorized" }, "expired is not blocked: the bridge may pair again");
-  assert.deepEqual(await relay.op({ op: "check", key: AH }), { status: "unauthorized" });
+  assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "unauthorized", expired: true }, "expired is not blocked: the bridge may pair again");
+  assert.deepEqual(await relay.op({ op: "check", key: AH }), { status: "unauthorized", expired: true });
+  assert.deepEqual(await relay.op({ op: "check", key: sha("someone else") }), { status: "unauthorized" }, "only the pairing's own agent hears why");
+});
+
+test("relay: a pairing no tab has started yet is pending, so a bridge waits instead of opening link after link", async () => {
+  const now = { t: T0 };
+  const { ctx, relay, tab } = relayWith(now);
+  assert.deepEqual(await relay.op({ op: "check", key: AH }), { status: "unauthorized", pending: true });
+  assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "unauthorized", pending: true });
+  assert.equal(ctx.storage.data.size, 0, "a check stores nothing");
+  await tab();
+  assert.deepEqual(await relay.op({ op: "check", key: AH }), { status: "ok", expiresAt: T0 + PAIR_IDLE_MS }, "the tab took it: the check answers");
+  assert.deepEqual(await relay.op({ op: "check", key: sha("someone else") }), { status: "unauthorized" }, "another key is only refused");
 });
 
 test("relay: a pairing past its time before its alarm is ended by the next tab that comes", async () => {
@@ -280,7 +294,7 @@ test("relay: a note from the 8-hour tokens is erased at its alarm or when touche
   assert.equal(old.ctx.alarm, null);
   const touched = relayWith(now);
   touched.ctx.storage.data.set("meta", { createdAt: T0 - HOUR, expiresAt: T0 + 7 * HOUR, revoked: false, agent: null });
-  assert.deepEqual(await touched.relay.op({ op: "auth", key: AH }), { status: "unauthorized" });
+  assert.deepEqual(await touched.relay.op({ op: "auth", key: AH }), { status: "unauthorized", pending: true }, "nothing is left, as if no tab started it");
   assert.equal(touched.ctx.storage.data.size, 0);
 });
 
@@ -368,7 +382,17 @@ test("worker /api/agent-token: no longer hands out keys; it is the agent's check
   const gone = relayEnv(() => ({ status: "unauthorized" }));
   const plain = await worker.fetch(req(`Bearer ${P.agentKey}`), gone.env);
   assert.equal(plain.status, 401);
-  assert.equal((await plain.json()).blocked, undefined);
+  assert.deepEqual(Object.keys(await plain.json()), ["error"], "a key that is not the pairing's hears no reason");
+  // Ended by its time: pair again. Not started by a tab yet: wait.
+  for (const [answer, flag, words] of [[{ expired: true }, "expired", /expired/], [{ pending: true }, "pending", /No script editor tab/]]) {
+    const { env } = relayEnv(() => ({ status: "unauthorized", ...answer }));
+    const res = await worker.fetch(req(`Bearer ${P.agentKey}`), env);
+    assert.equal(res.status, 401);
+    const body = await res.json();
+    assert.equal(body[flag], true);
+    assert.equal(body.blocked, undefined);
+    assert.match(body.error, words);
+  }
 });
 
 test("worker /mcp: an 8-hour token gets 401 without touching a relay; a pairing's agent key reaches its relay as a hash", async () => {
