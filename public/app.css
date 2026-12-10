@@ -140,7 +140,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .agent-btn[data-state="on"] .lbl { max-inline-size: 7rem; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 .agent-btn[data-state="offered"] .lbl { max-inline-size: 11rem; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 /* Labels go first, so the actions fit in their half of the bar and the switch stays centred.
-   Hidden labels stay readable for screen readers; the icon (the MCP mark, the connected agent's logo, or a waiting link's own mark on its tint) shows next to the status dot (none while not connected). */
+   Hidden labels stay readable for screen readers; the icon shows alone (the MCP mark, or a waiting link's own mark on its tint), or the connected agent's logo next to its status dot. */
 @container app (width < 68rem) {
   .voice-btn, .agent-btn { position: relative; }
   .voice-btn .lbl, .agent-btn .lbl { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
