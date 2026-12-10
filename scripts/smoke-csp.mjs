@@ -303,15 +303,32 @@ async function pairLink() {
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await page.click("#emptySample");
   await page.until(`!document.querySelector("#viewSwitch").hidden && document.querySelectorAll(".shot-frame").length >= 8`, "the demo in the editor");
+  const layout = `(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), b = r("#agentBtn"), s = r("#viewSwitch"), d = r("#docInfo");
+    return { button: Math.round(b.width), label: Math.round(r("#agentBtnLabel").width), off: Math.round(Math.abs(s.left + s.width / 2 - document.documentElement.clientWidth / 2)), name: Math.round(d.width), gaps: d.right <= s.left && s.right <= b.left, scroll: document.documentElement.scrollWidth <= innerWidth }; })()`;
+  // The labels hide when the app's container is under 68rem. The narrow run is 1px over that, whatever the scrollbar
+  // and the app's padding take from the window.
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  const taken = await page.eval(`(() => { const a = document.querySelector(".app"), cs = getComputedStyle(a);
+    return innerWidth - (a.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)); })()`);
+  const widths = [1280, 68 * 16 + 1 + taken];
+  // First the bar with the plain "Connect agent" button, to compare against. Just over the label width the plain bar
+  // is already crowded (the switch moves beside the actions, see fitTop); a waiting link must never take away the
+  // centring the plain bar had, and must leave the script's name its room without overlaps or sideways scrolling.
+  const plain = {};
+  for (const width of widths) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    plain[width] = await page.eval(layout);
+  }
   await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}&agent=${"A".repeat(60)}`)}`);
   await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a long-named link waits in the editor");
-  const layout = `(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), b = r("#agentBtn"), s = r("#viewSwitch"), d = r("#docInfo");
-    return { button: Math.round(b.width), off: Math.round(Math.abs(s.left + s.width / 2 - document.documentElement.clientWidth / 2)), name: Math.round(d.width), gaps: d.right <= s.left && s.right <= b.left, scroll: document.documentElement.scrollWidth <= innerWidth }; })()`;
-  for (const width of [1280, 1100]) {
+  for (const width of widths) {
     await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
     const m = await page.eval(layout);
-    check(m.button <= 14 * 16 && m.off <= 2 && m.name >= 6 * 16 && m.gaps && m.scroll, `${tag} at ${width}px in the editor a long-named link keeps the switch centred and the script's name in view`, JSON.stringify(m));
+    const centred = plain[width].off > 2 || m.off <= 2;
+    check(m.label > 1 && m.button <= 14 * 16 && centred && m.name >= 6 * 16 && m.gaps && m.scroll, `${tag} at ${width}px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view`, JSON.stringify({ plain: plain[width], link: m }));
   }
   await clean(page, tag, "a long-named link in the editor");
   await page.close();
