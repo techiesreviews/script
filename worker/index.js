@@ -10,7 +10,7 @@ import { ROOM_RE, KEY_RE } from "../public/together/link.js";
 export { Relay, Room };
 // The agent's check, when its pairing ran out of time or no tab has started it yet.
 const EXPIRED = "This agent connection expired: the script editor was not used for 60 days. Pair again.";
-const NOT_STARTED = "No script editor tab has taken this pairing yet. Open its pairing link in the browser and wait.";
+const NOT_STARTED = "Waiting for the script editor tab to take this pairing.";
 // A picture from the agent (step K): /mcp/images/<the pairing id's hash>/<a one-time code the tab gave out>.
 const IMAGE_PATH_RE = /^\/mcp\/images\/([0-9a-f]{64})\/([A-Za-z0-9_-]{22})$/;
 

@@ -1,4 +1,4 @@
-TOOLS-586 lasting pairing: smoke runs on 2026-12-10 against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome; smoke-relay and smoke-csp rerun after review round 2.
+TOOLS-586 lasting pairing: smoke runs on 2026-12-10 against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome; smoke-relay and smoke-csp rerun after review rounds 2 and 3 (the same 42 and 59 ok, 0 FAIL).
 
 == node scripts/smoke-relay.mjs (rerun after review round 2)
 ok GET /api/agent-token gets 405

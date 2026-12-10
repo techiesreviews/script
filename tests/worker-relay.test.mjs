@@ -384,7 +384,7 @@ test("worker /api/agent-token: no longer hands out keys; it is the agent's check
   assert.equal(plain.status, 401);
   assert.deepEqual(Object.keys(await plain.json()), ["error"], "a key that is not the pairing's hears no reason");
   // Ended by its time: pair again. Not started by a tab yet: wait.
-  for (const [answer, flag, words] of [[{ expired: true }, "expired", /expired/], [{ pending: true }, "pending", /No script editor tab/]]) {
+  for (const [answer, flag, words] of [[{ expired: true }, "expired", /expired/], [{ pending: true }, "pending", /Waiting for the script editor tab/]]) {
     const { env } = relayEnv(() => ({ status: "unauthorized", ...answer }));
     const res = await worker.fetch(req(`Bearer ${P.agentKey}`), env);
     assert.equal(res.status, 401);
