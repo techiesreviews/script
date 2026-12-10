@@ -287,3 +287,11 @@ test("top bar (Lex, 2026-10-29): Export last and primary with Export all first; 
   // The MCP mark until connected; only an agent's named link waiting for the click shows that agent's logo.
   assert.match(app, /const key = agent\.state === "on" \? brand\.icon : agent\.state === "offered" && offered \? offered\.icon : "mcp"/);
 });
+
+test("pairing in the tab: a waiting link never reads like the plain agent button, also without a name", () => {
+  const label = new Function("agentBrand", `${fn("agentOfferLabel")}\nreturn agentOfferLabel;`)((n) => ({ name: n === "codex" ? "Codex" : n }));
+  assert.equal(label("codex"), "Connect Codex", "a named link names its agent");
+  assert.equal(label(""), "Connect linked agent", "a link without a name says it comes from a link");
+  assert.notEqual(label(""), "Connect your agent", "so a click meant for the menu is not taken as a yes");
+  assert.match(fn("renderAgent"), /const offerLabel = agentOfferLabel\(agent\.offerName\);/);
+});
