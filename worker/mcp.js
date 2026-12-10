@@ -3,7 +3,7 @@
 import { LIMITS, SCRIPT_LIMITS } from "../public/doc.js";
 import { safeUrl } from "../public/links.js";
 import { CUE_LIMITS } from "../public/cues.js";
-import { TOKEN_MAX_AGE_MS, NO_ASKS } from "../public/agent-link.js";
+import { NO_ASKS, parsePairKey, sha256hex } from "../public/agent-link.js";
 import { SKETCH_MAX, BROLL_LIMITS, IMAGE_UPLOAD_MAX } from "../public/broll.js";
 
 // A cueId holds its stretch's words (list_cues): as long as the script can be, plus the block id and the count.
@@ -11,31 +11,13 @@ const CUE_ID_MAX = SCRIPT_LIMITS.markdown + 60;
 
 export const VERSION = "0.11.0";
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-// An agent token: "se2-<birth time>-<random>", made by the Worker (POST /api/agent-token). The birth time is the
-// Worker's Date.now() in base36; the random part is 32 random bytes in base64url. The Worker's clock both writes and
-// checks it, so a browser clock that is ahead or behind changes nothing. It needs no signature: the relay object is
-// picked by the hash of the whole token, so changing the birth time makes another token with an empty relay. A
-// self-made token with a birth time in the past only lives shorter, and one from the future is refused.
-export const MAX_AGE_MS = TOKEN_MAX_AGE_MS;
-export const FUTURE_SLACK_MS = 60_000;
-// The form only; checkToken also checks the time. (The tab's own 43-character tokens from before 2026-10-28 stopped
-// working on 2026-10-30 at 12:00 UTC and are refused as malformed since step N.)
-export const TOKEN_RE = /^se2-([0-9a-z]{8,10})-([A-Za-z0-9_-]{43})$/;
-
-export function newToken(now = Date.now()) {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const rand = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  return { token: `se2-${now.toString(36)}-${rand}`, born: now };
-}
-// { ok: true, born } for a token that may be used now, else { ok: false, reason }.
-export function checkToken(token, now = Date.now()) {
-  const s = String(token ?? "");
-  const m = s.match(TOKEN_RE);
-  if (!m) return { ok: false, reason: "invalid" };
-  const born = parseInt(m[1], 36);
-  if (born > now + FUTURE_SLACK_MS) return { ok: false, reason: "invalid" };
-  return now - born < MAX_AGE_MS ? { ok: true, born } : { ok: false, reason: "expired" };
-}
+// The agent's Bearer token is its key of a pairing (public/agent-link.js). The 8-hour "se2-" tokens made by
+// POST /api/agent-token until TOOLS-586 are malformed now: 401 before any relay is touched.
+//
+// What the agent hears when Lex chose Disconnect (the pairing is gone for good): a bridge that renews keys stops
+// instead of trying again (error.data.blocked).
+export const DISCONNECTED = "This agent connection was disconnected. Choose Connect your agent in the script editor again.";
+export const UNAUTHORIZED = "Unauthorized: use the Authorization Bearer token from the script editor's Connect your agent menu.";
 // One unmark_cue call takes cueIds that together hold at most twice an agent-sized script's words, plus each one's block
 // id and count (cues overlap only where bold sits inside a link inside bold, two levels at most). A file opened from
 // disk may be longer: its cues are then removed over several calls.
@@ -415,28 +397,31 @@ export function checkArgs(name, args) {
 /* ---------- HTTP ---------- */
 const HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
 const json = (body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: { ...HEADERS, ...extra } });
-const rpcError = (id, code, message, status = 200, extra) => json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status, extra);
+const rpcError = (id, code, message, status = 200, extra, data) => json({ jsonrpc: "2.0", id: id ?? null, error: { code, message, ...(data ? { data } : {}) } }, status, extra);
 const rpcResult = (id, result) => json({ jsonrpc: "2.0", id, result });
 const textResult = (value, isError = false) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }], ...(isError ? { isError: true } : {}) });
 
-// The token from the Authorization header, with its birth time, or null when it is missing, malformed or past its time.
-export function bearer(request, now = Date.now()) {
+// The agent's key from the Authorization header, with its pairing id, or null when it is missing or malformed.
+export function bearer(request) {
   const m = (request.headers.get("Authorization") || "").match(/^Bearer\s+(\S+)$/i);
-  const t = m ? checkToken(m[1], now) : null;
-  return t?.ok ? { token: m[1], born: t.born } : null;
+  const p = m ? parsePairKey(m[1]) : null;
+  return p ? { key: m[1], id: p.id } : null;
 }
 
-// relayFor(token) returns { op(message) } that answers { status: "ok" | "unauthorized" | "no-tab" | "timeout", result?, error? }.
-// Every op message carries the token's birth time (born).
-export async function handleMcp(request, { relayFor, now = Date.now }) {
+// relayFor(id) returns the pairing's relay: { op(message) } that answers
+// { status: "ok" | "unauthorized" | "no-tab" | "timeout", blocked?, result?, error? }.
+// Every op message carries the hash of the agent's key (key); the key itself never leaves this function.
+export async function handleMcp(request, { relayFor }) {
   const url = new URL(request.url);
   if (request.method === "GET" || request.method === "DELETE") return json({ error: "Method not allowed" }, 405, { Allow: "POST" });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, { Allow: "POST" });
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) return rpcError(null, -32600, "Requests from other websites are refused.", 403);
-  const auth = bearer(request, now());
-  const unauthorized = () => rpcError(null, -32001, "Unauthorized: use the Authorization Bearer token from the script editor's Connect your agent menu.", 401, { "WWW-Authenticate": "Bearer" });
-  if (!auth) return unauthorized();
+  const auth = bearer(request);
+  const refused = (r) => r?.blocked
+    ? rpcError(null, -32001, DISCONNECTED, 401, { "WWW-Authenticate": "Bearer" }, { blocked: true })
+    : rpcError(null, -32001, UNAUTHORIZED, 401, { "WWW-Authenticate": "Bearer" });
+  if (!auth) return refused();
 
   const tooBig = () => rpcError(null, -32600, "The request is too large: split it into smaller calls.", 413);
   if (Number(request.headers.get("Content-Length") || 0) > BODY_MAX) return tooBig();
@@ -449,12 +434,13 @@ export async function handleMcp(request, { relayFor, now = Date.now }) {
   if (Array.isArray(msg)) return rpcError(null, -32600, "Batches are not supported.", 400);
   if (!isObj(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg?.id, -32600, "Invalid request", 400);
 
-  const stub = relayFor(auth.token);
-  const relay = { op: (message) => stub.op({ ...message, born: auth.born }) };
+  const stub = relayFor(auth.id);
+  const key = await sha256hex(auth.key);
+  const relay = { op: (message) => stub.op({ ...message, key }) };
   const isNotification = !("id" in msg);
   if (isNotification) {
     const ok = await relay.op({ op: "auth" });
-    return ok.status === "unauthorized" ? unauthorized() : new Response(null, { status: 202, headers: { "X-Robots-Tag": "noindex" } });
+    return ok.status === "unauthorized" ? refused(ok) : new Response(null, { status: 202, headers: { "X-Robots-Tag": "noindex" } });
   }
   const { id, method } = msg;
   const params = isObj(msg.params) ? msg.params : {};
@@ -462,7 +448,7 @@ export async function handleMcp(request, { relayFor, now = Date.now }) {
   if (method === "initialize") {
     const info = isObj(params.clientInfo) ? params.clientInfo : {};
     const r = await relay.op({ op: "agent", name: String(info.name ?? "agent").slice(0, 60), version: String(info.version ?? "").slice(0, 30) });
-    if (r.status === "unauthorized") return unauthorized();
+    if (r.status === "unauthorized") return refused(r);
     const asked = params.protocolVersion;
     return rpcResult(id, {
       protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
@@ -473,7 +459,7 @@ export async function handleMcp(request, { relayFor, now = Date.now }) {
   }
 
   const ok = await relay.op({ op: "auth" });
-  if (ok.status === "unauthorized") return unauthorized();
+  if (ok.status === "unauthorized") return refused(ok);
 
   switch (method) {
     case "ping": return rpcResult(id, {});
@@ -491,7 +477,7 @@ export async function handleMcp(request, { relayFor, now = Date.now }) {
       const wait = name === "wait_for_asks" ? Math.min(25, Math.max(0, args.waitSeconds ?? 25)) : 0;
       const timeout = name === "wait_for_asks" ? (wait + 5) * 1000 : CALL_TIMEOUT_MS;
       const r = await relay.op({ op: "call", tool: name, args: name === "wait_for_asks" ? { waitSeconds: wait } : args, timeout });
-      if (r.status === "unauthorized") return unauthorized();
+      if (r.status === "unauthorized") return refused(r);
       if (r.status === "no-tab") return rpcResult(id, textResult(NOT_OPEN, true));
       if (r.status === "timeout") return rpcResult(id, textResult(name === "wait_for_asks" ? NO_ASKS : "The script editor did not answer in time. Try again.", name !== "wait_for_asks"));
       if (r.error) return rpcResult(id, textResult(String(r.error).slice(0, 2000), true));

@@ -3,10 +3,11 @@
 import * as Doc from "./doc.js";
 import * as Broll from "./broll.js";
 import { startPress, HOLD_MS } from "./press.js";
+import { parsePairKey, sha256hex } from "./agent-link.js";
 
 // Bump with any change to the host createBroll takes or the interface it returns: app.js checks it, so a tab opened
 // before a release that loads this file after it never mixes the two.
-export const SEAM = 5;
+export const SEAM = 6;
 
 /**
  * createBroll(host) → the B-roll part, frozen. `host` is what it may use of the app (app.js brollHost): its state,
@@ -1532,8 +1533,10 @@ export function createBroll(host) {
     if (!room.free) return { error: Broll.noRoomMessage(room, PICTURES_MAX, Date.now()) };
     const id = Doc.newId(22);
     pictures.set(id, { at: Date.now(), data: "" });
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(agent.token));
-    const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    // The relay of this pairing is found by the hash of its id (TOOLS-586); the address carries no key.
+    const pairing = parsePairKey(agent.key);
+    if (!pairing) return { error: "This tab is not connected to an agent any more." };
+    const hash = await sha256hex(pairing.id);
     const url = `${location.origin}/mcp/images/${hash}/${id}`;
     return { result: { url, how: `curl -sS -X PUT -H "Content-Type: image/png" --data-binary @picture.png "${url}"`, note: "The answer gives the imageId for sketch_shot or an answer_broll add; using it frees its place.", freePlaces: room.free - 1 } };
   }

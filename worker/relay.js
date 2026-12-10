@@ -1,13 +1,21 @@
 // Live relay between the agent (MCP over HTTP) and the open editor tab (WebSocket).
-// One Durable Object per token hash. It stores only { createdAt, expiresAt, revoked, agent: { name, version } },
-// never script text: calls and results pass through memory. An alarm just after expiresAt erases the note.
+// One Durable Object per pairing (public/agent-link.js), found by the hash of the pairing's id. It stores only
+//   meta: { tabHash, agentHash, createdAt, usedAt, expiresAt, agent: { name, version } | null }
+// with the hashes of the tab's and the agent's keys, never a key and never script text: calls and results pass through
+// memory. Each use of the tab (at most one write an hour) moves expiresAt to 60 days on; the agent's use does not, so a
+// leaked agent key alone cannot keep a pairing alive. An alarm just after expiresAt ends a pairing whose tab is gone.
+// When a pairing ends (Disconnect, or its time) everything is erased except
+//   gone: { reason: "revoked" | "expired", agentHash }
+// so its keys can never start it again. The pairing's own agent hears why it is refused: disconnected (blocked), ended
+// by its time (expired), or not started by a tab yet (pending).
 import { DurableObject } from "cloudflare:workers";
-import { MAX_AGE_MS } from "./mcp.js";
+import { PAIR_IDLE_MS } from "../public/agent-link.js";
 
 export const ALARM_SLACK_MS = 60_000;
 export const IMAGE_PART = 256 * 1024;
-// When a note may go: its expiry, or for a note from before expiresAt 8 hours after it was made (long past).
-const dueOf = (meta) => (meta?.expiresAt ?? (meta?.createdAt ?? 0) + MAX_AGE_MS) + ALARM_SLACK_MS;
+// A tab's use moves the end of the pairing at most once an hour, so a busy tab does not write on every reload.
+const TOUCH_EVERY_MS = 60 * 60 * 1000;
+const HASH_RE = /^[0-9a-f]{64}$/;
 
 export class Relay extends DurableObject {
   constructor(ctx, env) {
@@ -18,21 +26,45 @@ export class Relay extends DurableObject {
   }
 
   now() { return Date.now(); }
+  // The pairing, or null. A note from the 8-hour tokens (no agentHash) is erased when it is met.
   async meta() {
-    return (await this.ctx.storage.get("meta")) ?? null;
+    const meta = (await this.ctx.storage.get("meta")) ?? null;
+    if (meta && !meta.agentHash) {
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAlarm();
+      return null;
+    }
+    return meta;
   }
-  valid(meta) {
-    const now = this.now();
-    return !!meta && !meta.revoked && now - meta.createdAt < MAX_AGE_MS && (meta.expiresAt == null || now < meta.expiresAt);
+  async gone() {
+    return (await this.ctx.storage.get("gone")) ?? null;
   }
-  // Every write sets the alarm, so no note outlives its expiry.
+  // Every write of the pairing sets the alarm, so no pairing outlives its time.
   async save(meta) {
     await this.ctx.storage.put("meta", meta);
-    await this.ctx.storage.setAlarm(dueOf(meta));
+    await this.ctx.storage.setAlarm(meta.expiresAt + ALARM_SLACK_MS);
   }
-  // A note from before alarms gets one when it is used again.
-  async keepTimed(meta) {
-    if (meta && (await this.ctx.storage.getAlarm()) == null) await this.ctx.storage.setAlarm(dueOf(meta));
+  // The tab was used: 60 more days from now (written at most once an hour).
+  async touch(meta) {
+    const now = this.now();
+    if (now - meta.usedAt < TOUCH_EVERY_MS) return meta;
+    const used = { ...meta, usedAt: now, expiresAt: now + PAIR_IDLE_MS };
+    await this.save(used);
+    return used;
+  }
+  // A pairing past its time stays usable while its tab is open (the alarm would extend it a moment later).
+  async live(meta) {
+    if (!meta) return null;
+    if (this.now() < meta.expiresAt) return meta;
+    return this.tab() ? await this.touch(meta) : null;
+  }
+  // The pairing ends: whatever waits is refused, every socket is told why, and only the note that it is gone stays.
+  async end(reason, agentHash) {
+    for (const p of this.pending.values()) p.done({ status: "unauthorized" });
+    for (const s of this.ctx.getWebSockets()) { try { s.close(4003, reason); } catch { /* closed */ } }
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.put("gone", { reason, agentHash });
+    await this.ctx.storage.deleteAlarm();
   }
   tab() {
     return this.ctx.getWebSockets("tab").at(-1) ?? null;
@@ -41,37 +73,43 @@ export class Relay extends DurableObject {
     try { ws.send(JSON.stringify(message)); return true; } catch { return false; }
   }
 
-  // The tab connects here. The Worker has already checked the token and passes its birth time.
+  // The tab connects here. The Worker has checked that both keys belong to this pairing's id and passes their hashes.
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
-    const bornHeader = request.headers.get("X-Token-Born");
-    const born = bornHeader && /^\d+$/.test(bornHeader) ? Number(bornHeader) : null;
-    const now = this.now();
-    let meta = await this.meta();
-    await this.keepTimed(meta);
+    const tabHash = request.headers.get("X-Pair-Tab") ?? "";
+    const agentHash = request.headers.get("X-Pair-Agent") ?? "";
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    // No birth time is only possible from outside the Worker; it is refused like a token past its time.
-    const late = born == null || (!meta && now - born >= MAX_AGE_MS);
-    if (late || (meta && !this.valid(meta))) {
-      // Not kept: accepted only to say why, then closed, like the Worker and the room do (a socket handed to the
-      // hibernation API and closed at once did not finish closing in wrangler dev).
-      server.accept();
-      server.close(4003, meta?.revoked ? "revoked" : "expired");
-    } else {
-      if (!meta) {
-        meta = { createdAt: born, expiresAt: born + MAX_AGE_MS, revoked: false, agent: null };
-        await this.save(meta);
-      }
-      // Only the newest tab receives calls.
-      for (const old of this.ctx.getWebSockets("tab")) {
-        try { old.close(4001, "Open in another tab"); } catch { /* already closed */ }
-      }
-      this.ctx.acceptWebSocket(server, ["tab"]);
-      this.send(server, { type: "ready", createdAt: meta.createdAt });
-      if (meta.agent) this.send(server, { type: "agent", ...meta.agent });
+    const answer = () => new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": "script-editor" } });
+    // Not kept: accepted only to say why, then closed, like the Worker and the room do (a socket handed to the
+    // hibernation API and closed at once did not finish closing in wrangler dev).
+    const refuse = (reason) => { server.accept(); server.close(4003, reason); return answer(); };
+
+    if (!HASH_RE.test(tabHash) || !HASH_RE.test(agentHash)) return refuse("invalid");
+    const gone = await this.gone();
+    if (gone) return refuse(gone.reason);
+    const now = this.now();
+    let meta = await this.meta();
+    if (meta && now >= meta.expiresAt && !this.tab()) {
+      await this.end("expired", meta.agentHash);
+      return refuse("expired");
     }
-    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": "script-editor" } });
+    if (!meta) {
+      meta = { tabHash, agentHash, createdAt: now, usedAt: now, expiresAt: now + PAIR_IDLE_MS, agent: null };
+      await this.save(meta);
+    } else if (meta.tabHash !== tabHash || meta.agentHash !== agentHash) {
+      return refuse("invalid");
+    } else {
+      meta = await this.touch(meta);
+    }
+    // Only the newest tab receives calls.
+    for (const old of this.ctx.getWebSockets("tab")) {
+      try { old.close(4001, "Open in another tab"); } catch { /* already closed */ }
+    }
+    this.ctx.acceptWebSocket(server, ["tab"]);
+    this.send(server, { type: "ready", createdAt: meta.createdAt, expiresAt: meta.expiresAt });
+    if (meta.agent) this.send(server, { type: "agent", ...meta.agent });
+    return answer();
   }
 
   async webSocketMessage(ws, data) {
@@ -83,11 +121,9 @@ export class Relay extends DurableObject {
     } else if (msg?.type === "ping") {
       this.send(ws, { type: "pong" });
     } else if (msg?.type === "revoke") {
-      // The revoked note stays until its alarm, so the token is refused until it would have expired anyway. Without a
-      // note (rare) the token's birth time is unknown here: it is kept as long as any token could still live.
-      const now = this.now();
-      const meta = (await this.meta()) ?? { createdAt: now, expiresAt: now + MAX_AGE_MS, agent: null };
-      await this.save({ ...meta, revoked: true, agent: null });
+      // Disconnect: the pairing ends for good. Without a pairing there is nothing to end, and a note stays as it is.
+      const meta = await this.meta();
+      if (meta) return this.end("revoked", meta.agentHash);
       for (const p of this.pending.values()) p.done({ status: "unauthorized" });
       for (const s of this.ctx.getWebSockets()) { try { s.close(4003, "revoked"); } catch { /* closed */ } }
     }
@@ -97,29 +133,41 @@ export class Relay extends DurableObject {
     try { ws.close(code === 1005 || code === 1006 ? 1000 : code, "bye"); } catch { /* closed */ }
   }
 
-  // The note's time is up: whatever waits is refused, the tab is told, and the object is emptied.
+  // The pairing's time is up: with its tab still open it goes on, else it ends.
   async alarm() {
     const meta = await this.meta();
-    const due = dueOf(meta);
-    if (meta && this.now() < due) return this.ctx.storage.setAlarm(due);
-    for (const p of this.pending.values()) p.done({ status: "unauthorized" });
-    for (const s of this.ctx.getWebSockets()) { try { s.close(4003, "expired"); } catch { /* closed */ } }
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    if (!meta) return this.ctx.storage.deleteAlarm();
+    const due = meta.expiresAt + ALARM_SLACK_MS;
+    const now = this.now();
+    if (now < due) return this.ctx.storage.setAlarm(due);
+    if (this.tab()) return this.save({ ...meta, usedAt: now, expiresAt: now + PAIR_IDLE_MS });
+    await this.end("expired", meta.agentHash);
   }
 
-  // Called by the Worker for each MCP request; message.born is the token's birth time.
+  // Why the agent's key is refused when no pairing holds, for its check: disconnected (blocked: it stops), ended by its
+  // time (expired: a bridge pairs again), or never started by a tab (pending: a bridge opens the same link again now and
+  // then, never a new pairing; an id nothing was stored for looks the same). A key that is not this pairing's is only refused.
+  async refusal(key, stored) {
+    if (stored) return key === stored.agentHash ? { status: "unauthorized", expired: true } : { status: "unauthorized" };
+    const gone = await this.gone();
+    if (!gone) return { status: "unauthorized", pending: true };
+    if (key !== gone.agentHash) return { status: "unauthorized" };
+    return gone.reason === "revoked" ? { status: "unauthorized", blocked: true } : { status: "unauthorized", expired: true };
+  }
+
+  // Called by the Worker for each MCP request (and for the agent's check); message.key is the hash of the agent's key.
   async op(message) {
-    const meta = await this.meta();
-    await this.keepTimed(meta);
-    if (!this.valid(meta)) return { status: "unauthorized" };
-    if (!Number.isFinite(message.born) || this.now() - message.born >= MAX_AGE_MS) return { status: "unauthorized" };
+    const stored = await this.meta();
+    const meta = await this.live(stored);
+    if (!meta) return this.refusal(message.key, stored);
+    if (message.key !== meta.agentHash) return { status: "unauthorized" };
     if (message.op === "auth") return { status: "ok" };
+    if (message.op === "check") return { status: "ok", expiresAt: meta.expiresAt };
     if (message.op === "agent") {
-      meta.agent = { name: String(message.name ?? "").slice(0, 60), version: String(message.version ?? "").slice(0, 30) };
-      await this.save(meta);
+      const agent = { name: String(message.name ?? "").slice(0, 60), version: String(message.version ?? "").slice(0, 30) };
+      await this.save({ ...meta, agent });
       const ws = this.tab();
-      if (ws) this.send(ws, { type: "agent", ...meta.agent });
+      if (ws) this.send(ws, { type: "agent", ...agent });
       return { status: "ok" };
     }
     if (message.op === "call") {
@@ -141,11 +189,10 @@ export class Relay extends DurableObject {
   // A picture from the agent (step K), from the Worker's upload address, answered by the tab like a call. Never
   // stored. A JSON head { type: "image", id, code, mime, parts, size }, then the bytes in binary parts of IMAGE_PART:
   // each part starts with the head's id (36 bytes) and its number (4 bytes), so WebSocket messages stay small and
-  // nothing is re-encoded.
+  // nothing is re-encoded. The address names the relay by the hash of the pairing's id and carries a one-time code
+  // the tab gave the agent, so it needs no key.
   async image({ code, type, bytes }) {
-    const meta = await this.meta();
-    await this.keepTimed(meta);
-    if (!this.valid(meta)) return { status: "unauthorized" };
+    if (!(await this.live(await this.meta()))) return { status: "unauthorized" };
     const ws = this.tab();
     if (!ws) return { status: "no-tab" };
     const data = new Uint8Array(bytes);

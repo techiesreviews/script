@@ -6,6 +6,8 @@
 // Start the Worker with its assets first (`npx --yes wrangler@4 dev --port <port>`; it applies _headers) and a headless
 // Chrome, then: node scripts/smoke-csp.mjs <base URL> <Chrome debugging port>
 // Its traffic goes to the base URL and the debugging port only (the refused request never leaves the browser).
+import { newPairing } from "../public/agent-link.js";
+
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -109,11 +111,11 @@ async function run(width, height) {
   const again = await fetch(`${BASE}/app.js`, { headers: { "If-None-Match": (await fetch(`${BASE}/app.js`)).headers.get("etag") } });
   check(again.status === 304, `${tag} an unchanged file comes back as "not changed" (304)`, again.status);
 
-  const { token } = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
+  const { agentKey: token, tabKey } = newPairing();
   const page = await openPage(width, height);
   await page.send("Page.navigate", { url: `${BASE}/` });
   await page.until(`document.readyState === "complete"`, "the page loads");
-  await page.eval(`localStorage.setItem("script-editor:agent", JSON.stringify({ token: ${JSON.stringify(token)}, createdAt: Date.now() }))`);
+  await page.eval(`localStorage.setItem("script-editor:agent", ${JSON.stringify(JSON.stringify({ key: tabKey, agent: token }))})`);
   await page.send("Page.reload");
   await sleep(300);
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen");
@@ -226,8 +228,170 @@ async function run(width, height) {
   await fresh.close();
 }
 
+// TOOLS-586: the bridge's first pairing is a #pair= link. A browser that never paired takes it with no click, clears the
+// address bar, keeps the pairing and answers the agent; after a reload the same key still reaches it, and a second link
+// (another pairing) is not taken. After Disconnect a link waits on the agent button until it is clicked.
+async function pairLink() {
+  const tag = "pair link:";
+  const { agentKey } = newPairing();
+  const kept = `(() => { try { return JSON.parse(localStorage.getItem("script-editor:agent")); } catch { return null; } })()`;
+  const page = await openPage(1280, 800);
+  await page.send("Page.navigate", { url: `${BASE}/#pair=${agentKey}` });
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen");
+  check((await page.eval(`location.hash`)) === "", `${tag} the link's key leaves the address bar`);
+  const first = await page.eval(kept);
+  check(first?.agent === agentKey && typeof first?.key === "string" && first.key !== agentKey, `${tag} the tab keeps the pairing with its own half`);
+  const reaches = async () => { for (let i = 0; i < 40; i++) { try { await mcp(agentKey, "list_scripts", {}); return true; } catch { await sleep(150); } } return false; };
+  check(await reaches(), `${tag} the agent reaches the tab`);
+  await page.send("Page.reload");
+  await sleep(300);
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
+  check(JSON.stringify(await page.eval(kept)) === JSON.stringify(first), `${tag} a reload keeps the same pairing`);
+  check(await reaches(), `${tag} after a reload the same key still reaches the tab`);
+  const other = newPairing().agentKey;
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${other}`)}`);
+  await sleep(500);
+  check((await page.eval(`location.hash`)) === "" && (await page.eval(kept))?.agent === agentKey, `${tag} a second link does not replace the kept pairing`);
+  check(await reaches(), `${tag} the kept pairing still answers`);
+  await clean(page, tag, "pair link and reload");
+
+  // After Disconnect this browser has paired before: a link waits on the agent button with the agent's name, the
+  // click pairs (and does not open the menu).
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "on"`, "the agent shows as connected");
+  await page.click("#agentBtn");
+  await page.until(`document.querySelector("#agentMenu").matches(":popover-open")`, "the agent menu");
+  await page.click("#mcpAction");
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "off"`, "Disconnect");
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  // A waiting link with a long name stays in its place, the button is not a menu button while it waits, and a
+  // reload drops the link (the bridge opens it again).
+  const longKey = newPairing().agentKey;
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${longKey}&agent=${"A".repeat(60)}`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a long-named link waits on the agent button");
+  const fits = await page.eval(`(() => document.querySelector("#agentBtn").getBoundingClientRect().width <= 14 * 16 && document.documentElement.scrollWidth <= innerWidth)()`);
+  check(fits, `${tag} a long agent name is cut off and the page does not scroll sideways`);
+  check(await page.eval(`document.querySelector("#agentBtn").popoverTargetElement === null`), `${tag} while a link waits the agent button is not a menu button`);
+  await page.send("Page.reload");
+  await sleep(300);
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
+  check((await page.eval(`document.querySelector("#agentBtn").dataset.state`)) === "off" && (await page.eval(kept)) === null, `${tag} a reload drops a waiting link`);
+  check(!(await mcp(longKey, "list_scripts", {}).then(() => true, () => false)), `${tag} a dropped link's key reaches nothing`);
+  // A link without a name, or one named like the plain button, still reads as a link on the button and in its
+  // tooltip, never "Connect your agent" (PR review R10-1).
+  for (const [hash, what] of [[`#pair=${newPairing().agentKey}`, "without a name"], [`#pair=${newPairing().agentKey}&agent=your%20agent`, "named like the plain button"]]) {
+    await page.eval(`location.hash = ${JSON.stringify(hash)}`);
+    await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, `a link ${what} waits on the agent button`);
+    const shown = await page.eval(`JSON.stringify([document.querySelector("#agentBtnLabel").textContent, document.querySelector("#agentBtn").title])`);
+    check(shown === JSON.stringify(["Connect linked agent", "Connect linked agent"]), `${tag} a link ${what} reads "Connect linked agent" ${shown}`);
+    await page.send("Page.reload");
+    await sleep(300);
+    await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen after a reload");
+  }
+  const bridge = newPairing().agentKey;
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${bridge}&agent=Claude%20Code`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "the link waits on the agent button");
+  check((await page.eval(`location.hash`)) === "" && (await page.eval(kept)) === null, `${tag} after Disconnect a link is not taken without the click`);
+  check((await page.eval(`document.querySelector("#agentBtnLabel").textContent`)) === "Connect Claude", `${tag} the agent button names the link's agent`);
+  check(!(await mcp(bridge, "list_scripts", {}).then(() => true, () => false)), `${tag} the link's key reaches nothing before the click`);
+  await page.click("#agentBtn");
+  check(!(await page.eval(`document.querySelector("#agentMenu").matches(":popover-open")`)), `${tag} the click pairs instead of opening the menu`);
+  check((await page.eval(kept))?.agent === bridge, `${tag} the click keeps the link's pairing`);
+  check(await page.eval(`document.querySelector("#agentBtn").popoverTargetElement === document.querySelector("#agentMenu")`), `${tag} after the click the agent button opens its menu again`);
+  let linked = false;
+  for (let i = 0; i < 40 && !linked; i++) { try { await mcp(bridge, "list_scripts", {}); linked = true; } catch { await sleep(150); } }
+  check(linked, `${tag} after the click the link's key reaches the tab`);
+  await clean(page, tag, "a link after Disconnect and the click");
+
+  // In the editor the top bar is full: a long-named link waiting on the button leaves the switch centred and the
+  // script's name room, just above the width where labels hide and at the usual width.
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "on"`, "the agent shows as connected again");
+  await page.click("#agentBtn");
+  await page.until(`document.querySelector("#agentMenu").matches(":popover-open")`, "the agent menu");
+  await page.click("#mcpAction");
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "off"`, "Disconnect");
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await page.click("#emptySample");
+  await page.until(`!document.querySelector("#viewSwitch").hidden && document.querySelectorAll(".shot-frame").length >= 8`, "the demo in the editor");
+  const layout = `(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), b = r("#agentBtn"), s = r("#viewSwitch"), d = r("#docInfo");
+    return { button: Math.round(b.width), label: Math.round(r("#agentBtnLabel").width), off: Math.round(Math.abs(s.left + s.width / 2 - document.documentElement.clientWidth / 2)), name: Math.round(d.width), gaps: d.right <= s.left && s.right <= b.left, scroll: document.documentElement.scrollWidth <= innerWidth }; })()`;
+  // The labels hide when the app's container is under 68rem. The narrow run is 1px over that, whatever the scrollbar
+  // and the app's padding take from the window.
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  const taken = await page.eval(`(() => { const a = document.querySelector(".app"), cs = getComputedStyle(a);
+    return innerWidth - (a.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)); })()`);
+  const widths = [1280, 68 * 16 + 1 + taken];
+  // First the bar with the plain "Connect agent" button, to compare against. Just over the label width the plain bar
+  // is already crowded (the switch moves beside the actions, see fitTop); a waiting link must never take away the
+  // centring the plain bar had, and must leave the script's name its room without overlaps or sideways scrolling.
+  const plain = {};
+  for (const width of widths) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    plain[width] = await page.eval(layout);
+  }
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}&agent=${"A".repeat(60)}`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a long-named link waits in the editor");
+  for (const width of widths) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    const m = await page.eval(layout);
+    const centred = plain[width].off > 2 || m.off <= 2;
+    check(m.label > 1 && m.button <= 14 * 16 && centred && m.name >= 6 * 16 && m.gaps && m.scroll, `${tag} at ${width}px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view`, JSON.stringify({ plain: plain[width], link: m }));
+  }
+  await clean(page, tag, "a long-named link in the editor");
+
+  // Under 68rem the labels hide: a link without a name must still look unlike the plain "Connect your agent" button
+  // (its own mark and the warm tint), so a tap meant to open the menu on a phone is not taken as a yes (release review).
+  const look = `(() => { const b = document.querySelector("#agentBtn"), cs = getComputedStyle(b);
+    return { state: b.dataset.state, key: b.querySelector("svg.i")?.dataset.key || "", bg: cs.backgroundColor, border: cs.borderColor, label: Math.round(document.querySelector("#agentBtnLabel").getBoundingClientRect().width) }; })()`;
+  for (const width of [1000, 390]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await page.send("Page.reload");
+    await sleep(300);
+    await page.until(`document.readyState === "complete" && document.querySelector("#agentBtn").dataset.state === "off"`, `the plain agent button at ${width}px`);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    await sleep(200);
+    const plainBtn = await page.eval(look);
+    await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}`)}`);
+    await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, `a link without a name waits at ${width}px`);
+    await sleep(200);
+    const linkBtn = await page.eval(look);
+    check(plainBtn.label <= 1 && plainBtn.key === "mcp" && linkBtn.key !== "mcp" && linkBtn.bg !== plainBtn.bg && linkBtn.border !== plainBtn.border && (await page.eval(`document.documentElement.scrollWidth <= innerWidth`)),
+      `${tag} at ${width}px, with the labels hidden, a link without a name shows its own mark and tint, unlike the plain button`, JSON.stringify({ plain: plainBtn, link: linkBtn }));
+  }
+  await clean(page, tag, "a link without a name under the label width");
+
+  // While sharing, the labels hide under 100rem and Share shows the chain ("Copy edit link"): a waiting link without a
+  // name must not wear Share's mark or colour beside it (release review round 1).
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await page.send("Page.reload");
+  await sleep(300);
+  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen at 1280px");
+  await page.click("#emptySample");
+  await page.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the demo to share");
+  await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
+  await page.click("#shareBtn");
+  await page.until(`!!window.__link && document.querySelector("#shareLabel").textContent === "Copy edit link"`, "sharing, with Share's chain", 8000);
+  await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}`)}`);
+  await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, "a link without a name waits while sharing");
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  await sleep(200);
+  const beside = await page.eval(`(() => { const a = document.querySelector("#agentBtn"), s = document.querySelector("#shareBtn"), mark = a.querySelector("svg.i").cloneNode(true);
+    mark.removeAttribute("data-key");
+    return { agentKey: a.querySelector("svg.i").dataset.key, sameMark: mark.outerHTML === document.querySelector("#shareIcon svg")?.outerHTML, agentBg: getComputedStyle(a).backgroundColor, shareBg: getComputedStyle(s).backgroundColor,
+      labels: Math.round(document.querySelector("#agentBtnLabel").getBoundingClientRect().width) }; })()`);
+  check(beside.labels <= 1 && beside.agentKey !== "link" && !beside.sameMark && beside.agentBg !== beside.shareBg,
+    `${tag} at 1280px while sharing, a link without a name has neither Share's mark nor its colour`, JSON.stringify(beside));
+  await clean(page, tag, "a link without a name beside Share");
+  await page.close();
+}
+
 await run(1280, 800);
 await run(390, 844);
+await pairLink();
 cdp.close();
 console.log(failures ? `FAIL ${failures}` : "ok all");
 process.exit(failures ? 1 : 0);

@@ -8,7 +8,7 @@ import * as Span from "./span.js";
 import { createTogether, parseLink, fitAsks, overlappingAsks, guestMayAct } from "./together-adapter.js";
 import { readNewLink } from "./new-link.js";
 import { agentBrand } from "./agent-brand.js";
-import { TOKEN_MAX_AGE_MS as AGENT_MAX_AGE, NO_ASKS } from "./agent-link.js";
+import { NO_ASKS, newPairing, parsePairKey, readPairLink, tabKeyFor } from "./agent-link.js";
 import { listState, settleFolder, folderNote } from "./folder-note.js";
 import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot, phoneDock, popSpot, seenFrom } from "./edit-bar.js";
 import * as Aside from "./aside.js";
@@ -1852,7 +1852,6 @@ function landAgentCues(plan, mode, by) {
   changed();
   return parts.reduce((n, p) => n + p.ask.answer.cues.length, 0);
 }
-const cueSkips = (skipped) => (skipped.length ? ` Skipped: ${skipped.map((x) => `${JSON.stringify(x.quote)} (${x.why})`).join("; ")}.` : "");
 // How many cues a rewrite dropped, per ask, for the agent's answer_ask result.
 const cueDrops = new Map();
 
@@ -2605,7 +2604,7 @@ function persistDraft() {
   // after a reload only there).
   // Waiting pictures (step K) stay out: local storage is small. After a reload a sketch ask's shot waits for its
   // sketch again; a suggested add shows without its picture.
-  const open = Changes.withContext(state.asks.filter((a) => isOpen(a) || Changes.isMarked(a)), state.doc).map(Doc.withoutPictures);
+  const open = Changes.carriedAsks(state.asks, state.doc);
   const dirty = isDirty();
   const flags = brollFlags();
   if (!dirty && !open.length && !flags) { saving.drafts.del(scriptKey()); return; }
@@ -2856,7 +2855,7 @@ function persistKept(s) {
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
 // A kept script's own draft, handed over when it opens from its file after all: its words when the file does not hold them, its open asks and marked changes, its flags.
 function keptDraft(s) {
-  const open = Changes.withContext(s.asks.filter((a) => isOpen(a) || Changes.isMarked(a)), s.doc).map(Doc.withoutPictures);
+  const open = Changes.carriedAsks(s.asks, s.doc);
   const text = Doc.serialize(s.doc), dirty = text !== s.savedText;
   const broll = keptFlags(s);
   return dirty || open.length || broll ? { text: dirty ? text : null, at: Date.now(), asks: open, ...(broll ? { broll } : {}) } : null;
@@ -3676,7 +3675,7 @@ $$("#editBar [data-act]").forEach((b) => (b.innerHTML = `${icon(ACT_ICON[b.datas
 // when a script has a linked list or B-roll asks, when the Storyboard opens, or when the agent sends B-roll; opening a
 // script without any of that downloads none of it. Until it is here, the app answers for it below: no list.
 // Bump with createBroll's: a tab opened before a release that loads the module after it stops instead of mixing them.
-const BROLL_SEAM = 5;
+const BROLL_SEAM = 6;
 let brollApi = null, brollLoading = null, brollFailed = false;
 // Before the module is here: the open script (`token`, which only opening another script changes), whether its link
 // is being looked up and the link found, the draft's "Check" flags and, for a guest, the host's list as it came last.
@@ -4079,32 +4078,34 @@ const RETAKE_AFTER_MS = 2 * 60 * 1000;
 const BROLL_GONE = "The editor could not load its B-roll part. Ask the person to reload the page.";
 const SCRIPT_MOVED = "The person opened another script meanwhile, so nothing changed. Call get_script and send it again if it still fits.";
 const NOT_HERE = "This tab is editing someone else's shared script. Your agent works only in your own scripts.";
-const agent = { token: null, createdAt: 0, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
+// The pairing (TOOLS-586): this tab's key (key) and the agent's key (agentKey), two halves of one pairing made here in
+// the browser. Both are kept in this browser, so a reload reconnects; the relay keeps only their hashes. offer is an
+// agent's pairing link (#pair=) that came while another pairing was kept: it is taken only if the relay refuses the kept
+// one on this try, and dropped as soon as the relay takes it. ready says the relay took the kept pairing on this try.
+// With no pairing kept in a browser that paired before, the offer waits on the agent button (state "offered", with
+// offerName, the name the link gave) until Lex clicks it.
+const agent = { key: null, agentKey: null, offer: null, offerName: "", ready: false, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
 
-// Tokens come from the Worker, which writes its own time into them. A clipboard write needs the click itself, so a
-// spare is fetched when the menu opens; it is used if it is younger than ten minutes. Ages here use this tab's clock,
-// counted from when the token arrived.
-const SPARE_MS = 10 * 60 * 1000;
-let spareToken = null, spareFetch = null;
-function fetchToken() {
-  return fetch("/api/agent-token", { method: "POST", cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((b) => (typeof b?.token === "string" && b.token ? { token: b.token, at: Date.now() } : null))
-    .catch(() => null);
+// Keeps the pairing. The mark that this browser paired comes only when the relay takes it (onRelayMessage), so a
+// first link the relay refuses leaves the browser as it was.
+function keepPairing(agentKey, key = tabKeyFor(parsePairKey(agentKey).id)) {
+  agent.key = key;
+  agent.agentKey = agentKey;
+  store.set("agent", { key, agent: agentKey });
 }
-function prefetchToken() {
-  if (spareFetch || (spareToken && Date.now() - spareToken.at < SPARE_MS)) return;
-  spareFetch = fetchToken().then((t) => { spareFetch = null; if (t) spareToken = t; return t; });
+// A kept pairing is used only when both halves are well formed and belong together.
+function keptPairing(saved) {
+  const tab = parsePairKey(saved?.key), mine = parsePairKey(saved?.agent);
+  return tab && mine && tab.id === mine.id ? { key: saved.key, agentKey: saved.agent } : null;
 }
-const liveToken = () => !!agent.token && Date.now() - agent.createdAt < AGENT_MAX_AGE;
 const agentBy = () => ({ id: `agent:${agent.info?.name || "agent"}`, name: agentBrand(agent.info?.name).name });
 // Written for any MCP client: the plain facts first, then the usual ways to add a server, so the agent picks its own.
 function connectionPrompt() {
-  const url = `${location.origin}/mcp`, auth = `Bearer ${agent.token}`;
+  const url = `${location.origin}/mcp`, auth = `Bearer ${agent.agentKey}`;
   return `Connect to my script editor as an MCP server and answer my asks.
 Server: ${url} (Streamable HTTP)
 Header: Authorization: ${auth}
-1. Add this server as "script-editor" in your own MCP settings, the way your app does it. If a script-editor entry is already there, replace it: the token changes after Disconnect MCP or 8 hours. For example:
+1. Add this server as "script-editor" in your own MCP settings, the way your app does it. If a script-editor entry is already there, replace it: the token changes after Disconnect MCP. For example:
    - Claude Code: claude mcp add --transport http script-editor ${url} --header "Authorization: ${auth}"
    - Codex (~/.codex/config.toml):
      [mcp_servers.script-editor]
@@ -4114,16 +4115,19 @@ Header: Authorization: ${auth}
      { "mcpServers": { "script-editor": { "url": "${url}", "headers": { "Authorization": "${auth}" } } } }
    If you can't change your settings yourself, tell me exactly what to paste where.
 2. Reload MCP servers, then use the watch_script prompt (or call wait_for_asks in a loop and answer each ask with answer_ask, answer_broll or sketch_shot, as the ask calls for).
-Keep the token private. It works until I press Disconnect MCP.`;
+Keep the token private. It works until I press Disconnect MCP or the editor goes unused for 60 days.`;
 }
 
+const relayUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/relay`;
+// Both halves travel as subprotocols, never in the URL; the Worker checks they belong together.
+const relayProtocols = (key, agentKey) => ["script-editor", `t.${key}`, `a.${agentKey}`];
 function connectRelay() {
   clearTimeout(agent.timer);
-  if (!agent.token) return;
-  if (Date.now() - agent.createdAt >= AGENT_MAX_AGE) return disconnectAgent();
+  if (!agent.key) return;
   try { agent.ws?.close(); } catch { /* closed */ }
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/relay`, ["script-editor", `t.${agent.token}`]);
+  const ws = new WebSocket(relayUrl(), relayProtocols(agent.key, agent.agentKey));
   agent.ws = ws;
+  agent.ready = false;
   ws.binaryType = "arraybuffer"; // a picture's parts (step K)
   ws.addEventListener("open", () => { agent.retry = 0; });
   ws.addEventListener("message", (e) => {
@@ -4136,16 +4140,28 @@ function connectRelay() {
   ws.addEventListener("close", (e) => {
     if (agent.ws !== ws) return;
     agent.ws = null;
+    agent.ready = false; // until the next try is taken, a link may wait as the offer again
     dropWaiters();
     if (e.code === 4001) { agent.state = "elsewhere"; renderAgent(); return; }
-    if (e.code === 4003) { forgetAgent(); return; }
-    if (!agent.token) return;
+    if (e.code === 4003) {
+      // The kept pairing is over (Disconnect elsewhere, its time, or not this browser's): an agent's link that came
+      // meanwhile waits on the agent button for Lex's click, also in a browser the relay never marked (stricter: a
+      // second link while the first was still unanswered is never taken without the click).
+      forgetAgent();
+      if (agent.offer) { agent.state = "offered"; renderAgent(); }
+      return;
+    }
+    if (!agent.key) return;
     const delay = Math.min(30000, 1000 * 2 ** agent.retry++) * (0.75 + Math.random() * 0.5);
     agent.timer = setTimeout(connectRelay, delay);
   });
 }
 function onRelayMessage(m) {
-  if (m.type === "agent") {
+  // The relay took the kept pairing: an agent's link that came meanwhile is dropped, so no later refusal can take it.
+  // This browser is marked for good as one that paired: from now on an agent's link needs Lex's click. Disconnect
+  // forgets the pairing, never the mark.
+  if (m.type === "ready") { agent.ready = true; agent.offer = null; agent.offerName = ""; store.set("pairedBefore", true); }
+  else if (m.type === "agent") {
     agent.info = { name: String(m.name || ""), version: String(m.version || "") };
     agent.state = "on";
     renderAgent();
@@ -4163,29 +4179,30 @@ function forgetAgent() {
   const ws = agent.ws;
   agent.ws = null;
   try { ws?.close(1000, "bye"); } catch { /* closed */ }
-  agent.token = null;
-  agent.createdAt = 0;
+  agent.key = null;
+  agent.agentKey = null;
   agent.info = null;
   agent.state = "off";
   store.del("agent");
   renderAgent();
 }
-// Disconnect MCP: the relay forgets the token, so the agent is refused from now on.
+// Disconnect MCP: the relay ends the pairing for good, so the agent is refused from now on and told it was disconnected.
 function disconnectAgent() {
-  // Detach the socket and token first, then show "off" at once; the revoke finishes quietly behind it.
-  const token = agent.token;
+  // Detach the socket and the pairing first, then show "off" at once; the revoke finishes quietly behind it.
+  const key = agent.key, agentKey = agent.agentKey;
   let ws = agent.ws;
   agent.ws = null; // the app's own close handler now ignores this socket and won't reconnect
-  forgetAgent(); // clears any pending reconnect, the token and the menu state
-  if (!token) return;
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/relay`;
+  agent.offer = null;
+  agent.offerName = "";
+  forgetAgent(); // clears any pending reconnect, the pairing and the menu state
+  if (!key) return;
   const close = () => { try { ws?.close(1000, "bye"); } catch { /* closed */ } };
   const send = () => { try { ws.send(JSON.stringify({ type: "revoke" })); } catch { /* closed */ } setTimeout(close, 200); };
   try {
-    if (!ws || ws.readyState >= WebSocket.CLOSING) ws = new WebSocket(url, ["script-editor", `t.${token}`]);
+    if (!ws || ws.readyState >= WebSocket.CLOSING) ws = new WebSocket(relayUrl(), relayProtocols(key, agentKey));
     if (ws.readyState === WebSocket.OPEN) send();
     else ws.addEventListener("open", send, { once: true });
-  } catch { /* offline: the token still ends after 8 hours */ }
+  } catch { /* offline: this browser has forgotten the pairing, which ends after 60 days unused */ }
   setTimeout(close, 5000);
 }
 function dropWaiters() {
@@ -4293,8 +4310,8 @@ function handleCall(call, ws = agent.ws) {
       const mode = tool === "mark_cue" ? "mark" : "unmark";
       const plan = Changes.planCues(state.doc, mode, args.cues, { asks: state.asks });
       const n = plan.segments.length ? landAgentCues(plan, mode, agentBy()) : 0;
-      if (!n) return send({ error: `No cue changed.${cueSkips(plan.skipped)}` });
-      return send({ result: `Done: ${n} ${n === 1 ? "cue" : "cues"} ${mode === "mark" ? "marked" : "removed"} in the text now. The person can undo it.${cueSkips(plan.skipped)}` });
+      if (!n) return send({ error: `No cue changed.${Changes.skippedText(plan.skipped)}` });
+      return send({ result: `Done: ${n} ${n === 1 ? "cue" : "cues"} ${mode === "mark" ? "marked" : "removed"} in the text now. The person can undo it.${Changes.skippedText(plan.skipped)}` });
     }
     if (tool === "answer_ask") {
       const ask = state.asks.find((a) => a.id === args.askId);
@@ -4459,16 +4476,31 @@ function undoScript() {
   changed();
 }
 
+// The label of a link waiting on the agent button. It never reads "Connect your agent", so a click meant to open the
+// menu is never taken as a yes to a link: a link without a name, one whose name copies the plain button (in any
+// case or spacing, "your-agent" too) or one with letters outside plain ASCII (look-alikes from another alphabet)
+// reads "Connect linked agent".
+function agentOfferLabel(name) {
+  const label = name ? `Connect ${agentBrand(name).name}` : "";
+  const copies = label.toLowerCase().replace(/[^a-z]/g, "") === "connectyouragent" || /[^\x20-\x7E]/.test(label);
+  return label && !copies ? label : "Connect linked agent";
+}
 function renderAgent() {
   const btn = $("#agentBtn"), act = $("#mcpAction");
   btn.dataset.state = agent.state;
-  act.dataset.state = agent.state === "elsewhere" ? "off" : agent.state;
+  act.dataset.state = agent.state === "elsewhere" || agent.state === "offered" ? "off" : agent.state;
   const brand = agentBrand(agent.info?.name), name = brand.name;
-  // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29).
-  const key = agent.state === "on" ? brand.icon : "mcp", mark = btn.querySelector("svg.i");
+  const offerLabel = agentOfferLabel(agent.offerName);
+  // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29). A waiting link
+  // never shows the MCP mark: its agent's logo, or the sparkle of an unknown agent when the link names none (not the
+  // chain, which is Share's "Copy edit link"), on the link's own colour (app.css), so it stands apart from the plain
+  // button also where the labels are hidden.
+  const key = agent.state === "on" ? brand.icon : agent.state === "offered" ? agentBrand(agent.offerName).icon : "mcp", mark = btn.querySelector("svg.i");
   if (mark && mark.dataset.key !== key) mark.outerHTML = icon(key).replace("<svg ", `<svg data-key="${key}" `);
-  $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : "Connect your agent";
-  btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : "";
+  $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : agent.state === "offered" ? offerLabel : "Connect your agent";
+  btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : agent.state === "offered" ? offerLabel : "";
+  // While a link waits, the button is a plain button that pairs, not a menu button.
+  btn.popoverTargetElement = agent.state === "offered" ? null : $("#agentMenu");
   $("#mcpActionText").textContent = agent.state === "on" ? "Disconnect MCP" : agent.state === "elsewhere" ? "Use this tab" : "Wait for MCP";
   $("#mcpCopy").hidden = agent.state === "on" || agent.state === "elsewhere";
   const rows = $("#agentRows");
@@ -4511,30 +4543,16 @@ async function copyPrompt() {
     box.select();
   }
 }
-let tokenWait = false;
-$("#mcpAction").addEventListener("click", async () => {
+$("#mcpAction").addEventListener("click", () => {
   if (agent.state === "on") return disconnectAgent();
   if (agent.state === "elsewhere") { agent.state = "waiting"; connectRelay(); renderAgent(); return; }
-  if (!liveToken()) {
-    if (tokenWait) return;
-    let t = spareToken && Date.now() - spareToken.at < SPARE_MS ? spareToken : null;
-    spareToken = null;
-    if (!t) {
-      tokenWait = true;
-      $("#mcpAction").setAttribute("aria-busy", "true");
-      $("#mcpActionText").textContent = "Wait for MCP"; // a retry clears the last "No connection"
-      $("#mcpCopy").hidden = false;
-      t = await (spareFetch ?? fetchToken());
-      tokenWait = false;
-      $("#mcpAction").removeAttribute("aria-busy");
-      if (spareToken === t) spareToken = null;
-    }
-    if (liveToken()) return;
-    // No token from the Worker (offline, say): it stays off, and the button says so until the next try.
-    if (!t) { $("#mcpActionText").textContent = "No connection, try again"; $("#mcpCopy").hidden = true; return; }
-    agent.token = t.token;
-    agent.createdAt = t.at;
-    store.set("agent", { token: agent.token, createdAt: agent.createdAt });
+  // A new pairing is made here in the browser, so the click itself can copy the prompt (a clipboard write needs it).
+  // An agent's link waiting on the button is dropped then: Lex chose a pairing of his own instead.
+  if (!agent.key) {
+    agent.offer = null;
+    agent.offerName = "";
+    const pairing = newPairing();
+    keepPairing(pairing.agentKey, pairing.tabKey);
     connectRelay();
   } else if (!agent.ws) connectRelay();
   agent.state = "waiting";
@@ -4542,10 +4560,7 @@ $("#mcpAction").addEventListener("click", async () => {
   copyPrompt();
 });
 $("#agentMenu").addEventListener("click", (e) => { if (e.target.closest("#agentStop")) disconnectAgent(); });
-$("#agentMenu").addEventListener("toggle", (e) => {
-  if (e.newState === "closed") $("#mcpPrompt").hidden = true;
-  else if (!liveToken()) prefetchToken();
-});
+$("#agentMenu").addEventListener("toggle", (e) => { if (e.newState === "closed") $("#mcpPrompt").hidden = true; });
 $("#voiceBtn").addEventListener("click", () => { if (agent.state === "on") requestVoiceCheck(); });
 $("#findLinks").addEventListener("click", () => { if (agent.state === "on") requestLinks(); });
 $("#voiceGuideOpen").addEventListener("click", () => $("#voiceGuideInput").click());
@@ -4562,19 +4577,63 @@ $("#voiceGuideInput").addEventListener("change", async (e) => {
   } catch { renderVoiceGuide(`couldn't open ${file.name}`); }
 });
 setInterval(() => { try { if (agent.ws?.readyState === WebSocket.OPEN) agent.ws.send('{"type":"ping"}'); } catch { /* closed */ } }, 45_000);
-// A token lives at most eight hours; then it is replaced like Disconnect MCP.
-setInterval(() => { if (agent.token && !liveToken()) disconnectAgent(); }, 60_000);
+// An agent's pairing link (TOOLS-586): the fleet bridge opens https://script.techies.tools/#pair=<its key>&agent=<its
+// name> once. The key leaves the address bar at once. Never in a guest's tab.
+// - A browser that never paired takes it with no click: the first pairing.
+// - Anyone can make such a link, so a browser that paired before (the mark Disconnect leaves) takes one only on Lex's
+//   click: it waits on the agent button, "Connect <agent>", and takeOffer pairs.
+// - While a pairing is kept, the link waits as the offer and comes to the button only if the relay refuses the kept one
+//   before taking it (a pairing that ended while the editor was closed); a link that comes after the relay took it is
+//   dropped.
+function takePairLink() {
+  const link = roomLink || state.guest ? null : readPairLink(location.hash);
+  if (!link) return false;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!agent.key && !store.get("pairedBefore")) { keepPairing(link.key); return true; }
+  if (!agent.key) {
+    agent.offer = link.key;
+    agent.offerName = link.name;
+    agent.state = "offered";
+    renderAgent();
+  } else if (!agent.ready && parsePairKey(agent.key).id !== parsePairKey(link.key).id) {
+    agent.offer = link.key;
+    agent.offerName = link.name;
+  }
+  return false;
+}
+// Lex's click on "Connect <agent>": the link waiting on the agent button becomes the pairing.
+function takeOffer() {
+  if (agent.key || !agent.offer) return false;
+  keepPairing(agent.offer);
+  agent.offer = null;
+  agent.offerName = "";
+  agent.state = "waiting";
+  connectRelay();
+  renderAgent();
+  return true;
+}
 (() => {
   if (roomLink) return; // a guest's tab never connects its own agent to someone else's script
-  const saved = store.get("agent");
-  if (saved?.token && Date.now() - saved.createdAt < AGENT_MAX_AGE) {
-    agent.token = saved.token;
-    agent.createdAt = saved.createdAt;
-    agent.state = "waiting";
-    connectRelay();
-  } else if (saved) store.del("agent");
+  const saved = keptPairing(store.get("agent"));
+  if (saved) keepPairing(saved.agentKey, saved.key);
+  else store.del("agent"); // nothing kept, or an 8-hour token from before
+  takePairLink();
+  if (agent.key) { agent.state = "waiting"; connectRelay(); }
   renderAgent();
 })();
+addEventListener("hashchange", () => {
+  if (!takePairLink()) return;
+  agent.state = "waiting";
+  connectRelay();
+  renderAgent();
+});
+// While a link waits on it, the agent button pairs instead of opening its menu. Pairing gives the button its menu
+// back during this click, so the click's default must not open it.
+$("#agentBtn").addEventListener("click", (e) => {
+  if (agent.state !== "offered") return;
+  e.preventDefault();
+  takeOffer();
+});
 
 // Menus sit under their button; browsers without anchor positioning get the place from here.
 for (const [menu, btn] of [["#exportMenu", "#exportBtn"], ["#agentMenu", "#agentBtn"], ["#scriptMenu", "#docInfo"], ["#shareMenu", "#share"]]) {

@@ -1,0 +1,93 @@
+TOOLS-586 lasting pairing: smoke runs on 2026-12-10 against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome; smoke-relay and smoke-csp rerun after review rounds 2 and 3 (the same 42 and 59 ok, 0 FAIL), and again after the round 4 fix (a link needs a click in a browser that paired before): smoke-relay 42 ok, smoke-csp 65 ok, 0 FAIL; smoke-csp again after review round 6: 70 ok, and after round 7 (a long-named link in the editor's full top bar): 73 ok, 0 FAIL; after round 8 (the narrow run just over the label width, labels showing): 73 ok, 0 FAIL; after the PR review R10-1 follow-up (a link without a name, and one named "your agent", read "Connect linked agent" on the button and in the tooltip): 75 ok, 0 FAIL; after the release review fixes (127.0.0.1:8795; a link without a name at 1000px and 390px, labels hidden, has the link mark and the warm tint, unlike the plain button): 78 ok, 0 FAIL, and against dev's app.js and app.css the two new checks fail ("FAIL 2": the waiting button had the same MCP mark, background and border as the plain one); after release review round 1 (a link without a name shows the unknown agent's sparkle, not Share's chain; checked at 1280px while sharing): 80 ok, 0 FAIL, and against the commit before the new check fails ("FAIL 1": agentKey "link", the same mark as Share).
+
+== node scripts/smoke-relay.mjs (rerun after review round 2, and after the round 4 fix: the same 42 ok)
+ok GET /api/agent-token gets 405
+ok POST /api/agent-token from another site gets 403
+ok POST /api/agent-token without a key gets 401 and no token
+ok a tab with keys from two pairings is refused
+ok unknown token gets 401
+ok the check says a pairing no tab started yet is pending, so a bridge waits
+ok no token gets 401
+ok GET /mcp gets 405
+ok relay answers with the script-editor subprotocol
+ok initialize echoes the protocol version
+ok serverInfo is script-editor
+ok notification gets 202
+ok tab learns the agent's name
+ok foreign Origin is refused
+ok tools/list has the thirteen tools (the cue tools since step P)
+ok get_script returns the tab's script
+ok wait_for_asks returns the new ask
+ok answer_ask reaches the tab
+ok tab received the answer
+ok over-long text is refused before the tab
+ok list_asks shows the replace as kept at once
+ok wait_for_asks returns the B-roll ask
+ok answer_broll: the tab refuses a quote that is not in the script
+ok answer_broll: a screen recording with how is refused before the tab
+ok answer_broll reaches the tab
+ok tab received the B-roll changes
+ok list_asks shows each B-roll change's state
+ok wait_for_asks returns the Find links ask
+ok answer_ask links: javascript: is refused before the tab
+ok answer_ask links: data: is refused before the tab
+ok answer_ask links: an address without https:// is refused before the tab
+ok answer_ask links: more than 30 are refused before the tab
+ok answer_ask links reaches the tab, with the skipped quote listed back
+ok tab received the links
+ok list_asks shows the links as kept at once
+ok wait_for_asks says no asks yet after its wait
+ok an older tab is closed with 4001
+ok the renew step answers 200 with the pairing's end
+ok a revoked pairing gets 401, marked blocked
+ok the renew step says a revoked pairing is blocked
+ok a revoked pairing stays refused for a new tab
+ok with no tab, tools say the editor is not open
+RESULT: ok smoke
+
+== node scripts/smoke-csp.mjs (summary; rerun after the round 4 fix with the click-after-Disconnect check: 65 ok, 0 FAIL; before it 59 ok; rerun after review round 6 with the long name, the plain button, a reload dropping the link and the menu coming back: 70 ok; after round 7 with a long-named link in the editor at 1280px and 1100px: 73 ok, 0 FAIL; after round 8 the narrow run is 1px over the width where labels hide (1104px in this Chrome) and checks the label shows: 73 ok, 0 FAIL. At 1104px the plain "Connect agent" bar is already crowded (switch 35px off centre); the waiting link leaves it crowded, 77px off centre, with no overlap and the script's name 179px wide; after the release review: 78 ok, 0 FAIL; after release review round 1: 80 ok, 0 FAIL, the last five lines below)
+ok lines: 80 (plus "ok all"), FAIL lines: 0
+ok pair link: at 1000px, with the labels hidden, a link without a name shows its own mark and tint, unlike the plain button
+ok pair link: at 390px, with the labels hidden, a link without a name shows its own mark and tint, unlike the plain button
+ok pair link: a link without a name under the label width: no CSP violation or error
+ok pair link: at 1280px while sharing, a link without a name has neither Share's mark nor its colour
+ok pair link: a link without a name beside Share: no CSP violation or error
+ok pair link: the link's key leaves the address bar
+ok pair link: the tab keeps the pairing with its own half
+ok pair link: the agent reaches the tab
+ok pair link: a reload keeps the same pairing
+ok pair link: after a reload the same key still reaches the tab
+ok pair link: a second link does not replace the kept pairing
+ok pair link: the kept pairing still answers
+ok pair link: pair link and reload: no CSP violation or error
+ok pair link: a long agent name is cut off and the top bar does not overflow
+ok pair link: while a link waits the agent button is not a menu button
+ok pair link: a reload drops a waiting link
+ok pair link: a dropped link's key reaches nothing
+ok pair link: after Disconnect a link is not taken without the click
+ok pair link: the agent button names the link's agent
+ok pair link: the link's key reaches nothing before the click
+ok pair link: the click pairs instead of opening the menu
+ok pair link: the click keeps the link's pairing
+ok pair link: after the click the agent button opens its menu again
+ok pair link: after the click the link's key reaches the tab
+ok pair link: a link after Disconnect and the click: no CSP violation or error
+ok pair link: at 1280px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view
+ok pair link: at 1104px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view
+ok pair link: a long-named link in the editor: no CSP violation or error
+ok all
+
+== node scripts/smoke-several-scripts.mjs (summary)
+ok lines: 184, FAIL lines: 0
+RESULT: ok several-scripts
+
+== node scripts/smoke-broll-lazy.mjs (summary)
+ok lines: 91, FAIL lines: 0
+ok all
+
+== node scripts/smoke-keep-all.mjs (summary)
+ok lines: 932
+FAIL timed out: the bar after the release
+FAIL 1280x800: the bar comes on release
+RESULT: fail 2 checks
+Same two FAIL lines on origin/dev 0582f59 without this change (ok lines: 932): the selection bar after a drag release, not part of TOOLS-586.

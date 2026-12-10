@@ -119,10 +119,10 @@ export function guestMayAct(ask, act, askerId) {
 }
 /** May this person Keep, Undo or cancel this ask? The person who asked, and the host. */
 export const mayAct = (ask, { host = false, id = "" } = {}) => host || (!!id && ask?.by?.id === id);
-/** What the host shares: the open asks and the marked changes, copied; each marked change with its exact place in
- *  the host's `doc` (Changes.withContext), so a guest finds that place or shows no mark. */
-// Guests get waiting pictures (step K) without the image: room messages stay small.
-export const shareAsks = (asks, doc) => Changes.withContext(asks.filter((a) => Doc.OPEN_STATUSES.includes(a.status) || Changes.isMarked(a)), doc).map(Doc.withoutPictures);
+/** What the host shares: the asks that travel with the script (Changes.carriedAsks), each marked change with its
+ *  exact place in the host's `doc`, so a guest finds that place or shows no mark. Guests get waiting pictures
+ *  (step K) without the image: room messages stay small. */
+export const shareAsks = Changes.carriedAsks;
 /** A guest places the host's asks in its own copy of the script: each quote is found again near its place; a
  *  marked change only at its exact place (Changes.place), or where this guest's own copy of it (`prev`, the asks shown
  *  now) has followed it since, while its text is there. An ask whose text is not here (yet) is left out; B-roll
