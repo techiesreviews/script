@@ -297,5 +297,6 @@ test("pairing in the tab: a waiting link never reads like the plain agent button
     assert.equal(label(n), "Connect linked agent", `a link named ${JSON.stringify(n)} does not copy the plain button`);
   }
   assert.equal(label("your agent helper"), "Connect your agent helper", "only an exact copy is replaced");
+  assert.equal(label("yоur agent"), "Connect linked agent", "a name with look-alike letters from another alphabet is not shown");
   assert.match(fn("renderAgent"), /const offerLabel = agentOfferLabel\(agent\.offerName\);/);
 });
