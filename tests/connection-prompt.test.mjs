@@ -174,6 +174,31 @@ test("pairing in the tab: after an ordinary drop a link waits as the offer again
   s.location.hash = `#pair=${other.agentKey}`;
   assert.equal(s.takePairLink(), false);
   assert.equal(s.agent.offer, other.agentKey, "the relay has not taken it on this try yet");
+  s.connectRelay();
+  s.sockets[1].fire("message", { data: JSON.stringify({ type: "ready", createdAt: 1, expiresAt: 2 }) });
+  assert.equal(s.agent.offer, null, "the next try took the kept pairing, so the link is dropped");
+  assert.equal(s.agent.agentKey, mine.agentKey, "and the kept pairing stays");
+  assert.deepEqual(s.kept.get("agent"), { key: mine.tabKey, agent: mine.agentKey });
+});
+
+test("pairing in the tab: in a tab a newer tab took over (4001), a link waits as the offer and a later refusal takes it", async () => {
+  const { link } = await pairingSide();
+  const mine = link.newPairing(), other = link.newPairing();
+  const s = await pairingSide();
+  s.keepPairing(mine.agentKey, mine.tabKey);
+  s.connectRelay();
+  s.sockets[0].fire("message", { data: JSON.stringify({ type: "ready", createdAt: 1, expiresAt: 2 }) });
+  s.sockets[0].fire("close", { code: 4001 });
+  assert.equal(s.agent.state, "elsewhere");
+  assert.equal(s.sockets.length, 1, "the older tab does not reconnect by itself");
+  s.location.hash = `#pair=${other.agentKey}`;
+  assert.equal(s.takePairLink(), false);
+  assert.equal(s.agent.offer, other.agentKey, "this tab holds no taken pairing now, so the link waits");
+  assert.equal(s.agent.agentKey, mine.agentKey, "and the kept pairing is not replaced yet");
+  s.connectRelay();
+  s.sockets[1].fire("close", { code: 4003 });
+  assert.equal(s.agent.agentKey, other.agentKey, "once the kept pairing is refused, the link's pairing takes its place");
+  assert.equal(s.agent.offer, null);
 });
 
 test("connection prompt: it names the prompt and the tools that answer asks", () => {

@@ -145,8 +145,8 @@ export class Relay extends DurableObject {
   }
 
   // Why the agent's key is refused when no pairing holds, for its check: disconnected (blocked: it stops), ended by its
-  // time (expired: a bridge pairs again), or never started by a tab (pending: a bridge waits rather than opening another
-  // link; an id nothing was stored for looks the same). A key that is not this pairing's is only refused.
+  // time (expired: a bridge pairs again), or never started by a tab (pending: a bridge opens the same link again now and
+  // then, never a new pairing; an id nothing was stored for looks the same). A key that is not this pairing's is only refused.
   async refusal(key, stored) {
     if (stored) return key === stored.agentHash ? { status: "unauthorized", expired: true } : { status: "unauthorized" };
     const gone = await this.gone();
