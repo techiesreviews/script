@@ -1,4 +1,4 @@
-TOOLS-586 lasting pairing: smoke runs on 2026-12-10 against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome; smoke-relay and smoke-csp rerun after review rounds 2 and 3 (the same 42 and 59 ok, 0 FAIL), and again after the round 4 fix (a link needs a click in a browser that paired before): smoke-relay 42 ok, smoke-csp 65 ok, 0 FAIL; smoke-csp again after review round 6: 70 ok, and after round 7 (a long-named link in the editor's full top bar): 73 ok, 0 FAIL.
+TOOLS-586 lasting pairing: smoke runs on 2026-12-10 against npx wrangler@4 dev (127.0.0.1:8791), headless Chrome; smoke-relay and smoke-csp rerun after review rounds 2 and 3 (the same 42 and 59 ok, 0 FAIL), and again after the round 4 fix (a link needs a click in a browser that paired before): smoke-relay 42 ok, smoke-csp 65 ok, 0 FAIL; smoke-csp again after review round 6: 70 ok, and after round 7 (a long-named link in the editor's full top bar): 73 ok, 0 FAIL; after round 8 (the narrow run just over the label width, labels showing): 73 ok, 0 FAIL.
 
 == node scripts/smoke-relay.mjs (rerun after review round 2, and after the round 4 fix: the same 42 ok)
 ok GET /api/agent-token gets 405
@@ -45,7 +45,7 @@ ok a revoked pairing stays refused for a new tab
 ok with no tab, tools say the editor is not open
 RESULT: ok smoke
 
-== node scripts/smoke-csp.mjs (summary; rerun after the round 4 fix with the click-after-Disconnect check: 65 ok, 0 FAIL; before it 59 ok; rerun after review round 6 with the long name, the plain button, a reload dropping the link and the menu coming back: 70 ok; after round 7 with a long-named link in the editor at 1280px and 1100px: 73 ok, 0 FAIL)
+== node scripts/smoke-csp.mjs (summary; rerun after the round 4 fix with the click-after-Disconnect check: 65 ok, 0 FAIL; before it 59 ok; rerun after review round 6 with the long name, the plain button, a reload dropping the link and the menu coming back: 70 ok; after round 7 with a long-named link in the editor at 1280px and 1100px: 73 ok, 0 FAIL; after round 8 the narrow run is 1px over the width where labels hide (1104px in this Chrome) and checks the label shows: 73 ok, 0 FAIL. At 1104px the plain "Connect agent" bar is already crowded (switch 35px off centre); the waiting link leaves it crowded, 77px off centre, with no overlap and the script's name 179px wide)
 ok lines: 73 (plus "ok all"), FAIL lines: 0
 ok pair link: the link's key leaves the address bar
 ok pair link: the tab keeps the pairing with its own half
@@ -67,8 +67,8 @@ ok pair link: the click keeps the link's pairing
 ok pair link: after the click the agent button opens its menu again
 ok pair link: after the click the link's key reaches the tab
 ok pair link: a link after Disconnect and the click: no CSP violation or error
-ok pair link: at 1280px in the editor a long-named link keeps the switch centred and the script's name in view
-ok pair link: at 1100px in the editor a long-named link keeps the switch centred and the script's name in view
+ok pair link: at 1280px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view
+ok pair link: at 1104px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view
 ok pair link: a long-named link in the editor: no CSP violation or error
 ok all
 
