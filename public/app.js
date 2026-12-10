@@ -4081,8 +4081,8 @@ const NOT_HERE = "This tab is editing someone else's shared script. Your agent w
 // The pairing (TOOLS-586): this tab's key (key) and the agent's key (agentKey), two halves of one pairing made here in
 // the browser. Both are kept in this browser, so a reload reconnects; the relay keeps only their hashes. offer is an
 // agent's pairing link (#pair=) that came while another pairing was kept: it is taken only if the relay refuses the kept
-// one on this try, and dropped as soon as the relay takes it.
-const agent = { key: null, agentKey: null, offer: null, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
+// one on this try, and dropped as soon as the relay takes it. ready says the relay took the kept pairing on this try.
+const agent = { key: null, agentKey: null, offer: null, ready: false, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
 
 function keepPairing(agentKey, key = tabKeyFor(parsePairKey(agentKey).id)) {
   agent.key = key;
@@ -4123,6 +4123,7 @@ function connectRelay() {
   try { agent.ws?.close(); } catch { /* closed */ }
   const ws = new WebSocket(relayUrl(), relayProtocols(agent.key, agent.agentKey));
   agent.ws = ws;
+  agent.ready = false;
   ws.binaryType = "arraybuffer"; // a picture's parts (step K)
   ws.addEventListener("open", () => { agent.retry = 0; });
   ws.addEventListener("message", (e) => {
@@ -4153,7 +4154,7 @@ function connectRelay() {
 }
 function onRelayMessage(m) {
   // The relay took the kept pairing: an agent's link that came meanwhile is dropped, so no later refusal can take it.
-  if (m.type === "ready") agent.offer = null;
+  if (m.type === "ready") { agent.ready = true; agent.offer = null; }
   else if (m.type === "agent") {
     agent.info = { name: String(m.name || ""), version: String(m.version || "") };
     agent.state = "on";
@@ -4554,14 +4555,15 @@ setInterval(() => { try { if (agent.ws?.readyState === WebSocket.OPEN) agent.ws.
 // An agent's pairing link (TOOLS-586): the fleet bridge opens https://script.techies.tools/#pair=<its key> once, so the
 // first pairing needs no click. The key leaves the address bar at once. It is taken only when this browser keeps no
 // pairing; while one is kept, it waits as the offer and is taken only if the relay refuses the kept one before taking
-// it (a pairing that ended while the editor was closed). Never in a guest's tab. Anyone can make such a link, so a
-// browser without a pairing takes one it is sent; the agent's name then shows on the agent button.
+// it (a pairing that ended while the editor was closed); a link that comes after the relay took it is dropped. Never in
+// a guest's tab. Anyone can make such a link, so a browser without a pairing takes one it is sent; the agent's name then
+// shows on the agent button.
 function takePairLink() {
   const agentKey = roomLink || state.guest ? null : readPairLink(location.hash);
   if (!agentKey) return false;
   history.replaceState(null, "", location.pathname + location.search);
   if (!agent.key) { keepPairing(agentKey); return true; }
-  if (parsePairKey(agent.key).id !== parsePairKey(agentKey).id) agent.offer = agentKey;
+  if (!agent.ready && parsePairKey(agent.key).id !== parsePairKey(agentKey).id) agent.offer = agentKey;
   return false;
 }
 (() => {
