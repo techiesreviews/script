@@ -39,11 +39,14 @@ test("pairing keys: one id, a separate secret for the tab and for the agent; onl
   assert.equal(await link.sha256hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
 
-test("pairing link: #pair=<agent key> gives the key; anything else gives nothing", async () => {
+test("pairing link: #pair=<agent key> gives the key, with the agent's name when the link has one; anything else gives nothing", async () => {
   const link = await import("../public/agent-link.js");
   const { agentKey } = link.newPairing();
-  assert.equal(link.readPairLink(`#pair=${agentKey}`), agentKey);
-  for (const bad of ["", "#", `#pair=`, `#pair=${agentKey}x`, `#pair=${agentKey}&x=1`, `#room=${agentKey}`, `#pair=se2-abcdefgh-${"A".repeat(43)}`, null, undefined]) {
+  assert.deepEqual(link.readPairLink(`#pair=${agentKey}`), { key: agentKey, name: "" });
+  assert.deepEqual(link.readPairLink(`#pair=${agentKey}&agent=Claude%20Code`), { key: agentKey, name: "Claude Code" });
+  assert.deepEqual(link.readPairLink(`#pair=${agentKey}&agent=%E0%A4%A`), { key: agentKey, name: "" }, "a broken name is no name");
+  assert.equal(link.readPairLink(`#pair=${agentKey}&agent=${"x".repeat(100)}`).name.length, 60, "a name is cut to 60 characters");
+  for (const bad of ["", "#", `#pair=`, `#pair=${agentKey}x`, `#pair=${agentKey}&x=1`, `#pair=${agentKey}&agent=a&x=1`, `#room=${agentKey}`, `#pair=se2-abcdefgh-${"A".repeat(43)}`, null, undefined]) {
     assert.equal(link.readPairLink(bad), null, JSON.stringify(bad));
   }
 });

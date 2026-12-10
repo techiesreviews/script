@@ -31,13 +31,15 @@ test("connection prompt: the Claude Code, Codex and JSON settings are well forme
 // The tab's side of the pairing (TOOLS-586): the functions are read from app.js and run with a stand-in store,
 // address bar and relay messages.
 const fn = (name) => app.match(new RegExp(`^function ${name}\\(.*\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, "m"))?.[0];
-async function pairingSide({ hash = "", guest = false, room = null, saved } = {}) {
+async function pairingSide({ hash = "", guest = false, room = null, saved, paired = false } = {}) {
   const link = await import("../public/agent-link.js");
   const kept = new Map(saved === undefined ? [] : [["agent", saved]]);
+  if (paired) kept.set("pairedBefore", true); // this browser kept a pairing at some time before
   const location = { hash, pathname: "/", search: "" };
   const history = { replaceState: (_s, _t, url) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
   const store = { get: (k) => kept.get(k), set: (k, v) => (kept.set(k, v), true), del: (k) => kept.delete(k) };
   const agent = { key: null, agentKey: null, offer: null, ready: false, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [] };
+  agent.offerName = "";
   // A stand-in socket: the test fires its events and sees the keys it was opened with.
   const sockets = [];
   class WebSocket {
@@ -49,7 +51,7 @@ async function pairingSide({ hash = "", guest = false, room = null, saved } = {}
     close() { this.readyState = 3; }
     fire(type, e = {}) { this.on[type]?.(e); }
   }
-  const names = ["keepPairing", "keptPairing", "takePairLink", "onRelayMessage", "connectRelay", "forgetAgent", "dropWaiters", "disconnectAgent"];
+  const names = ["keepPairing", "keptPairing", "takePairLink", "takeOffer", "onRelayMessage", "connectRelay", "forgetAgent", "dropWaiters", "disconnectAgent"];
   const body = names.map((n) => { assert.ok(fn(n), `${n} is found in app.js`); return fn(n); }).join("\n");
   const make = new Function("agent", "store", "location", "history", "roomLink", "state", "parsePairKey", "tabKeyFor", "readPairLink", "renderAgent",
     "WebSocket", "relayUrl", "relayProtocols", "brollApi", "needBroll", "handleCall", "setTimeout", "clearTimeout",
@@ -69,7 +71,7 @@ test("pairing in the tab: a kept pairing is used only when both halves are well 
   assert.equal(keptPairing(undefined), null);
 });
 
-test("pairing in the tab: a #pair= link pairs a tab that has none and leaves the address bar at once", async () => {
+test("pairing in the tab: a browser that never paired takes a #pair= link with no click and leaves the address bar at once", async () => {
   const { link } = await pairingSide();
   const p = link.newPairing();
   const { takePairLink, agent, kept, location } = await pairingSide({ hash: `#pair=${p.agentKey}` });
@@ -79,6 +81,54 @@ test("pairing in the tab: a #pair= link pairs a tab that has none and leaves the
   assert.equal(link.parsePairKey(agent.key).id, link.parsePairKey(p.agentKey).id, "the tab's half shares the link's id");
   assert.notEqual(agent.key, p.agentKey, "the tab makes its own secret");
   assert.deepEqual(kept.get("agent"), { key: agent.key, agent: p.agentKey }, "kept for the next reload");
+  assert.equal(kept.get("pairedBefore"), true, "this browser has paired now, so a later link waits for a click");
+});
+
+test("pairing in the tab: a browser that paired before shows a #pair= link on the agent button, and only the click pairs", async () => {
+  const { link } = await pairingSide();
+  const p = link.newPairing();
+  const s = await pairingSide({ hash: `#pair=${p.agentKey}&agent=Claude%20Code`, paired: true });
+  assert.equal(s.takeOffer(), false, "with no link, the click has nothing to take");
+  assert.equal(s.takePairLink(), false, "no pairing without the click");
+  assert.equal(s.location.hash, "", "the key left the address bar");
+  assert.equal(s.agent.key, null);
+  assert.equal(s.kept.has("agent"), false, "nothing is kept before the click");
+  assert.equal(s.agent.state, "offered", "the agent button offers the link");
+  assert.equal(s.agent.offerName, "Claude Code", "with the agent's name");
+  assert.equal(s.sockets.length, 0, "the relay is not touched before the click");
+  assert.equal(s.takeOffer(), true);
+  assert.equal(s.agent.agentKey, p.agentKey, "the click pairs");
+  assert.deepEqual(s.kept.get("agent"), { key: s.agent.key, agent: p.agentKey });
+  assert.equal(s.agent.state, "waiting");
+  assert.equal(s.agent.offer, null);
+  assert.deepEqual(s.sockets[0].protocols, [s.agent.key, p.agentKey], "and the tab connects with it");
+});
+
+test("pairing in the tab: Disconnect leaves the 'paired before' mark, so the next link waits for the click", async () => {
+  const { link } = await pairingSide();
+  const p = link.newPairing(), next = link.newPairing();
+  const s = await pairingSide({ hash: `#pair=${p.agentKey}` });
+  assert.equal(s.takePairLink(), true, "the first pairing needs no click");
+  s.connectRelay();
+  s.disconnectAgent();
+  assert.equal(s.kept.has("agent"), false, "Disconnect forgets the pairing");
+  assert.equal(s.kept.get("pairedBefore"), true, "but not that this browser paired");
+  for (const key of [p.agentKey, next.agentKey]) {
+    s.location.hash = `#pair=${key}`;
+    assert.equal(s.takePairLink(), false, "a link after Disconnect waits for the click");
+    assert.equal(s.agent.key, null);
+    assert.equal(s.agent.offer, key);
+    assert.equal(s.agent.state, "offered");
+  }
+  assert.equal(s.takeOffer(), true, "the click pairs");
+  assert.equal(s.agent.agentKey, next.agentKey, "with the newest link");
+});
+
+test("pairing in the tab: Wait for MCP marks the browser as paired too", async () => {
+  const s = await pairingSide();
+  const p = s.link.newPairing();
+  s.keepPairing(p.agentKey, p.tabKey);
+  assert.equal(s.kept.get("pairedBefore"), true);
 });
 
 test("pairing in the tab: a guest's or a room's tab ignores a #pair= link", async () => {
@@ -114,17 +164,24 @@ test("pairing in the tab: a link while a pairing is kept waits as the offer, and
   assert.equal(s.location.hash, "", "and it leaves the address bar");
 });
 
-test("pairing in the tab: when the relay refuses the kept pairing (4003), a waiting link takes its place; after ready, nothing does", async () => {
+test("pairing in the tab: when the relay refuses the kept pairing (4003, 60 days unused), a waiting link waits for the click; after ready, nothing does", async () => {
   const { link } = await pairingSide();
   const mine = link.newPairing(), other = link.newPairing();
-  const s = await pairingSide({ hash: `#pair=${other.agentKey}` });
-  s.keepPairing(mine.agentKey, mine.tabKey);
+  const s = await pairingSide({ hash: `#pair=${other.agentKey}&agent=codex`, saved: { key: mine.tabKey, agent: mine.agentKey } });
+  const saved = s.keptPairing(s.kept.get("agent"));
+  s.keepPairing(saved.agentKey, saved.key); // the page load: the kept pairing first
   s.connectRelay();
   assert.deepEqual(s.sockets[0].protocols, [mine.tabKey, mine.agentKey]);
   assert.equal(s.takePairLink(), false, "the kept pairing is tried first");
   assert.equal(s.agent.offer, other.agentKey);
   s.sockets[0].fire("close", { code: 4003 });
-  assert.equal(s.agent.agentKey, other.agentKey, "the link's pairing replaces the refused one");
+  assert.equal(s.agent.key, null, "the refused pairing is forgotten");
+  assert.equal(s.kept.has("agent"), false);
+  assert.equal(s.agent.state, "offered", "this browser paired before, so the link waits on the agent button");
+  assert.equal(s.agent.offerName, "codex");
+  assert.equal(s.sockets.length, 1, "and nothing connects before the click");
+  assert.equal(s.takeOffer(), true);
+  assert.equal(s.agent.agentKey, other.agentKey, "the click puts the link's pairing in place of the refused one");
   assert.equal(link.parsePairKey(s.agent.key).id, link.parsePairKey(other.agentKey).id, "with a fresh tab half of the same id");
   assert.notEqual(s.agent.key, mine.tabKey);
   assert.deepEqual(s.kept.get("agent"), { key: s.agent.key, agent: other.agentKey }, "kept for the next reload");
@@ -157,7 +214,9 @@ test("pairing in the tab: a bridge's link dropped while another pairing held is 
   assert.deepEqual(s.sockets[0].sent, [{ type: "revoke" }], "Disconnect ends the kept pairing");
   assert.equal(s.kept.has("agent"), false);
   s.location.hash = `#pair=${bridge.agentKey}`;
-  assert.equal(s.takePairLink(), true, "the same link opened again pairs");
+  assert.equal(s.takePairLink(), false, "the same link opened again waits for the click");
+  assert.equal(s.agent.state, "offered");
+  assert.equal(s.takeOffer(), true, "the click pairs");
   assert.equal(s.agent.agentKey, bridge.agentKey);
   assert.deepEqual(s.kept.get("agent"), { key: s.agent.key, agent: bridge.agentKey });
 });
@@ -197,7 +256,9 @@ test("pairing in the tab: in a tab a newer tab took over (4001), a link waits as
   assert.equal(s.agent.agentKey, mine.agentKey, "and the kept pairing is not replaced yet");
   s.connectRelay();
   s.sockets[1].fire("close", { code: 4003 });
-  assert.equal(s.agent.agentKey, other.agentKey, "once the kept pairing is refused, the link's pairing takes its place");
+  assert.equal(s.agent.state, "offered", "once the kept pairing is refused, the link waits for the click");
+  assert.equal(s.takeOffer(), true);
+  assert.equal(s.agent.agentKey, other.agentKey, "and the click puts the link's pairing in its place");
   assert.equal(s.agent.offer, null);
 });
 
@@ -223,5 +284,6 @@ test("top bar (Lex, 2026-10-29): Export last and primary with Export all first; 
   assert.match(html, /id="exportMenu" popover>\s*<button class="menu-action menu-action--primary" type="button" data-export="all">/);
   assert.match(html, /id="shareBtn"[^>]*class|class="tb tb--icon share__btn" id="shareBtn"/);
   assert.match(html, /id="agentBtn"[^>]*>.*data-icon="mcp"/);
-  assert.match(app, /const key = agent\.state === "on" \? brand\.icon : "mcp"/);
+  // The MCP mark until connected; only an agent's named link waiting for the click shows that agent's logo.
+  assert.match(app, /const key = agent\.state === "on" \? brand\.icon : agent\.state === "offered" && offered \? offered\.icon : "mcp"/);
 });

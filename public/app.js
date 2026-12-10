@@ -4082,12 +4082,17 @@ const NOT_HERE = "This tab is editing someone else's shared script. Your agent w
 // the browser. Both are kept in this browser, so a reload reconnects; the relay keeps only their hashes. offer is an
 // agent's pairing link (#pair=) that came while another pairing was kept: it is taken only if the relay refuses the kept
 // one on this try, and dropped as soon as the relay takes it. ready says the relay took the kept pairing on this try.
-const agent = { key: null, agentKey: null, offer: null, ready: false, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
+// With no pairing kept in a browser that paired before, the offer waits on the agent button (state "offered", with
+// offerName, the name the link gave) until Lex clicks it.
+const agent = { key: null, agentKey: null, offer: null, offerName: "", ready: false, ws: null, state: "off", info: null, retry: 0, timer: 0, waiters: [], copiedTimer: 0 };
 
+// Keeps the pairing, and marks for good that this browser paired: from now on an agent's link needs Lex's click.
+// Disconnect forgets the pairing, never the mark.
 function keepPairing(agentKey, key = tabKeyFor(parsePairKey(agentKey).id)) {
   agent.key = key;
   agent.agentKey = agentKey;
   store.set("agent", { key, agent: agentKey });
+  store.set("pairedBefore", true);
 }
 // A kept pairing is used only when both halves are well formed and belong together.
 function keptPairing(saved) {
@@ -4141,11 +4146,9 @@ function connectRelay() {
     if (e.code === 4001) { agent.state = "elsewhere"; renderAgent(); return; }
     if (e.code === 4003) {
       // The kept pairing is over (Disconnect elsewhere, its time, or not this browser's): an agent's link that came
-      // meanwhile takes its place.
-      const offer = agent.offer;
-      agent.offer = null;
+      // meanwhile now waits on the agent button for Lex's click, as this browser paired before.
       forgetAgent();
-      if (offer) { keepPairing(offer); agent.state = "waiting"; connectRelay(); renderAgent(); }
+      if (agent.offer) { agent.state = "offered"; renderAgent(); }
       return;
     }
     if (!agent.key) return;
@@ -4188,6 +4191,7 @@ function disconnectAgent() {
   let ws = agent.ws;
   agent.ws = null; // the app's own close handler now ignores this socket and won't reconnect
   agent.offer = null;
+  agent.offerName = "";
   forgetAgent(); // clears any pending reconnect, the pairing and the menu state
   if (!key) return;
   const close = () => { try { ws?.close(1000, "bye"); } catch { /* closed */ } };
@@ -4473,13 +4477,16 @@ function undoScript() {
 function renderAgent() {
   const btn = $("#agentBtn"), act = $("#mcpAction");
   btn.dataset.state = agent.state;
-  act.dataset.state = agent.state === "elsewhere" ? "off" : agent.state;
+  act.dataset.state = agent.state === "elsewhere" || agent.state === "offered" ? "off" : agent.state;
   const brand = agentBrand(agent.info?.name), name = brand.name;
+  // An agent's link waiting for the click names that agent, with its logo when the link gave a name.
+  const offered = agent.offerName ? agentBrand(agent.offerName) : null;
+  const offerLabel = offered ? `Connect ${offered.name}` : "Connect your agent";
   // While connected, the button shows the agent's own logo; until then the MCP mark (Lex, 2026-10-29).
-  const key = agent.state === "on" ? brand.icon : "mcp", mark = btn.querySelector("svg.i");
+  const key = agent.state === "on" ? brand.icon : agent.state === "offered" && offered ? offered.icon : "mcp", mark = btn.querySelector("svg.i");
   if (mark && mark.dataset.key !== key) mark.outerHTML = icon(key).replace("<svg ", `<svg data-key="${key}" `);
-  $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : "Connect your agent";
-  btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : "";
+  $("#agentBtnLabel").textContent = agent.state === "on" ? name : agent.state === "waiting" ? "Waiting for MCP" : agent.state === "elsewhere" ? "Open in another tab" : agent.state === "offered" ? offerLabel : "Connect your agent";
+  btn.title = agent.state === "elsewhere" ? "Open in another tab" : agent.state === "on" ? name : agent.state === "offered" ? offerLabel : "";
   $("#mcpActionText").textContent = agent.state === "on" ? "Disconnect MCP" : agent.state === "elsewhere" ? "Use this tab" : "Wait for MCP";
   $("#mcpCopy").hidden = agent.state === "on" || agent.state === "elsewhere";
   const rows = $("#agentRows");
@@ -4526,7 +4533,10 @@ $("#mcpAction").addEventListener("click", () => {
   if (agent.state === "on") return disconnectAgent();
   if (agent.state === "elsewhere") { agent.state = "waiting"; connectRelay(); renderAgent(); return; }
   // A new pairing is made here in the browser, so the click itself can copy the prompt (a clipboard write needs it).
+  // An agent's link waiting on the button is dropped then: Lex chose a pairing of his own instead.
   if (!agent.key) {
+    agent.offer = null;
+    agent.offerName = "";
     const pairing = newPairing();
     keepPairing(pairing.agentKey, pairing.tabKey);
     connectRelay();
@@ -4553,19 +4563,40 @@ $("#voiceGuideInput").addEventListener("change", async (e) => {
   } catch { renderVoiceGuide(`couldn't open ${file.name}`); }
 });
 setInterval(() => { try { if (agent.ws?.readyState === WebSocket.OPEN) agent.ws.send('{"type":"ping"}'); } catch { /* closed */ } }, 45_000);
-// An agent's pairing link (TOOLS-586): the fleet bridge opens https://script.techies.tools/#pair=<its key> once, so the
-// first pairing needs no click. The key leaves the address bar at once. It is taken only when this browser keeps no
-// pairing; while one is kept, it waits as the offer and is taken only if the relay refuses the kept one before taking
-// it (a pairing that ended while the editor was closed); a link that comes after the relay took it is dropped. Never in
-// a guest's tab. Anyone can make such a link, so a browser without a pairing takes one it is sent; the agent's name then
-// shows on the agent button.
+// An agent's pairing link (TOOLS-586): the fleet bridge opens https://script.techies.tools/#pair=<its key>&agent=<its
+// name> once. The key leaves the address bar at once. Never in a guest's tab.
+// - A browser that never paired takes it with no click: the first pairing.
+// - Anyone can make such a link, so a browser that paired before (the mark Disconnect leaves) takes one only on Lex's
+//   click: it waits on the agent button, "Connect <agent>", and takeOffer pairs.
+// - While a pairing is kept, the link waits as the offer and comes to the button only if the relay refuses the kept one
+//   before taking it (a pairing that ended while the editor was closed); a link that comes after the relay took it is
+//   dropped.
 function takePairLink() {
-  const agentKey = roomLink || state.guest ? null : readPairLink(location.hash);
-  if (!agentKey) return false;
+  const link = roomLink || state.guest ? null : readPairLink(location.hash);
+  if (!link) return false;
   history.replaceState(null, "", location.pathname + location.search);
-  if (!agent.key) { keepPairing(agentKey); return true; }
-  if (!agent.ready && parsePairKey(agent.key).id !== parsePairKey(agentKey).id) agent.offer = agentKey;
+  if (!agent.key && !store.get("pairedBefore")) { keepPairing(link.key); return true; }
+  if (!agent.key) {
+    agent.offer = link.key;
+    agent.offerName = link.name;
+    agent.state = "offered";
+    renderAgent();
+  } else if (!agent.ready && parsePairKey(agent.key).id !== parsePairKey(link.key).id) {
+    agent.offer = link.key;
+    agent.offerName = link.name;
+  }
   return false;
+}
+// Lex's click on "Connect <agent>": the link waiting on the agent button becomes the pairing.
+function takeOffer() {
+  if (agent.key || !agent.offer) return false;
+  keepPairing(agent.offer);
+  agent.offer = null;
+  agent.offerName = "";
+  agent.state = "waiting";
+  connectRelay();
+  renderAgent();
+  return true;
 }
 (() => {
   if (roomLink) return; // a guest's tab never connects its own agent to someone else's script
@@ -4581,6 +4612,12 @@ addEventListener("hashchange", () => {
   agent.state = "waiting";
   connectRelay();
   renderAgent();
+});
+// While a link waits on it, the agent button pairs instead of opening its menu.
+$("#agentBtn").addEventListener("click", (e) => {
+  if (agent.state !== "offered") return;
+  e.preventDefault();
+  takeOffer();
 });
 
 // Menus sit under their button; browsers without anchor positioning get the place from here.
