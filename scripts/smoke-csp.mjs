@@ -342,6 +342,27 @@ async function pairLink() {
     check(m.label > 1 && m.button <= 14 * 16 && centred && m.name >= 6 * 16 && m.gaps && m.scroll, `${tag} at ${width}px in the editor a long-named link shows its label, keeps the switch centred wherever the plain bar does and keeps the script's name in view`, JSON.stringify({ plain: plain[width], link: m }));
   }
   await clean(page, tag, "a long-named link in the editor");
+
+  // Under 68rem the labels hide: a link without a name must still look unlike the plain "Connect your agent" button
+  // (its own mark and the warm tint), so a tap meant to open the menu on a phone is not taken as a yes (release review).
+  const look = `(() => { const b = document.querySelector("#agentBtn"), cs = getComputedStyle(b);
+    return { state: b.dataset.state, key: b.querySelector("svg.i")?.dataset.key || "", bg: cs.backgroundColor, border: cs.borderColor, label: Math.round(document.querySelector("#agentBtnLabel").getBoundingClientRect().width) }; })()`;
+  for (const width of [1000, 390]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await page.send("Page.reload");
+    await sleep(300);
+    await page.until(`document.readyState === "complete" && document.querySelector("#agentBtn").dataset.state === "off"`, `the plain agent button at ${width}px`);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    await sleep(200);
+    const plainBtn = await page.eval(look);
+    await page.eval(`location.hash = ${JSON.stringify(`#pair=${newPairing().agentKey}`)}`);
+    await page.until(`document.querySelector("#agentBtn").dataset.state === "offered"`, `a link without a name waits at ${width}px`);
+    await sleep(200);
+    const linkBtn = await page.eval(look);
+    check(plainBtn.label <= 1 && plainBtn.key === "mcp" && linkBtn.key !== "mcp" && linkBtn.bg !== plainBtn.bg && linkBtn.border !== plainBtn.border && (await page.eval(`document.documentElement.scrollWidth <= innerWidth`)),
+      `${tag} at ${width}px, with the labels hidden, a link without a name shows its own mark and tint, unlike the plain button`, JSON.stringify({ plain: plainBtn, link: linkBtn }));
+  }
+  await clean(page, tag, "a link without a name under the label width");
   await page.close();
 }
 
