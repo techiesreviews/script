@@ -41,12 +41,15 @@ async function pairingSide({ hash = "", guest = false, room = null, saved } = {}
   // A stand-in socket: the test fires its events and sees the keys it was opened with.
   const sockets = [];
   class WebSocket {
-    constructor(url, protocols) { this.url = url; this.protocols = protocols; this.on = {}; this.closed = false; sockets.push(this); }
+    static OPEN = 1;
+    static CLOSING = 2;
+    constructor(url, protocols) { this.url = url; this.protocols = protocols; this.on = {}; this.sent = []; this.readyState = 1; sockets.push(this); }
     addEventListener(type, f) { this.on[type] = f; }
-    close() { this.closed = true; }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() { this.readyState = 3; }
     fire(type, e = {}) { this.on[type]?.(e); }
   }
-  const names = ["keepPairing", "keptPairing", "takePairLink", "onRelayMessage", "connectRelay", "forgetAgent", "dropWaiters"];
+  const names = ["keepPairing", "keptPairing", "takePairLink", "onRelayMessage", "connectRelay", "forgetAgent", "dropWaiters", "disconnectAgent"];
   const body = names.map((n) => { assert.ok(fn(n), `${n} is found in app.js`); return fn(n); }).join("\n");
   const make = new Function("agent", "store", "location", "history", "roomLink", "state", "parsePairKey", "tabKeyFor", "readPairLink", "renderAgent",
     "WebSocket", "relayUrl", "relayProtocols", "brollApi", "needBroll", "handleCall", "setTimeout", "clearTimeout",
@@ -138,6 +141,39 @@ test("pairing in the tab: when the relay refuses the kept pairing (4003), a wait
   assert.equal(t.kept.has("agent"), false);
   assert.equal(t.agent.state, "off");
   assert.equal(t.sockets.length, 1, "and the tab does not reconnect");
+});
+
+test("pairing in the tab: a bridge's link dropped while another pairing held is taken when opened again after Disconnect", async () => {
+  const { link } = await pairingSide();
+  const mine = link.newPairing(), bridge = link.newPairing();
+  const s = await pairingSide();
+  s.keepPairing(mine.agentKey, mine.tabKey);
+  s.connectRelay();
+  s.sockets[0].fire("message", { data: JSON.stringify({ type: "ready", createdAt: 1, expiresAt: 2 }) });
+  s.location.hash = `#pair=${bridge.agentKey}`;
+  assert.equal(s.takePairLink(), false);
+  assert.equal(s.agent.offer, null, "dropped: the kept pairing holds");
+  s.disconnectAgent();
+  assert.deepEqual(s.sockets[0].sent, [{ type: "revoke" }], "Disconnect ends the kept pairing");
+  assert.equal(s.kept.has("agent"), false);
+  s.location.hash = `#pair=${bridge.agentKey}`;
+  assert.equal(s.takePairLink(), true, "the same link opened again pairs");
+  assert.equal(s.agent.agentKey, bridge.agentKey);
+  assert.deepEqual(s.kept.get("agent"), { key: s.agent.key, agent: bridge.agentKey });
+});
+
+test("pairing in the tab: after an ordinary drop a link waits as the offer again until the next try is taken", async () => {
+  const { link } = await pairingSide();
+  const mine = link.newPairing(), other = link.newPairing();
+  const s = await pairingSide();
+  s.keepPairing(mine.agentKey, mine.tabKey);
+  s.connectRelay();
+  s.sockets[0].fire("message", { data: JSON.stringify({ type: "ready", createdAt: 1, expiresAt: 2 }) });
+  s.sockets[0].fire("close", { code: 1006 });
+  assert.equal(s.agent.agentKey, mine.agentKey, "a drop keeps the pairing");
+  s.location.hash = `#pair=${other.agentKey}`;
+  assert.equal(s.takePairLink(), false);
+  assert.equal(s.agent.offer, other.agentKey, "the relay has not taken it on this try yet");
 });
 
 test("connection prompt: it names the prompt and the tools that answer asks", () => {

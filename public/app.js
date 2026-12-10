@@ -4136,6 +4136,7 @@ function connectRelay() {
   ws.addEventListener("close", (e) => {
     if (agent.ws !== ws) return;
     agent.ws = null;
+    agent.ready = false; // until the next try is taken, a link may wait as the offer again
     dropWaiters();
     if (e.code === 4001) { agent.state = "elsewhere"; renderAgent(); return; }
     if (e.code === 4003) {
