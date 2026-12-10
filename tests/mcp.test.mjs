@@ -1,18 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handleMcp, checkArgs, TOOLS, PROTOCOL_VERSIONS, NOT_OPEN, NO_ASKS, INSTRUCTIONS, WATCH_PROMPT, checkToken, newToken, TOKEN_RE, MAX_AGE_MS, FUTURE_SLACK_MS } from "../worker/mcp.js";
+import { createHash } from "node:crypto";
+import { handleMcp, checkArgs, TOOLS, PROTOCOL_VERSIONS, NOT_OPEN, NO_ASKS, INSTRUCTIONS, WATCH_PROMPT } from "../worker/mcp.js";
+import { newPairing } from "../public/agent-link.js";
 
-const { token: TOKEN, born: BORN } = newToken();
+// The agent's half of a pairing (TOOLS-586): the Bearer key.
+const PAIR = newPairing();
+const TOKEN = PAIR.agentKey;
+const sha = (s) => createHash("sha256").update(s).digest("hex");
 const BASE = "https://script-editor.example.workers.dev/mcp";
 
 // A fake relay: records ops and answers them like the Durable Object would.
-function fakeRelay({ tab = true, authorized = true, results = {} } = {}) {
+function fakeRelay({ tab = true, authorized = true, blocked = false, results = {} } = {}) {
   const ops = [];
   return {
     ops,
-    relayFor: (token) => ({
+    relayFor: (id) => ({
       async op(m) {
-        ops.push({ token, ...m });
+        ops.push({ relay: id, ...m });
+        if (blocked) return { status: "unauthorized", blocked: true };
         if (!authorized) return { status: "unauthorized" };
         if (m.op !== "call") return { status: "ok" };
         if (!tab) return { status: "no-tab" };
@@ -55,44 +61,40 @@ test("initialize passes the client's name and version to the relay, cut short", 
   const agent = relay.ops.find((o) => o.op === "agent");
   assert.equal(agent.name.length, 60);
   assert.equal(agent.version, "2.1");
-  assert.equal(agent.token, TOKEN);
-  assert.equal(agent.born, BORN, "each op carries the token's birth time");
+  assert.equal(agent.relay, PAIR.id, "the pairing's relay is found by the id in the key");
+  assert.equal(agent.key, sha(TOKEN), "each op carries the hash of the agent's key, never the key");
+  assert.equal(agent.born, undefined);
 });
 
-test("checkToken: a token lives 8 hours from its birth on the Worker's clock", () => {
-  const now = Date.UTC(2026, 9, 28, 20);
-  const { token, born } = newToken(now);
-  assert.match(token, /^se2-[0-9a-z]{8,10}-[A-Za-z0-9_-]{43}$/);
-  assert.equal(parseInt(token.split("-")[1], 36), now);
-  assert.equal(born, now);
-  assert.ok(TOKEN_RE.test(token));
-  assert.notEqual(newToken(now).token, token, "the random part differs");
-  assert.deepEqual(checkToken(token, now), { ok: true, born: now });
-  assert.deepEqual(checkToken(token, now + MAX_AGE_MS - 1), { ok: true, born: now });
-  assert.deepEqual(checkToken(token, now + MAX_AGE_MS), { ok: false, reason: "expired" });
-  // A clock skew within a minute is fine; further in the future is refused.
-  assert.deepEqual(checkToken(token, now - FUTURE_SLACK_MS), { ok: true, born: now });
-  assert.deepEqual(checkToken(token, now - FUTURE_SLACK_MS - 1), { ok: false, reason: "invalid" });
-  // The tab's own 43-character tokens from before 2026-10-28 are malformed now, also on a clock from before.
-  assert.deepEqual(checkToken("A".repeat(43), Date.UTC(2026, 9, 27)), { ok: false, reason: "invalid" });
-  assert.ok(!TOKEN_RE.test("A".repeat(43)));
-  for (const bad of ["", null, "short", "A".repeat(43), "A".repeat(42), "A".repeat(44), "se2-abc-" + "A".repeat(43), `se2-${now.toString(36).toUpperCase()}-${"A".repeat(43)}`, `se1-${now.toString(36)}-${"A".repeat(43)}`, `se2-${now.toString(36)}-${"A".repeat(42)}`, token + " ", "A".repeat(43) + "\n"]) {
-    assert.deepEqual(checkToken(bad, now), { ok: false, reason: "invalid" }, JSON.stringify(bad));
-  }
-});
-
-test("/mcp: a token past its time, or from the future, is refused without asking the relay", async () => {
-  const now = Date.UTC(2026, 9, 28, 20);
-  for (const [token, label] of [[newToken(now - MAX_AGE_MS).token, "8 hours old"], [newToken(now + 2 * FUTURE_SLACK_MS).token, "from the future"], ["A".repeat(43), "a 43-character token from before"]]) {
+test("/mcp: an old 8-hour token or a malformed key is refused without asking the relay", async () => {
+  const now = Date.UTC(2026, 11, 10, 20);
+  for (const [token, label] of [[`se2-${now.toString(36)}-${"A".repeat(43)}`, "an 8-hour token from before the pairing"], ["A".repeat(43), "a 43-character token from before"], [`sp1.${PAIR.id}.${"A".repeat(42)}`, "a short secret"], [`sp1.${PAIR.id}`, "no secret"], [`${TOKEN} x`, "something after the key"]]) {
     let asked = 0;
     const relay = { relayFor: () => { asked++; return { op: async () => ({ status: "ok" }) }; } };
     for (const body of [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { jsonrpc: "2.0", method: "notifications/initialized" }]) {
-      const r = await rpc(body, { relay, token, now: () => now });
+      const r = await rpc(body, { relay, token });
       assert.equal(r.status, 401, label);
       assert.equal(r.body.error.code, -32001);
+      assert.equal(r.body.error.data, undefined, `${label}: not marked as disconnected`);
     }
     assert.equal(asked, 0, `${label}: relayFor is never called`);
   }
+});
+
+test("/mcp: a pairing Lex disconnected is refused with blocked, so a bridge stops instead of retrying", async () => {
+  const relay = fakeRelay({ blocked: true });
+  for (const body of [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { jsonrpc: "2.0", method: "notifications/initialized" }]) {
+    const r = await rpc(body, { relay });
+    assert.equal(r.status, 401);
+    assert.equal(r.body.error.code, -32001);
+    assert.equal(r.body.error.data?.blocked, true);
+    assert.match(r.body.error.message, /disconnected/);
+    assert.match(r.body.error.message, /Connect your agent/);
+  }
+  // A pairing that ended by itself (60 days unused, or never paired) is plain 401: the bridge may pair again.
+  const ended = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { relay: fakeRelay({ authorized: false }) });
+  assert.equal(ended.status, 401);
+  assert.equal(ended.body.error.data, undefined);
 });
 
 test("tools/list has the thirteen tools with input schemas and limits", async () => {
@@ -138,6 +140,7 @@ test("401 without a valid Bearer token, or when the relay does not know it", asy
   assert.equal((await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { relay })).status, 401);
   assert.equal((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, { relay })).status, 401);
   assert.equal(relay.ops.every((o) => !JSON.stringify(o).includes("Bearer")), true);
+  assert.equal(relay.ops.every((o) => !JSON.stringify(o).includes(TOKEN.split(".")[2])), true, "the secret never reaches the relay");
 });
 
 test("notifications get 202 with no body; GET and DELETE get 405", async () => {

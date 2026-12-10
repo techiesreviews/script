@@ -7,8 +7,9 @@ const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 // The test reads the function's source text from app.js and runs it with a stand-in location and token.
 const src = app.match(/^function connectionPrompt\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
 const origin = "https://script.techies.tools";
-const token = `se2-abcdefgh-${"A".repeat(43)}`;
-const prompt = src && new Function("location", "agent", `${src}\nreturn connectionPrompt();`)({ origin }, { token });
+// The agent's half of the pairing (TOOLS-586); the tab's own half never leaves the tab.
+const token = `sp1.${"B".repeat(22)}.${"A".repeat(43)}`;
+const prompt = src && new Function("location", "agent", `${src}\nreturn connectionPrompt();`)({ origin }, { agentKey: token, key: `sp1.${"B".repeat(22)}.${"T".repeat(43)}` });
 
 test("connection prompt: the server and header come first, for any MCP client", () => {
   assert.ok(src, "connectionPrompt is found in app.js");
@@ -16,6 +17,8 @@ test("connection prompt: the server and header come first, for any MCP client", 
   assert.equal(lines[1], `Server: ${origin}/mcp (Streamable HTTP)`);
   assert.equal(lines[2], `Header: Authorization: Bearer ${token}`);
   assert.match(prompt, /already there, replace it/, "a reconnect replaces the old entry");
+  assert.ok(!prompt.includes("T".repeat(43)), "the tab's key stays in the tab");
+  assert.doesNotMatch(prompt, /8 hours/, "the connection lasts until Disconnect, not 8 hours");
 });
 
 test("connection prompt: the Claude Code, Codex and JSON settings are well formed", () => {

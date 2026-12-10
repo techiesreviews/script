@@ -12,5 +12,5 @@ Status: accepted (Lex, 2026-10-28, plan decision A, `docs/build/handoff.md`; bro
 ## Consequences
 
 - Saving, the "file changed on disk" question and safety-net copies all work against the person's own file.
-- Every note the server keeps is small and expires (relay notes after 8 hours, ended rooms after 7 days).
+- Every note the server keeps is small and expires (relay notes after 60 days without use, ended rooms after 7 days). An ended pairing leaves only a note that it is gone, with the hash of its agent key, so the key can never start it again.
 - A browser that cannot write files downloads a copy instead.

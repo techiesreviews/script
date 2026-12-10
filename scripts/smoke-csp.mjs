@@ -6,6 +6,8 @@
 // Start the Worker with its assets first (`npx --yes wrangler@4 dev --port <port>`; it applies _headers) and a headless
 // Chrome, then: node scripts/smoke-csp.mjs <base URL> <Chrome debugging port>
 // Its traffic goes to the base URL and the debugging port only (the refused request never leaves the browser).
+import { newPairing } from "../public/agent-link.js";
+
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -109,11 +111,11 @@ async function run(width, height) {
   const again = await fetch(`${BASE}/app.js`, { headers: { "If-None-Match": (await fetch(`${BASE}/app.js`)).headers.get("etag") } });
   check(again.status === 304, `${tag} an unchanged file comes back as "not changed" (304)`, again.status);
 
-  const { token } = await (await fetch(`${BASE}/api/agent-token`, { method: "POST" })).json();
+  const { agentKey: token, tabKey } = newPairing();
   const page = await openPage(width, height);
   await page.send("Page.navigate", { url: `${BASE}/` });
   await page.until(`document.readyState === "complete"`, "the page loads");
-  await page.eval(`localStorage.setItem("script-editor:agent", JSON.stringify({ token: ${JSON.stringify(token)}, createdAt: Date.now() }))`);
+  await page.eval(`localStorage.setItem("script-editor:agent", ${JSON.stringify(JSON.stringify({ key: tabKey, agent: token }))})`);
   await page.send("Page.reload");
   await sleep(300);
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen");

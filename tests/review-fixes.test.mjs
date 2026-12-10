@@ -6,16 +6,45 @@ import { readFileSync } from "node:fs";
 // in a small public module both import, so a change can't reach one side only.
 const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 
-test("shared facts: the agent token's age and the no-asks answer come from public/agent-link.js", async () => {
+test("shared facts: the pairing's keys, its idle life and the no-asks answer come from public/agent-link.js", async () => {
   const link = await import("../public/agent-link.js");
   const mcp = await import("../worker/mcp.js");
-  assert.equal(link.TOKEN_MAX_AGE_MS, 8 * 60 * 60 * 1000);
-  assert.equal(mcp.MAX_AGE_MS, link.TOKEN_MAX_AGE_MS);
+  assert.equal(link.PAIR_IDLE_MS, 60 * 24 * 60 * 60 * 1000, "a pairing ends after 60 days without use");
+  assert.equal(link.TOKEN_MAX_AGE_MS, undefined, "the 8-hour token is gone");
   assert.equal(mcp.NO_ASKS, link.NO_ASKS);
-  for (const f of ["public/app.js", "worker/mcp.js"]) {
+  for (const f of ["public/app.js", "worker/mcp.js", "worker/index.js", "worker/relay.js"]) {
     assert.ok(!src(f).includes("No asks yet."), `${f} writes the no-asks answer itself`);
-    assert.ok(!/8 \* 60 \* 60 \* 1000/.test(src(f)), `${f} writes the token's age itself`);
+    assert.ok(!/sp1\\?\./.test(src(f)), `${f} writes the key's shape itself`);
     assert.match(src(f), /from "(\.\/|\.\.\/public\/)agent-link\.js"/, `${f} imports agent-link.js`);
+  }
+});
+
+test("pairing keys: one id, a separate secret for the tab and for the agent; only well-formed keys parse", async () => {
+  const link = await import("../public/agent-link.js");
+  const p = link.newPairing();
+  for (const key of [p.agentKey, p.tabKey]) {
+    assert.match(key, /^sp1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+    assert.ok(link.PAIR_KEY_RE.test(key));
+    assert.equal(link.parsePairKey(key).id, p.id);
+  }
+  assert.notEqual(p.agentKey, p.tabKey, "the tab's secret is not the agent's");
+  assert.notEqual(link.newPairing().id, p.id);
+  const other = link.tabKeyFor(p.id);
+  assert.equal(link.parsePairKey(other).id, p.id);
+  assert.notEqual(other, p.tabKey, "each tab key is new");
+  assert.equal(link.pairKey(p.id, link.parsePairKey(p.agentKey).secret), p.agentKey);
+  for (const bad of ["", null, undefined, 42, "sp1", `sp2.${p.id}.${"A".repeat(43)}`, `sp1.${p.id}.${"A".repeat(42)}`, `sp1.${p.id}x.${"A".repeat(43)}`, `${p.agentKey} `, `${p.agentKey}\n`, `se2-abcdefgh-${"A".repeat(43)}`, "A".repeat(43), `sp1.${p.id}.${"A".repeat(42)}=`]) {
+    assert.equal(link.parsePairKey(bad), null, JSON.stringify(bad));
+  }
+  assert.equal(await link.sha256hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+});
+
+test("pairing link: #pair=<agent key> gives the key; anything else gives nothing", async () => {
+  const link = await import("../public/agent-link.js");
+  const { agentKey } = link.newPairing();
+  assert.equal(link.readPairLink(`#pair=${agentKey}`), agentKey);
+  for (const bad of ["", "#", `#pair=`, `#pair=${agentKey}x`, `#pair=${agentKey}&x=1`, `#room=${agentKey}`, `#pair=se2-abcdefgh-${"A".repeat(43)}`, null, undefined]) {
+    assert.equal(link.readPairLink(bad), null, JSON.stringify(bad));
   }
 });
 
