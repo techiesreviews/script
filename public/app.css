@@ -94,6 +94,10 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .doc__meta { color: var(--muted); font-size: 0.78rem; white-space: nowrap; overflow: clip; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .top__end { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 0.4rem; }
 
+/* Only the preview's page has this line: the bar grows for it, so it covers nothing (TOOLS-601). */
+:root:has(.preview-version) { --top: 4.25rem; }
+.preview-version { grid-column: 1 / -1; justify-self: start; color: var(--muted); font-size: 0.78rem; line-height: 1; font-variant-numeric: tabular-nums; }
+
 .tb {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;
   min-block-size: 2rem; padding-inline: 0.65rem; white-space: nowrap;

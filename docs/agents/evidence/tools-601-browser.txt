@@ -1,0 +1,154 @@
+TOOLS-601 browser check, local copies in headless Chrome, 2026-12-12.
+local = wrangler dev --env "" (the live settings); preview = wrangler dev --env preview (the built preview files).
+
+ok local 1280px light, start: no label, the bar is 52px as before
+ok local 1280px light, start: every button is inside the bar, no sideways scroll
+ok local 1280px light, start: the tab names its own address
+ok local 1280px light, script: no label, the bar is 52px as before
+ok local 1280px light, script: every button is inside the bar, no sideways scroll
+ok local 1280px light, script: the tab names its own address
+ok local 1280px light, scrolled: no label, the bar is 52px as before
+ok local 1280px light, scrolled: every button is inside the bar, no sideways scroll
+ok local 1280px light, scrolled: after scrolling, the section list sticks right under the bar (52px)
+ok local 1280px light, scrolled: the tab names its own address
+ok local 1280px light, storyboard: no label, the bar is 52px as before
+ok local 1280px light, storyboard: every button is inside the bar, no sideways scroll
+ok local 1280px light, storyboard: the tab names its own address
+ok local 1280px dark, start: no label, the bar is 52px as before
+ok local 1280px dark, start: every button is inside the bar, no sideways scroll
+ok local 1280px dark, start: the tab names its own address
+ok local 1280px dark, script: no label, the bar is 52px as before
+ok local 1280px dark, script: every button is inside the bar, no sideways scroll
+ok local 1280px dark, script: the tab names its own address
+ok local 1280px dark, scrolled: no label, the bar is 52px as before
+ok local 1280px dark, scrolled: every button is inside the bar, no sideways scroll
+ok local 1280px dark, scrolled: after scrolling, the section list sticks right under the bar (52px)
+ok local 1280px dark, scrolled: the tab names its own address
+ok local 1280px dark, storyboard: no label, the bar is 52px as before
+ok local 1280px dark, storyboard: every button is inside the bar, no sideways scroll
+ok local 1280px dark, storyboard: the tab names its own address
+ok local 390px light, start: no label, the bar is 52px as before
+ok local 390px light, start: every button is inside the bar, no sideways scroll
+ok local 390px light, start: the tab names its own address
+ok local 390px light, script: no label, the bar is 52px as before
+ok local 390px light, script: every button is inside the bar, no sideways scroll
+ok local 390px light, script: the tab names its own address
+ok local 390px light, scrolled: no label, the bar is 52px as before
+ok local 390px light, scrolled: every button is inside the bar, no sideways scroll
+ok local 390px light, scrolled: after scrolling, the section list sticks right under the bar (52px)
+ok local 390px light, scrolled: the tab names its own address
+ok local 390px light, storyboard: no label, the bar is 52px as before
+ok local 390px light, storyboard: every button is inside the bar, no sideways scroll
+ok local 390px light, storyboard: the tab names its own address
+ok local 390px dark, start: no label, the bar is 52px as before
+ok local 390px dark, start: every button is inside the bar, no sideways scroll
+ok local 390px dark, start: the tab names its own address
+ok local 390px dark, script: no label, the bar is 52px as before
+ok local 390px dark, script: every button is inside the bar, no sideways scroll
+ok local 390px dark, script: the tab names its own address
+ok local 390px dark, scrolled: no label, the bar is 52px as before
+ok local 390px dark, scrolled: every button is inside the bar, no sideways scroll
+ok local 390px dark, scrolled: after scrolling, the section list sticks right under the bar (52px)
+ok local 390px dark, scrolled: the tab names its own address
+ok local 390px dark, storyboard: no label, the bar is 52px as before
+ok local 390px dark, storyboard: every button is inside the bar, no sideways scroll
+ok local 390px dark, storyboard: the tab names its own address
+ok local 320px light, start: no label, the bar is 52px as before
+ok local 320px light, start: every button is inside the bar, no sideways scroll
+ok local 320px light, start: the tab names its own address
+ok local 320px light, script: no label, the bar is 52px as before
+ok local 320px light, script: every button is inside the bar, no sideways scroll
+ok local 320px light, script: the tab names its own address
+ok local 320px light, scrolled: no label, the bar is 52px as before
+ok local 320px light, scrolled: every button is inside the bar, no sideways scroll
+ok local 320px light, scrolled: after scrolling, the section list sticks right under the bar (52px)
+ok local 320px light, scrolled: the tab names its own address
+ok local 320px light, storyboard: no label, the bar is 52px as before
+ok local 320px light, storyboard: every button is inside the bar, no sideways scroll
+ok local 320px light, storyboard: the tab names its own address
+ok preview 1280px light, start: the label says "Preview <commit>", full ID on hover
+ok preview 1280px light, start: the label is visible inside the top bar and covers no control or text
+ok preview 1280px light, start: every button is inside the bar, no sideways scroll
+ok preview 1280px light, start: the tab names its own address
+ok preview 1280px light, script: the label says "Preview <commit>", full ID on hover
+ok preview 1280px light, script: the label is visible inside the top bar and covers no control or text
+ok preview 1280px light, script: every button is inside the bar, no sideways scroll
+ok preview 1280px light, script: the tab names its own address
+ok preview 1280px light, scrolled: the label says "Preview <commit>", full ID on hover
+ok preview 1280px light, scrolled: the label is visible inside the top bar and covers no control or text
+ok preview 1280px light, scrolled: every button is inside the bar, no sideways scroll
+ok preview 1280px light, scrolled: after scrolling, the section list sticks right under the bar (68px)
+ok preview 1280px light, scrolled: the tab names its own address
+ok preview 1280px light, storyboard: the label says "Preview <commit>", full ID on hover
+ok preview 1280px light, storyboard: the label is visible inside the top bar and covers no control or text
+ok preview 1280px light, storyboard: every button is inside the bar, no sideways scroll
+ok preview 1280px light, storyboard: the tab names its own address
+ok preview 1280px dark, start: the label says "Preview <commit>", full ID on hover
+ok preview 1280px dark, start: the label is visible inside the top bar and covers no control or text
+ok preview 1280px dark, start: every button is inside the bar, no sideways scroll
+ok preview 1280px dark, start: the tab names its own address
+ok preview 1280px dark, script: the label says "Preview <commit>", full ID on hover
+ok preview 1280px dark, script: the label is visible inside the top bar and covers no control or text
+ok preview 1280px dark, script: every button is inside the bar, no sideways scroll
+ok preview 1280px dark, script: the tab names its own address
+ok preview 1280px dark, scrolled: the label says "Preview <commit>", full ID on hover
+ok preview 1280px dark, scrolled: the label is visible inside the top bar and covers no control or text
+ok preview 1280px dark, scrolled: every button is inside the bar, no sideways scroll
+ok preview 1280px dark, scrolled: after scrolling, the section list sticks right under the bar (68px)
+ok preview 1280px dark, scrolled: the tab names its own address
+ok preview 1280px dark, storyboard: the label says "Preview <commit>", full ID on hover
+ok preview 1280px dark, storyboard: the label is visible inside the top bar and covers no control or text
+ok preview 1280px dark, storyboard: every button is inside the bar, no sideways scroll
+ok preview 1280px dark, storyboard: the tab names its own address
+ok preview 390px light, start: the label says "Preview <commit>", full ID on hover
+ok preview 390px light, start: the label is visible inside the top bar and covers no control or text
+ok preview 390px light, start: every button is inside the bar, no sideways scroll
+ok preview 390px light, start: the tab names its own address
+ok preview 390px light, script: the label says "Preview <commit>", full ID on hover
+ok preview 390px light, script: the label is visible inside the top bar and covers no control or text
+ok preview 390px light, script: every button is inside the bar, no sideways scroll
+ok preview 390px light, script: the tab names its own address
+ok preview 390px light, scrolled: the label says "Preview <commit>", full ID on hover
+ok preview 390px light, scrolled: the label is visible inside the top bar and covers no control or text
+ok preview 390px light, scrolled: every button is inside the bar, no sideways scroll
+ok preview 390px light, scrolled: after scrolling, the section list sticks right under the bar (68px)
+ok preview 390px light, scrolled: the tab names its own address
+ok preview 390px light, storyboard: the label says "Preview <commit>", full ID on hover
+ok preview 390px light, storyboard: the label is visible inside the top bar and covers no control or text
+ok preview 390px light, storyboard: every button is inside the bar, no sideways scroll
+ok preview 390px light, storyboard: the tab names its own address
+ok preview 390px dark, start: the label says "Preview <commit>", full ID on hover
+ok preview 390px dark, start: the label is visible inside the top bar and covers no control or text
+ok preview 390px dark, start: every button is inside the bar, no sideways scroll
+ok preview 390px dark, start: the tab names its own address
+ok preview 390px dark, script: the label says "Preview <commit>", full ID on hover
+ok preview 390px dark, script: the label is visible inside the top bar and covers no control or text
+ok preview 390px dark, script: every button is inside the bar, no sideways scroll
+ok preview 390px dark, script: the tab names its own address
+ok preview 390px dark, scrolled: the label says "Preview <commit>", full ID on hover
+ok preview 390px dark, scrolled: the label is visible inside the top bar and covers no control or text
+ok preview 390px dark, scrolled: every button is inside the bar, no sideways scroll
+ok preview 390px dark, scrolled: after scrolling, the section list sticks right under the bar (68px)
+ok preview 390px dark, scrolled: the tab names its own address
+ok preview 390px dark, storyboard: the label says "Preview <commit>", full ID on hover
+ok preview 390px dark, storyboard: the label is visible inside the top bar and covers no control or text
+ok preview 390px dark, storyboard: every button is inside the bar, no sideways scroll
+ok preview 390px dark, storyboard: the tab names its own address
+ok preview 320px light, start: the label says "Preview <commit>", full ID on hover
+ok preview 320px light, start: the label is visible inside the top bar and covers no control or text
+ok preview 320px light, start: every button is inside the bar, no sideways scroll
+ok preview 320px light, start: the tab names its own address
+ok preview 320px light, script: the label says "Preview <commit>", full ID on hover
+ok preview 320px light, script: the label is visible inside the top bar and covers no control or text
+ok preview 320px light, script: every button is inside the bar, no sideways scroll
+ok preview 320px light, script: the tab names its own address
+ok preview 320px light, scrolled: the label says "Preview <commit>", full ID on hover
+ok preview 320px light, scrolled: the label is visible inside the top bar and covers no control or text
+ok preview 320px light, scrolled: every button is inside the bar, no sideways scroll
+ok preview 320px light, scrolled: after scrolling, the section list sticks right under the bar (68px)
+ok preview 320px light, scrolled: the tab names its own address
+ok preview 320px light, storyboard: the label says "Preview <commit>", full ID on hover
+ok preview 320px light, storyboard: the label is visible inside the top bar and covers no control or text
+ok preview 320px light, storyboard: every button is inside the bar, no sideways scroll
+ok preview 320px light, storyboard: the tab names its own address
+RESULT: all checks passed
