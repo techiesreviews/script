@@ -18,3 +18,14 @@ At 1280, 390 and 320 px, with the start page, the demo script and the storyboard
 Evidence: `docs/agents/evidence/tools-601-browser.txt`.
 
 Feature list: updated (`docs/features.md`, Top bar and export).
+
+## Done
+
+Tried on the real preview on 2026-12-12, updated by hand from this branch:
+
+- The address answered with the commit that was uploaded, first a32cdc64, then 81422ec5 (`scripts/preview.mjs check`).
+- Connecting an agent, Share to edit with a guest, pictures and the exports all worked there, at 1280 and 390 px.
+- The way back: a rollback to the first version answered as a32cdc64, and a second one put 81422ec5 back.
+- The live Worker kept its version and its page through all of this.
+
+Not tried yet: the automatic update. It runs for the first time on the push to `dev` that merges this, and it needs the two GitHub Actions secrets.
