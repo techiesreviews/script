@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 21 files, 563047 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 21 files, 563754 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -199,11 +199,16 @@
 ✔ carriedAsks: the safety-net copy and a script kept aside both use the one rule
 ✔ connection prompt: the server and header come first, for any MCP client
 ✔ connection prompt: the Claude Code, Codex and JSON settings are well formed
+✔ connection prompt: the preview has its own entry, so it never replaces the live connection
 ✔ pairing in the tab: a kept pairing is used only when both halves are well formed and share an id
 ✔ pairing in the tab: a browser that never paired takes a #pair= link with no click and leaves the address bar at once
+✔ pairing in the tab: the 'paired before' mark comes only when the relay takes the pairing
+✔ pairing in the tab: a first link the relay refuses (4003) before ready leaves the browser unmarked, so the next link needs no click
+✔ pairing in the tab: a second link that came while the first was unanswered waits for the click when the relay refuses the first, and the browser stays unmarked
+✔ pairing in the tab: a pairing kept from before gets the 'paired before' mark on load only when the relay takes it
 ✔ pairing in the tab: a browser that paired before shows a #pair= link on the agent button, and only the click pairs
 ✔ pairing in the tab: Disconnect leaves the 'paired before' mark, so the next link waits for the click
-✔ pairing in the tab: Wait for MCP marks the browser as paired too
+✔ pairing in the tab: Wait for MCP marks the browser as paired too, once the relay takes it
 ✔ pairing in the tab: a guest's or a room's tab ignores a #pair= link
 ✔ pairing in the tab: a link while a pairing is kept waits as the offer, and goes once the kept one holds
 ✔ pairing in the tab: when the relay refuses the kept pairing (4003, 60 days unused), a waiting link waits for the click; after ready, nothing does
@@ -213,6 +218,8 @@
 ✔ connection prompt: it names the prompt and the tools that answer asks
 ✔ top bar: no "Saved" time is shown (Lex, 2026-10-29); unsaved, saving and not saved still are
 ✔ top bar (Lex, 2026-10-29): Export last and primary with Export all first; Share icon-only; the MCP mark until connected
+✔ top bar: a waiting link without a name shows a mark nothing else in the top bar uses
+✔ top bar: a waiting link stands out from the plain agent button at every width, not only by its label
 ✔ pairing in the tab: a waiting link never reads like the plain agent button, also without a name
 ✔ format: **words** in a line; no brackets, * or line breaks inside; a letter or digit; inside a link's words too (Lex 2026-11-07)
 ✔ toggle: marks the selected words, a second toggle takes the marks off, the words stay
@@ -373,9 +380,10 @@
 ✔ kit.json lands on dev, releases to main, and the docs agree
 ✔ the GitHub checks workflow runs the kit's test command on pull requests and on dev
 ✔ kit deploy stops before wrangler when kit release-check fails
-✔ kit deploy reaches wrangler when kit release-check passes
-✔ kit deploy refuses files git ignores in public/, which wrangler would upload, after release-check
-✔ kit deploy refuses arguments
+✔ kit deploy shows the live version first, then uploads exactly the tried commit to the live Worker
+✔ kit deploy refuses when main holds anything else than the tried commit
+✔ kit deploy stops when it can't show the version to go back to
+✔ kit deploy needs the full commit ID and nothing else
 ✔ both files run the push guard on Bash and the stop guard, and only it, when a turn ends
 ✔ Claude runs the brief guard on every way to start a subagent, and agent-cap counts native subagents
 ✔ every hook name either file uses is one the kit runs
@@ -450,8 +458,14 @@
 ✔ press: other pointers are ignored, and end() is a stop that runs onEnd once
 ✔ press: onEnd runs after the listeners are gone, so it may start a new press
 ✔ press: a lift that ends the press itself (the shot re-rendered away) gets no move after it
+✔ preview: its own Worker, address and data, and nothing of the live one
+✔ live: the same Worker, address and files as before, with no preview build
+✔ preview: the page says Preview and its version in the top bar, and never names the live address
+✔ preview: stays out of search engines, talks only to itself, keeps the live security headers
+✔ preview check: only the new version, with noindex, passes
+✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 21 files, 563047 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
+ℹ startup: 21 files, 563754 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -777,9 +791,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 775
+ℹ tests 789
 ℹ suites 0
-ℹ pass 775
+ℹ pass 789
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

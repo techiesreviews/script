@@ -21,63 +21,79 @@ test("kit.json lands on dev, releases to main, and the docs agree", () => {
   }
 });
 
-// The GitHub workflow runs the same unit tests as the kit, on every pull request and on pushes to dev, with no secrets or deploy.
+// The GitHub workflow runs the same unit tests as the kit, on every pull request and on pushes to dev. Those tests get no secrets; only the preview job does (tests/preview.test.mjs).
 test("the GitHub checks workflow runs the kit's test command on pull requests and on dev", () => {
   const workflow = read(".github/workflows/checks.yml");
   assert.ok(workflow.split("\n").some(line => line.trim() === `- run: ${JSON.parse(read("scripts/agents/kit.json")).checks.test}`));
   assert.match(workflow, /^on:\n {2}push:\n {4}branches: \[dev\]\n {2}pull_request:\n/m);
   assert.match(workflow, /^permissions:\n {2}contents: read$/m);
-  assert.doesNotMatch(workflow, /secrets\.|wrangler|deploy:/);
+  assert.doesNotMatch(workflow.split("\n  preview:\n")[0], /\{\{ secrets\.|wrangler/);
 });
 
-// The deploy script itself, run with a stub kit and a stub npx: a failed check stops before wrangler.
+// The deploy script itself, run with a stub kit and a stub npx: only the commit Lex tried reaches wrangler (TOOLS-601).
 const deployScript = fileURLToPath(new URL("../scripts/agents/project.d/deploy", import.meta.url));
-const runDeploy = (t, checkStatus, { ignoredFile, args = [] } = {}) => {
+const runDeploy = (t, { checkStatus = 0, liveStatus = 0, args, after } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "script-deploy-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  spawnSync("git", ["init", "-q", root]);
-  writeFileSync(join(root, ".gitignore"), "*.log\n/bin/\n/scripts/\n/kit-args\n/wrangler-ran\n");
-  mkdirSync(join(root, "public"));
-  if (ignoredFile) { mkdirSync(join(root, "public", ignoredFile, ".."), { recursive: true }); writeFileSync(join(root, "public", ignoredFile), "not on main\n"); }
-  const stub = (path, body) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
-  stub(join(root, "scripts/agents/kit"), `echo "$@" > "${join(root, "kit-args")}"; echo "RESULT: ${checkStatus ? "fail" : "ok"} release-check: stub"; exit ${checkStatus}`);
+  const git = (...a) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: root, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const put = (path, body, mode) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), body); if (mode) chmodSync(join(root, path), mode); };
+  git("init", "-q");
+  put(".gitignore", "*.log\n/bin/\n/scripts/\n/kit-args\n/wrangler-ran\n");
+  put("public/index.html", "tried\n");
+  git("add", ".");
+  git("commit", "-qm", "tried");
+  const tried = git("rev-parse", "HEAD");
+  after?.({ git, put });
+  put("scripts/agents/kit", `#!/bin/sh\necho "$@" > "${join(root, "kit-args")}"; echo "RESULT: ${checkStatus ? "fail" : "ok"} release-check: stub"; exit ${checkStatus}\n`, 0o755);
   const marker = join(root, "wrangler-ran");
-  stub(join(root, "bin/npx"), `touch "${marker}"; echo "https://script-editor.example.workers.dev"`);
-  const result = spawnSync(deployScript, args, { encoding: "utf8", env: { ...process.env, KIT_ROOT: root, PATH: `${join(root, "bin")}:${process.env.PATH}` } });
-  const kitArgs = existsSync(join(root, "kit-args")) ? readFileSync(join(root, "kit-args"), "utf8").trim() : null;
-  return { result, ran: existsSync(marker), kitArgs, last: result.stdout.trimEnd().split("\n").at(-1) };
+  put("bin/npx", `#!/bin/sh\necho "$* | $(ls public | tr '\\n' ' ')" >> "${marker}"\ncase "$*" in *" deployments status "*) exit ${liveStatus};; esac\necho "https://script-editor.example.workers.dev"\n`, 0o755);
+  const result = spawnSync(deployScript, args ?? [tried], { encoding: "utf8", env: { ...process.env, KIT_ROOT: root, PATH: `${join(root, "bin")}:${process.env.PATH}` } });
+  const text = (path) => existsSync(path) ? readFileSync(path, "utf8").trim() : null;
+  return { result, tried, wrangler: text(marker)?.split("\n") ?? [], kitArgs: text(join(root, "kit-args")), last: result.stdout.trimEnd().split("\n").at(-1) };
 };
 
 test("kit deploy stops before wrangler when kit release-check fails", t => {
-  const { result, ran, last } = runDeploy(t, 1);
+  const { result, wrangler, last } = runDeploy(t, { checkStatus: 1 });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(last, /^RESULT: fail deploy: release-check/);
-  assert.equal(ran, false);
+  assert.deepEqual(wrangler, []);
 });
 
-test("kit deploy reaches wrangler when kit release-check passes", t => {
-  const { result, ran, kitArgs, last } = runDeploy(t, 0);
+test("kit deploy shows the live version first, then uploads exactly the tried commit to the live Worker", t => {
+  // main's merge commit is newer than the tried commit but holds the same files.
+  const { result, tried, wrangler, kitArgs, last } = runDeploy(t, { after: ({ git, put }) => { git("commit", "-qm", "release", "--allow-empty"); put("public/debug.log", "ignored by git\n"); } });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(kitArgs, "release-check");
-  assert.match(last, /^RESULT: ok deploy https:\/\/script\.techies\.tools/);
-  assert.equal(ran, true);
+  assert.equal(wrangler.length, 2);
+  assert.match(wrangler[0], /deployments status --env {2}--name script-editor/);
+  assert.equal(wrangler[1].split(" wrangler@")[1].replace(/^\S+ /, ""), `deploy --env  --name script-editor --message ${tried} | index.html`);
+  assert.match(last, new RegExp(`^RESULT: ok deploy ${tried} https://script\\.techies\\.tools`));
 });
 
-test("kit deploy refuses files git ignores in public/, which wrangler would upload, after release-check", t => {
-  for (const ignoredFile of ["debug.log", "sub/trace.log"]) {
-    const { result, ran, kitArgs, last } = runDeploy(t, 0, { ignoredFile });
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.equal(kitArgs, "release-check");
-    assert.match(result.stdout, new RegExp(`^public/${ignoredFile.replace(".", "\\.")}$`, "m"));
-    assert.equal(last, "RESULT: fail deploy: ignored files in public/");
-    assert.equal(ran, false);
+test("kit deploy refuses when main holds anything else than the tried commit", t => {
+  const { result, wrangler, last } = runDeploy(t, { after: ({ git, put }) => { put("public/index.html", "newer\n"); git("commit", "-qam", "newer"); } });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(last, "RESULT: fail deploy: main is not the commit Lex tried");
+  assert.deepEqual(wrangler, []);
+});
+
+test("kit deploy stops when it can't show the version to go back to", t => {
+  const { result, wrangler, last } = runDeploy(t, { liveStatus: 1 });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(last, /^RESULT: fail deploy: no live version/);
+  assert.equal(wrangler.length, 1);
+});
+
+test("kit deploy needs the full commit ID and nothing else", t => {
+  for (const args of [[], ["0123456"], ["--waive", "x"], ["0".repeat(40), "x"]]) {
+    const { result, wrangler, kitArgs, last } = runDeploy(t, { args });
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.equal(last, "RESULT: fail deploy: usage");
+    assert.equal(kitArgs, null);
+    assert.deepEqual(wrangler, []);
   }
-});
-
-test("kit deploy refuses arguments", t => {
-  const { result, ran, kitArgs, last } = runDeploy(t, 0, { args: ["--waive", "x"] });
-  assert.equal(result.status, 2, result.stdout + result.stderr);
-  assert.equal(last, "RESULT: fail deploy: usage");
-  assert.equal(kitArgs, null);
-  assert.equal(ran, false);
 });

@@ -72,6 +72,7 @@ const esc = Doc.escHtml;
 const actName = (ask) => (ask.action === "ask" ? `“${ask.instruction.length > 26 ? ask.instruction.slice(0, 25) + "…" : ask.instruction}”` : Doc.ACTIONS[ask.action]?.name || ask.action);
 
 const LS = "script-editor:";
+const SITE = document.title.split(" · ").at(-1); // the address in the page's own title; the preview has its own
 const FILE_TYPES = [{ description: "Markdown script", accept: { "text/markdown": [".md", ".markdown"], "text/plain": [".txt"] } }];
 const SAMPLE = { url: "samples/demo-good-script.md", name: "demo-good-script.md" };
 const SAMPLE_BROLL = { url: "samples/demo-good-script-broll.md", name: "demo-good-script-broll.md" };
@@ -782,7 +783,7 @@ function renderTop() {
   renderAgent();
   if (!open) return;
   $("#fileName").textContent = state.name;
-  document.title = `${Doc.titleOf(state.doc) || state.name} · script.techies.tools`;
+  document.title = `${Doc.titleOf(state.doc) || state.name} · ${SITE}`;
   renderSaveState();
 }
 function renderSaveState() {
@@ -4102,17 +4103,19 @@ const agentBy = () => ({ id: `agent:${agent.info?.name || "agent"}`, name: agent
 // Written for any MCP client: the plain facts first, then the usual ways to add a server, so the agent picks its own.
 function connectionPrompt() {
   const url = `${location.origin}/mcp`, auth = `Bearer ${agent.agentKey}`;
+  // The preview is its own entry, so connecting it never replaces the live one.
+  const name = location.origin.startsWith("https://preview-") ? "script-editor-preview" : "script-editor";
   return `Connect to my script editor as an MCP server and answer my asks.
 Server: ${url} (Streamable HTTP)
 Header: Authorization: ${auth}
-1. Add this server as "script-editor" in your own MCP settings, the way your app does it. If a script-editor entry is already there, replace it: the token changes after Disconnect MCP. For example:
-   - Claude Code: claude mcp add --transport http script-editor ${url} --header "Authorization: ${auth}"
+1. Add this server as "${name}" in your own MCP settings, the way your app does it. If a ${name} entry is already there, replace it: the token changes after Disconnect MCP. For example:
+   - Claude Code: claude mcp add --transport http ${name} ${url} --header "Authorization: ${auth}"
    - Codex (~/.codex/config.toml):
-     [mcp_servers.script-editor]
+     [mcp_servers.${name}]
      url = "${url}"
      http_headers = { Authorization = "${auth}" }
    - Most other apps (JSON settings; use your app's key names):
-     { "mcpServers": { "script-editor": { "url": "${url}", "headers": { "Authorization": "${auth}" } } } }
+     { "mcpServers": { "${name}": { "url": "${url}", "headers": { "Authorization": "${auth}" } } } }
    If you can't change your settings yourself, tell me exactly what to paste where.
 2. Reload MCP servers, then use the watch_script prompt (or call wait_for_asks in a loop and answer each ask with answer_ask, answer_broll or sketch_shot, as the ask calls for).
 Keep the token private. It works until I press Disconnect MCP or the editor goes unused for 60 days.`;

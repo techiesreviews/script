@@ -11,7 +11,8 @@ file wins. The project's own rules are in `AGENTS.md`; the build steps are in `d
   `dev`, the review attached, merged when it passes), never a raw `git push`. `main` only takes
   `dev`, through `scripts/agents/kit pr --release --base main` (the kit refuses `--release` without
   `--base main`). GitHub runs `.github/workflows/checks.yml` (the same unit tests, Node 24, no
-  secrets, no deploy) on every pull request and on every push to `dev`; `kit pr` also runs
+  secrets) on every pull request and on every push to `dev`; a push to `dev` that passes then
+  updates the preview (`docs/preview.md`). `kit pr` also runs
   `checks.test` here and lands after the review and the green GitHub check. `branches.ci` (`dev`) is
   the branch `kit wait ci` watches when no PR is named.
 - **Checks:** `checks.test` is `node --test tests/*.test.mjs`; run it through `kit specs` before
@@ -20,9 +21,9 @@ file wins. The project's own rules are in `AGENTS.md`; the build steps are in `d
 - **Own commands** (`scripts/agents/project.d`):
   - `kit specs [FILE...]`: the unit tests, evidence in `docs/agents/evidence/specs.txt` (results
     only, no timings, so it changes only when a result changes).
-  - `kit deploy`: the live site, https://script.techies.tools, and the workers.dev fallback, with
-    wrangler. A production deploy, not a preview; it starts with `kit release-check` and never
-    pushes to GitHub.
+  - `kit deploy COMMIT`: the live site, https://script.techies.tools, and the workers.dev fallback,
+    with wrangler, at the commit Lex tried. Not the preview; it starts with `kit release-check` and
+    never pushes to GitHub.
 - **Shared file:** none is set. `public/app.js` is the big file most steps touch; two builders in
   it at once should expect to merge.
 - **Docs the shared rulebook names:** no runner guide, issue tracker guide or UX rulebook. A change
@@ -44,22 +45,17 @@ file wins. The project's own rules are in `AGENTS.md`; the build steps are in `d
 
 ## After a merge
 
-- None: there are no preview deploys. Lex tries a change on the live site.
+- The push to `dev` updates https://preview-script.techies.tools after the tests; Lex tries the change
+  there. Look at that run: a red preview job means the old preview is still up (`docs/preview.md`).
 
 ## Release
 
-- **Lex's standing OK (2026-10-28):** once a change has passed `kit specs` and `kit review`, it may
-  go to GitHub (through `kit pr` into `dev`, then `kit pr --release --base main` into `main`) and
-  live with `scripts/agents/kit deploy`, run from `main` after the release; its `RESULT: ok deploy …`
-  line is the evidence. `kit deploy` starts with `scripts/agents/kit release-check`, so it refuses
-  changed and untracked files outside `.scratch/` and anything that is not exactly `origin/main`;
-  it then refuses files git ignores in `public/`, which wrangler would upload. A lead who must
-  deploy past the check runs `scripts/agents/kit release-check --waive "<reason>"`, checks that
-  `git ls-files -oi --exclude-standard -- public/` prints nothing (the waiver skips that stop too),
-  then `npx --yes wrangler@4 deploy`; the waiver's `RESULT:` line and wrangler's output are then the
-  evidence.
-  No Tuesday "ship it" is needed. Check the live page after the deploy. `docs/build/handoff.md`
-  records what is live.
+- **Live only when Lex says go** (Lex, 2026-12-12; this replaces his standing OK of 2026-10-28). After
+  his go: `kit pr --release --base main`, then `scripts/agents/kit deploy`, run from `main` after the release,
+  with the full ID of the commit he tried; its `RESULT: ok deploy …` line is the evidence. The steps and
+  the way back are in `docs/preview.md`. `kit deploy` starts with `scripts/agents/kit release-check`, so
+  it refuses changed and untracked files outside `.scratch/` and anything that is not exactly
+  `origin/main`; it then refuses when `main` differs from that commit. `docs/build/handoff.md` records what is live.
 
 ## Other
 
