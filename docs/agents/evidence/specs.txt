@@ -462,6 +462,7 @@
 ✔ live: the same Worker, address and files as before, with no preview build
 ✔ preview: the page says Preview and its version in the top bar, and never names the live address
 ✔ preview: stays out of search engines, talks only to itself, keeps the live security headers
+✔ preview build: the committed files only, at that commit, with the preview's own address
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
@@ -791,9 +792,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 789
+ℹ tests 790
 ℹ suites 0
-ℹ pass 789
+ℹ pass 790
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
