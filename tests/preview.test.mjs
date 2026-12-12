@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { label, previewHeaders, previewPage, verify } from "../scripts/preview.mjs";
 
 // TOOLS-601: https://preview-script.techies.tools shows the newest tested commit of dev, with its own data.
@@ -54,6 +58,35 @@ test("preview: stays out of search engines, talks only to itself, keeps the live
   assert.throws(() => previewHeaders("/*\n"), /_headers/);
   // A blocked crawler never sees noindex, so robots.txt must let it read the pages.
   assert.match(read("public/robots.txt"), /^Allow: \/$/m);
+});
+
+test("preview build: the committed files only, at that commit, with the preview's own address", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "preview-build-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const path of ["public", "worker", "wrangler.jsonc", "scripts/preview.mjs"]) cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(dir, path), { recursive: true });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q"); git("add", "public", "worker", "wrangler.jsonc", "scripts"); git("commit", "-qm", "test");
+  const commit = git("rev-parse", "HEAD");
+  const build = (tested = "") => spawnSync(process.execPath, ["scripts/preview.mjs", "build"], { cwd: dir, encoding: "utf8", env: { ...process.env, GITHUB_SHA: tested } });
+  const out = (name) => join(dir, ".wrangler/preview-assets", name);
+
+  const other = build(sha);
+  assert.notEqual(other.status, 0);
+  assert.match(other.stderr, /not the tested commit/);
+  assert.ok(!existsSync(out("index.html")), "a refused build writes nothing");
+
+  writeFileSync(join(dir, "public/left-behind.txt"), "not committed");
+  const built = build(commit);
+  assert.equal(built.status, 0, built.stderr);
+  assert.ok(readFileSync(out("index.html"), "utf8").includes(label(commit)));
+  assert.ok(!existsSync(out("left-behind.txt")), "a file outside the commit is not published");
+  assert.equal(readFileSync(out("app.js"), "utf8"), read("public/app.js"));
+  const demo = readFileSync(out("samples/demo-good-script.md"), "utf8");
+  assert.match(demo, /preview-script\.techies\.tools/);
+  assert.doesNotMatch(demo, LIVE);
+
+  writeFileSync(join(dir, "public/app.js"), "changed");
+  assert.notEqual(build(commit).status, 0, "a changed file stops the build");
 });
 
 test("preview check: only the new version, with noindex, passes", async () => {

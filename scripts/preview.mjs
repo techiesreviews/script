@@ -1,8 +1,9 @@
 // The preview at https://preview-script.techies.tools: `build` prepares its files, `check COMMIT` confirms it serves them.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const ADDRESS = "https://preview-script.techies.tools/";
 const ASSETS = ".wrangler/preview-assets";
@@ -38,6 +39,7 @@ function build() {
   const change = (name, fn) => writeFileSync(join(ASSETS, name), fn(readFileSync(join(ASSETS, name), "utf8")));
   change("index.html", (html) => previewPage(html, sha));
   change("_headers", previewHeaders);
+  change("samples/demo-good-script.md", (text) => text.replace(LIVE_HOST, PREVIEW_HOST));
 }
 
 export async function verify(response, sha) {
@@ -60,7 +62,8 @@ async function check(sha) {
   }
 }
 
-if (import.meta.main) {
+// Not `import.meta.main`: Node 24.0 and 24.1 lack it, and the command would do nothing and still succeed.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, sha] = process.argv.slice(2);
   if (command === "build") build();
   else if (command === "check") await check(sha);

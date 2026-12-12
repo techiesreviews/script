@@ -5,7 +5,7 @@ Lex (2026-12-12): reviewed code lands on `dev` and shows on its own preview addr
 ## What it does
 
 - https://preview-script.techies.tools is its own Worker, `script-editor-preview`, with its own relay and rooms. The same file holds both Workers (`wrangler.jsonc`, `env.preview`), and the live part is unchanged.
-- The preview uses its own address everywhere. The editor takes the addresses for its agent, its relay and Share to edit from the page it is on. `scripts/preview.mjs` makes the preview's copy of `public/` and changes the three places that name the live address: the title, the canonical link and the Content-Security-Policy. The connection prompt calls the preview's MCP entry `script-editor-preview`, so connecting an agent to it never replaces the live entry.
+- The preview uses its own address everywhere. The editor takes the addresses for its agent, its relay and Share to edit from the page it is on. `scripts/preview.mjs` makes the preview's copy of `public/` and changes the four places that name the live address: the title, the canonical link, the Content-Security-Policy and the demo script. The connection prompt calls the preview's MCP entry `script-editor-preview`, so connecting an agent to it never replaces the live entry.
 - A push to `dev` runs the unit tests, then uploads that same commit and opens the preview to confirm it answers with that version (`.github/workflows/checks.yml`). Failed tests or missing secrets leave the old preview up.
 - The preview's top bar has one quiet line: "Preview" and the first eight characters of the commit, with the full ID on hover. The bar is 1rem taller for it, so it covers nothing. Live and a local copy never show it.
 - The preview asks search engines not to list it.

@@ -46,7 +46,8 @@ file wins. The project's own rules are in `AGENTS.md`; the build steps are in `d
 ## After a merge
 
 - The push to `dev` updates https://preview-script.techies.tools after the tests; Lex tries the change
-  there. Look at that run: a red preview job means the old preview is still up (`docs/preview.md`).
+  there. Look at that run: when the preview job is red, read the version in the preview's top bar before you
+  retry, since only the last check may have failed (`docs/preview.md`).
 
 ## Release
 
