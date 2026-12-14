@@ -77,6 +77,8 @@ export function answerResult(kind, { linked = 0, skipped = [], cuesDropped = 0 }
 export const skippedText = (skipped) => (skipped.length ? ` Skipped: ${skipped.map((x) => `${JSON.stringify(x.quote)} (${x.why})`).join("; ")}.` : "");
 /** The agent's answer_ask error when none of its links could go in. */
 export const noLinksError = (skipped) => `No link went in.${skippedText(skipped)} Quote words exactly as they are in the asked text, outside links, open asks and changes, headings and reminders.`;
+const STAYS_IN_PARAGRAPH = "This text would turn the asked paragraph into another kind of line (a heading, a list, a note). Send text that stays in the paragraph, with no new paragraphs.";
+export const ASK_TEXT_CHANGED = "The text this ask was about has changed, so the ask was cancelled.";
 
 // Where other open work points in a block: open asks on a selection (waiting, taken, answered; not B-roll
 // suggestions, which live beside the lines), open "Sounds like me" marks and the agent's marked changes. Links never
@@ -129,6 +131,19 @@ export function planFor(doc, ask, answer = ask.answer, { asks = [] } = {}) {
     else for (const l of seg.links) skipped.push({ quote: l.quote.slice(0, 80), why: "its paragraph would become another kind of block" });
   }
   return { segments, skipped };
+}
+
+// Check the agent's answer before applying it. If the quote is gone, leave cancellation to the caller's apply step.
+export function checkAgentAnswer(doc, ask, args, asks) {
+  const { answer, error } = Doc.checkAnswer(ask, args, doc);
+  if (error) return { error };
+  if (answer.kind === "links") {
+    const plan = planFor(doc, ask, answer, { asks });
+    if (plan && !plan.segments.length) return { error: noLinksError(plan.skipped) };
+    return { answer, plan };
+  }
+  if (!fits(doc, ask, answer)) return { error: STAYS_IN_PARAGRAPH };
+  return { answer, plan: null };
 }
 
 /**
