@@ -155,6 +155,64 @@ test("one paragraph: an answer that would change the block's type goes in on one
   assert.equal(C.land(doc3, marks), null);
 });
 
+test("checkAgentAnswer: passes through the argument error", () => {
+  const doc = script();
+  assert.deepEqual(C.checkAgentAnswer(doc, undefined, { kind: "replace", text: "Begin." }, []), {
+    error: "Unknown ask. Call list_asks or wait_for_asks for current ask ids.",
+  });
+});
+
+test("checkAgentAnswer: returns a fitting replacement with no plan", () => {
+  const doc = script(), p = paras(doc)[0];
+  const ask = D.makeAsk(doc, { blockId: p.id, start: 3, end: 13, action: "simpler" });
+  assert.deepEqual(C.checkAgentAnswer(doc, ask, { kind: "replace", text: "begin", message: " Shorter. " }, [ask]), {
+    answer: { kind: "replace", text: "begin", message: "Shorter." },
+    plan: null,
+  });
+});
+
+test("checkAgentAnswer: refuses a replacement that would turn the paragraph into a heading or list", () => {
+  const doc = script(), p = paras(doc)[0];
+  const ask = D.makeAsk(doc, { blockId: p.id, start: 0, end: 3, action: "simpler" });
+  for (const text of ["## ", "- "]) {
+    assert.deepEqual(C.checkAgentAnswer(doc, ask, { kind: "replace", text }, [ask]), {
+      error: "This text would turn the asked paragraph into another kind of line (a heading, a list, a note). Send text that stays in the paragraph, with no new paragraphs.",
+    }, text);
+  }
+});
+
+test("checkAgentAnswer: plans links and skips words under another open ask", () => {
+  const doc = script(), p = paras(doc)[0];
+  const ask = D.makeAsk(doc, { blockId: p.id, start: 0, end: D.contentOf(p).length, action: "links" });
+  const busy = D.makeAsk(doc, { blockId: p.id, start: 3, end: 13, action: "simpler" });
+  const link = { quote: "go on", url: "https://example.com/next" };
+  const args = { kind: "links", links: [link, { quote: "start here", url: "https://example.com/start" }] };
+  const { answer, plan } = C.checkAgentAnswer(doc, ask, args, [ask, busy]);
+  assert.deepEqual(answer, args);
+  assert.equal(plan.segments.length, 1);
+  assert.equal(plan.segments[0].id, p.id);
+  assert.equal(plan.segments[0].content, "We start here. Then we [go on](https://example.com/next).");
+  assert.deepEqual(plan.segments[0].links, [link]);
+  assert.deepEqual(plan.skipped, [{ quote: "start here", why: "under an open ask or change" }]);
+});
+
+test("checkAgentAnswer: explains why no link went in", () => {
+  const doc = script(), p = paras(doc)[0];
+  const ask = D.makeAsk(doc, { blockId: p.id, start: 0, end: 14, action: "links" });
+  const args = { kind: "links", links: [{ quote: "go on", url: "https://example.com/next" }] };
+  assert.deepEqual(C.checkAgentAnswer(doc, ask, args, [ask]), {
+    error: 'No link went in. Skipped: "go on" (not found word for word in the asked text). Quote words exactly as they are in the asked text, outside links, open asks and changes, headings and reminders.',
+  });
+});
+
+test("checkAgentAnswer: returns a null links plan when the asked quote is gone", () => {
+  const doc = script(), p = paras(doc)[0];
+  const ask = D.makeAsk(doc, { blockId: p.id, start: 0, end: 14, action: "links" });
+  D.setContent(doc, p.id, "Then we go on.");
+  const args = { kind: "links", links: [{ quote: "start here", url: "https://example.com/start" }] };
+  assert.deepEqual(C.checkAgentAnswer(doc, ask, args, [ask]), { answer: args, plan: null });
+});
+
 test("marks: follow edits before them, stay outside typing at their edges, vanish on an edit inside", () => {
   const doc = script(), [p, q] = paras(doc);
   const ask = answered(doc, p.id, "start here", { kind: "replace", text: "begin" });

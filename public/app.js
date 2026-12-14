@@ -2805,27 +2805,22 @@ function renderKept() {
 }
 // The agent's answer to an ask in a script kept aside: it lands there as in the open script, and goes to its file.
 function answerKept(s, ask, args) {
-  const checked = Doc.checkAnswer(ask, args, s.doc);
-  if (checked.error) return { error: checked.error };
-  let plan = null;
-  if (checked.answer.kind === "links") {
-    plan = Changes.planFor(s.doc, ask, checked.answer, { asks: s.asks });
-    if (plan && !plan.segments.length) return { error: Changes.noLinksError(plan.skipped) };
-  } else if (!Changes.fits(s.doc, ask, checked.answer)) return { error: STAYS_IN_PARAGRAPH };
-  const r = Aside.answer(s, ask, checked.answer, agentBy(), Date.now(), { undoLimit: UNDO_LIMIT });
+  const { answer, plan, error } = Changes.checkAgentAnswer(s.doc, ask, args, s.asks);
+  if (error) return { error };
+  const r = Aside.answer(s, ask, answer, agentBy(), Date.now(), { undoLimit: UNDO_LIMIT });
   saveKept(s);
   // Shots over a changed line get "Check", as when the person changes it (the B-roll part is here when it has shots).
   const flagged = r.landed && s.shots?.length && brollApi ? brollApi.touchKept(s.doc, s.shots) : [];
   if (flagged.length) s.flags = { ...s.flags, ...Object.fromEntries(flagged.map((id) => [id, true])) };
   renderKept();
-  if (!r.ok) return { error: "The text this ask was about has changed, so the ask was cancelled." };
+  if (!r.ok) return { error: Changes.ASK_TEXT_CHANGED };
   if (Aside.status(s) === "done") {
     const live = $("#asideLive"), say = `${agentBy().name} is done in ${s.name}.`;
     live.textContent = ""; // the same words again are read again
     setTimeout(() => { live.textContent = say; }, 100);
   }
-  if (checked.answer.kind === "links") return { result: Changes.answerResult("links", { linked: ask.answer.links.length, skipped: plan?.skipped || [] }) };
-  return { result: Changes.answerResult(checked.answer.kind, { cuesDropped: r.cuesDropped }) };
+  if (answer.kind === "links") return { result: Changes.answerResult("links", { linked: ask.answer.links.length, skipped: plan?.skipped || [] }) };
+  return { result: Changes.answerResult(answer.kind, { cuesDropped: r.cuesDropped }) };
 }
 // A script kept aside goes to its own file (auto-save rules, saving.saveLeft), one write after the other. Its draft,
 // under its own key (TOOLS-361), keeps its open asks, the agent's marked changes and its "Check" flags, before and
@@ -4074,7 +4069,6 @@ slashMenu.addEventListener("pointerdown", (e) => e.preventDefault());
 slashMenu.addEventListener("click", (e) => { const it = e.target.closest("[data-part]"); if (it) pickSlash(it.dataset.part); });
 
 /* ---------- Your own agent over MCP (live relay) ---------- */
-const STAYS_IN_PARAGRAPH = "This text would turn the asked paragraph into another kind of line (a heading, a list, a note). Send text that stays in the paragraph, with no new paragraphs.";
 const RETAKE_AFTER_MS = 2 * 60 * 1000;
 const BROLL_GONE = "The editor could not load its B-roll part. Ask the person to reload the page.";
 const SCRIPT_MOVED = "The person opened another script meanwhile, so nothing changed. Call get_script and send it again if it still fits.";
@@ -4318,20 +4312,17 @@ function handleCall(call, ws = agent.ws) {
     }
     if (tool === "answer_ask") {
       const ask = state.asks.find((a) => a.id === args.askId);
-      const checked = Doc.checkAnswer(ask, args, state.doc);
-      if (checked.error) return send({ error: checked.error });
-      if (checked.answer.kind === "links") {
-        // Links (step G): the quotes that can't be linked are skipped and listed back; with none left, nothing changes.
-        const plan = Changes.planFor(state.doc, ask, checked.answer, { asks: state.asks });
-        if (plan && !plan.segments.length) return send({ error: Changes.noLinksError(plan.skipped) });
-        if (!receiveAnswer(ask.id, { ...checked.answer, by: agentBy() })) return send({ error: !plan || ask.status === "cancelled" ? "The text this ask was about has changed, so the ask was cancelled." : Changes.noLinksError(plan.skipped) });
+      const { answer, plan, error } = Changes.checkAgentAnswer(state.doc, ask, args, state.asks);
+      if (error) return send({ error });
+      if (!receiveAnswer(ask.id, { ...answer, by: agentBy() })) {
+        return send({ error: !plan || ask.status === "cancelled" ? Changes.ASK_TEXT_CHANGED : Changes.noLinksError(plan.skipped) });
+      }
+      if (answer.kind === "links") {
         return send({ result: Changes.answerResult("links", { linked: ask.answer.links.length, skipped: plan.skipped }) });
       }
-      if (!Changes.fits(state.doc, ask, checked.answer)) return send({ error: STAYS_IN_PARAGRAPH });
-      if (!receiveAnswer(ask.id, { ...checked.answer, by: agentBy() })) return send({ error: "The text this ask was about has changed, so the ask was cancelled." });
       const cuesDropped = cueDrops.get(ask.id) || 0;
       cueDrops.delete(ask.id);
-      return send({ result: Changes.answerResult(checked.answer.kind, { cuesDropped }) });
+      return send({ result: Changes.answerResult(answer.kind, { cuesDropped }) });
     }
     send({ error: `Unknown tool: ${tool}` });
   } catch (e) {
