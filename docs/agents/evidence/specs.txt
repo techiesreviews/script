@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 21 files, 563754 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 21 files, 563432 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -176,6 +176,12 @@
 ✔ straight in: notes, the script-wide marks and B-roll don't go into the text
 ✔ one paragraph: blank lines in an answer become one space; it stays in its block, marked and undoable
 ✔ one paragraph: an answer that would change the block's type goes in on one line, without the marks at its start
+✔ checkAgentAnswer: passes through the argument error
+✔ checkAgentAnswer: returns a fitting replacement with no plan
+✔ checkAgentAnswer: refuses a replacement that would turn the paragraph into a heading or list
+✔ checkAgentAnswer: plans links and skips words under another open ask
+✔ checkAgentAnswer: explains why no link went in
+✔ checkAgentAnswer: returns a null links plan when the asked quote is gone
 ✔ marks: follow edits before them, stay outside typing at their edges, vanish on an edit inside
 ✔ marks: follow Enter before them into the new line, and a join back
 ✔ the agent's caret: at the newest marked change with Undo; Undo moves it to the one before, then it leaves
@@ -466,7 +472,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 21 files, 563754 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
+ℹ startup: 21 files, 563432 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 8786, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -792,9 +798,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 790
+ℹ tests 796
 ℹ suites 0
-ℹ pass 790
+ℹ pass 796
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
