@@ -434,7 +434,7 @@ test("share room: the copy-by-hand box opened while the part loads closes, with 
 });
 
 /* ---------- Looks: the colours the CSS gives (WCAG contrast from the oklch tokens) ---------- */
-const CSS = read("app.css");
+const CSS = `${read("suite/tokens.css")}\n${read("app.css")}`;
 // A token's value for a theme: light-dark(a, b) picks a or b.
 const token = (name, mode) => {
   const v = new RegExp(`--${name}:\\s*([^;]+);`).exec(CSS)?.[1].trim();
