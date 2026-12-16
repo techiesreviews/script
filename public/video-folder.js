@@ -6,8 +6,9 @@
 // folder-note.js, which loads at startup.
 import { exportPrompter, stats, prompterLink } from "./doc.js";
 import { plural, listState, settleFolder, folderNote } from "./folder-note.js";
+import { detectLayout, resolvePaths, openBrowserVideoFolder, LAYOUT_FLAT } from "./suite/video-folder.js";
 
-export { listState, settleFolder, folderNote };
+export { listState, settleFolder, folderNote, detectLayout, resolvePaths };
 
 export const FOLDER_NAMES = ["script.md", "prompter.md", "recording-notes.md", "b-roll.md", "b-roll.json"];
 // Cue files are written by hand after the script is final; a folder that already has them keeps them.
@@ -117,40 +118,101 @@ export async function withPrompterLink(files, saved = null) {
   return out;
 }
 
-const missing = (e) => e?.name === "NotFoundError";
-async function exists(dir, name) {
-  try { await dir.getFileHandle(name); return true; } catch (e) { if (missing(e)) return false; throw e; }
+const FILE_ROLE = {
+  "script.md": "script",
+  "prompter.md": "prompter",
+  "recording-notes.md": "recordingNotes",
+  "b-roll.md": "brollMd",
+  "b-roll.json": "brollJson",
+  "prompter-link.txt": "prompterLink",
+};
+
+/** Resolve a logical video-folder file name (e.g. "script.md", "pictures/B1.png") using resolved layout paths. */
+export function resolveFolderFilePath(name, paths = resolvePaths(LAYOUT_FLAT)) {
+  if (Object.hasOwn(FILE_ROLE, name)) return paths[FILE_ROLE[name]];
+  if (name.startsWith(`${PICTURES}/`)) {
+    const picDir = paths.brollPicturesDir || PICTURES;
+    return `${picDir}/${name.slice(PICTURES.length + 1)}`;
+  }
+  const scriptPath = paths.script || "script.md";
+  const slash = scriptPath.lastIndexOf("/");
+  return slash > 0 ? `${scriptPath.slice(0, slash)}/${name}` : name;
 }
-async function put(dir, name, data) {
-  const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+
+/** Detect layout (6-folder vs flat) and resolved role paths for a directory handle. */
+export async function inspectVideoFolder(dir) {
+  if (typeof dir?.values === "function") {
+    const folder = await openBrowserVideoFolder(dir);
+    return { layout: folder.layout, paths: folder.paths, folder };
+  }
+  return { layout: LAYOUT_FLAT, paths: resolvePaths(LAYOUT_FLAT), folder: null };
+}
+
+/** Open a video folder (6-folder or flat) and resolve its script.md (and optional b-roll.md) file handles. */
+export async function openVideoFolder(dir) {
+  const { layout, paths, folder } = await inspectVideoFolder(dir);
+  const scriptPath = resolveFolderFilePath("script.md", paths);
+  const brollPath = resolveFolderFilePath("b-roll.md", paths);
+  const scriptHandle = await fileHandleAt(dir, scriptPath);
+  const brollHandle = await fileHandleAt(dir, brollPath);
+  return { layout, paths, folder, scriptPath, brollPath, scriptHandle, brollHandle };
+}
+
+const missing = (e) => e?.name === "NotFoundError";
+async function dirAt(dir, parts, create = false) {
+  let at = dir;
+  for (const p of parts) at = await at.getDirectoryHandle(p, { create });
+  return at;
+}
+async function fileHandleAt(dir, relPath) {
+  const parts = relPath.split("/");
+  try {
+    const at = await dirAt(dir, parts.slice(0, -1), false);
+    return await at.getFileHandle(parts.at(-1));
+  } catch (e) {
+    if (missing(e)) return null;
+    throw e;
+  }
+}
+async function existsAt(dir, relPath) {
+  return (await fileHandleAt(dir, relPath)) !== null;
+}
+async function putAt(dir, relPath, data) {
+  const parts = relPath.split("/");
+  const at = await dirAt(dir, parts.slice(0, -1), true);
+  const w = await (await at.getFileHandle(parts.at(-1), { create: true })).createWritable();
   await w.write(data);
   await w.close();
 }
 
-/** writeFolder(dir, files, { keep, saved }) → { written, kept, noLink? }: every file into the chosen folder under its name
- *  (a name with a slash goes in its sub-folder). A name in `keep` that is already there is left as it is. Then
- *  prompter-link.txt, made from the prompter.md that is in the folder now (kept or written) with the day `saved`;
- *  `noLink` when that text is too long for the prompter. */
+/** writeFolder(dir, files, { keep, saved }) → { written, kept, layout, noLink? }: every file into the chosen folder
+ *  under its resolved path (6-folder videos route into "05 Script and notes/"; flat folders stay at the root).
+ *  A name in `keep` that is already there is left as it is. Then prompter-link.txt, made from the prompter.md that
+ *  is in the folder now (kept or written) with the day `saved`; `noLink` when that text is too long for the prompter. */
 export async function writeFolder(dir, files, { keep = FOLDER_KEEP, saved = null } = {}) {
+  const { layout, paths } = await inspectVideoFolder(dir);
   const written = [], kept = [];
   for (const f of files) {
-    if (keep.includes(f.name) && await exists(dir, f.name)) { kept.push(f.name); continue; }
-    const parts = f.name.split("/");
-    let at = dir;
-    for (const p of parts.slice(0, -1)) at = await at.getDirectoryHandle(p, { create: true });
-    await put(at, parts.at(-1), f.text);
-    written.push(f.name);
+    const target = resolveFolderFilePath(f.name, paths);
+    if ((keep.includes(f.name) || keep.includes(target)) && await existsAt(dir, target)) { kept.push(target); continue; }
+    await putAt(dir, target, f.text);
+    written.push(target);
   }
   // Every file is written by now: a kept prompter.md that can't be read back only costs the link.
+  const prompterTarget = resolveFolderFilePath("prompter.md", paths);
+  const linkTarget = resolveFolderFilePath(LINK_NAME, paths);
   let prompter = null;
   try {
-    prompter = kept.includes("prompter.md")
-      ? await (await (await dir.getFileHandle("prompter.md")).getFile()).text()
-      : files.find((f) => f.name === "prompter.md")?.text;
+    if (kept.includes(prompterTarget)) {
+      const fh = await fileHandleAt(dir, prompterTarget);
+      prompter = fh ? await (await fh.getFile()).text() : null;
+    } else {
+      prompter = files.find((f) => f.name === "prompter.md")?.text ?? null;
+    }
   } catch { prompter = null; }
   const link = prompter == null ? null : await prompterLinkFile(prompter, saved);
-  if (!link) return { written, kept, noLink: true };
-  await put(dir, link.name, link.text);
-  written.push(link.name);
-  return { written, kept };
+  if (!link) return { written, kept, layout, noLink: true };
+  await putAt(dir, linkTarget, link.text);
+  written.push(linkTarget);
+  return { written, kept, layout };
 }

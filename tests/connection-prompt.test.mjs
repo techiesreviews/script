@@ -29,6 +29,15 @@ test("connection prompt: the Claude Code, Codex and JSON settings are well forme
   assert.deepEqual(json.mcpServers["script-editor"], { url: `${origin}/mcp`, headers: { Authorization: `Bearer ${token}` } });
 });
 
+test("connection prompt: the preview has its own entry, so it never replaces the live connection", () => {
+  const preview = "https://preview-script.techies.tools";
+  const text = new Function("location", "agent", `${src}\nreturn connectionPrompt();`)(new URL(preview), { agentKey: token });
+  assert.ok(text.includes(`claude mcp add --transport http script-editor-preview ${preview}/mcp `));
+  assert.ok(text.includes("[mcp_servers.script-editor-preview]"));
+  assert.deepEqual(Object.keys(JSON.parse(text.match(/^\s*(\{ "mcpServers".*\})$/m)[1]).mcpServers), ["script-editor-preview"]);
+  assert.doesNotMatch(text, /script-editor(?!-preview)/);
+});
+
 // The tab's side of the pairing (TOOLS-586): the functions are read from app.js and run with a stand-in store,
 // address bar and relay messages.
 const fn = (name) => app.match(new RegExp(`^function ${name}\\(.*\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, "m"))?.[0];

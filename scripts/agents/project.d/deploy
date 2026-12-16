@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# kit: deploy the live site (script.techies.tools and the workers.dev fallback)
+# kit: deploy the approved commit to the live site, only after Lex's go
 set -euo pipefail
 if [[ ${1-} == --help || ${1-} == -h ]]; then
-  printf 'Usage: kit deploy\nDeploy Worker "script-editor" with wrangler.jsonc to the live address https://script.techies.tools\n(approved by Lex on 2026-10-28) and the workers.dev fallback. Needs the Cloudflare login on this computer.\nIt starts with kit release-check (a clean tree, HEAD exactly origin/<branches.release>, here main), refuses files git ignores in public/, and never pushes to GitHub.\n'
+  printf 'Usage: kit deploy COMMIT\nDeploy the live Worker "script-editor" to https://script.techies.tools and the workers.dev fallback.\nRun it by hand and only after Lex says go. COMMIT is the full ID of the preview version Lex tried (docs/preview.md).\nIt starts with kit release-check (a clean tree, HEAD exactly origin/<branches.release>, here main), refuses when main\ndiffers from COMMIT, shows the live version to go back to, and uploads only what COMMIT holds. It never pushes to GitHub.\nNeeds the Cloudflare login on this computer.\n'
   exit 0
 fi
-[[ $# -eq 0 ]] || { echo "Usage: kit deploy (no arguments; see kit deploy --help)" >&2; echo "RESULT: fail deploy: usage"; exit 2; }
+[[ $# -eq 1 && $1 =~ ^[0-9a-f]{40}$ ]] || { echo "Usage: kit deploy COMMIT (the full ID Lex tried; see kit deploy --help)" >&2; echo "RESULT: fail deploy: usage"; exit 2; }
+tried=$1
 cd "${KIT_ROOT:-$(git rev-parse --show-toplevel)}"
 # Only a release goes live: nothing unsaved, HEAD exactly origin/main (kitchen 89/90).
 scripts/agents/kit release-check || { echo "RESULT: fail deploy: release-check (see the line above)"; exit 1; }
-# release-check skips files git ignores, but wrangler uploads all of public/: none may be there.
-ignored=$(git ls-files --others --ignored --exclude-standard -- public/)
-[[ -z $ignored ]] || { printf '%s\n' "$ignored"; echo "RESULT: fail deploy: ignored files in public/"; exit 1; }
-out=$(npx --yes wrangler@4 deploy 2>&1) || { printf '%s\n' "$out"; echo "RESULT: fail deploy"; exit 1; }
+git diff --exit-code --stat "$tried" HEAD -- || { echo "RESULT: fail deploy: main is not the commit Lex tried"; exit 1; }
+wrangler=(npx --yes wrangler@4.173.1)
+live=(--env "" --name script-editor)
+echo "Live now (keep its version ID: it is the way back):"
+"${wrangler[@]}" deployments status "${live[@]}" || { echo "RESULT: fail deploy: no live version to go back to"; exit 1; }
+# A clean copy of the commit, so a file git ignores can never be uploaded.
+copy=$(mktemp -d)
+trap 'rm -rf "$copy"' EXIT
+git archive "$tried" | tar -x -C "$copy"
+out=$(cd "$copy" && "${wrangler[@]}" deploy "${live[@]}" --message "$tried" 2>&1) || { printf '%s\n' "$out"; echo "RESULT: fail deploy"; exit 1; }
 printf '%s\n' "$out" | tail -6
 url=$(printf '%s\n' "$out" | grep -o 'https://[^ ]*workers.dev' | head -1)
-echo "RESULT: ok deploy https://script.techies.tools ${url}"
+echo "RESULT: ok deploy $tried https://script.techies.tools ${url}"

@@ -24,5 +24,26 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Relay"] },
     { "tag": "v2", "new_sqlite_classes": ["Room"] }
-  ]
+  ],
+  // The preview: its own Worker, so its own relay and rooms (the migrations above run there too). See docs/preview.md.
+  "env": {
+    "preview": {
+      "name": "script-editor-preview",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "preview-script.techies.tools", "custom_domain": true }],
+      "build": { "command": "node scripts/preview.mjs build" },
+      "assets": {
+        "directory": "./.wrangler/preview-assets",
+        "binding": "ASSETS",
+        "run_worker_first": ["/mcp", "/api/*"]
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "RELAY", "class_name": "Relay" },
+          { "name": "ROOM", "class_name": "Room" }
+        ]
+      }
+    }
+  }
 }

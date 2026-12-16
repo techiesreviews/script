@@ -60,6 +60,11 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **video folder** — the folder of one video; **Save to video folder** writes the script, prompter file, B-roll list and pictures there.
 - **take** — one recording attempt. It belongs to recording (the Prompter and Video Review lists), not to the editor; don't add it to the editor's screens.
 
+## The site itself
+
+- **preview** — https://preview-script.techies.tools, the newest tested version from `dev`, where Lex tries a change before it goes live (`docs/preview.md`). *Not:* staging, beta, test site.
+- **live** — https://script.techies.tools, changed only when Lex says go.
+
 ## Working together
 
 - **Share to edit** — the icon button that makes a link so others edit the script with you. *Not:* collaborate, invite.

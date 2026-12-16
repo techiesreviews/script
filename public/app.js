@@ -14,6 +14,7 @@ import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot
 import * as Aside from "./aside.js";
 import { createScriptKeys, createHandOver, createInUse } from "./script-keys.js";
 import { createHandleStore } from "./handle-store.js";
+import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf } from "./studio-helper.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -72,6 +73,7 @@ const esc = Doc.escHtml;
 const actName = (ask) => (ask.action === "ask" ? `“${ask.instruction.length > 26 ? ask.instruction.slice(0, 25) + "…" : ask.instruction}”` : Doc.ACTIONS[ask.action]?.name || ask.action);
 
 const LS = "script-editor:";
+const SITE = document.title.split(" · ").at(-1); // the address in the page's own title; the preview has its own
 const FILE_TYPES = [{ description: "Markdown script", accept: { "text/markdown": [".md", ".markdown"], "text/plain": [".txt"] } }];
 const SAMPLE = { url: "samples/demo-good-script.md", name: "demo-good-script.md" };
 const SAMPLE_BROLL = { url: "samples/demo-good-script-broll.md", name: "demo-good-script-broll.md" };
@@ -782,7 +784,7 @@ function renderTop() {
   renderAgent();
   if (!open) return;
   $("#fileName").textContent = state.name;
-  document.title = `${Doc.titleOf(state.doc) || state.name} · script.techies.tools`;
+  document.title = `${Doc.titleOf(state.doc) || state.name} · ${SITE}`;
   renderSaveState();
 }
 function renderSaveState() {
@@ -823,8 +825,10 @@ let lineSeq = 0;
 let askingToOpen = null;
 // Counts the scripts opened in this tab (loadText), so a wait can tell whether another script opened meanwhile.
 let opens = 0;
+let lastTypedAt = 0;
 const openedNow = () => opens;
 function changed() {
+  lastTypedAt = Date.now();
   if (replaced && Doc.serialize(state.doc) !== replaced.text) hideBanner();
   followMarks();
   together?.local();
@@ -2804,27 +2808,22 @@ function renderKept() {
 }
 // The agent's answer to an ask in a script kept aside: it lands there as in the open script, and goes to its file.
 function answerKept(s, ask, args) {
-  const checked = Doc.checkAnswer(ask, args, s.doc);
-  if (checked.error) return { error: checked.error };
-  let plan = null;
-  if (checked.answer.kind === "links") {
-    plan = Changes.planFor(s.doc, ask, checked.answer, { asks: s.asks });
-    if (plan && !plan.segments.length) return { error: Changes.noLinksError(plan.skipped) };
-  } else if (!Changes.fits(s.doc, ask, checked.answer)) return { error: STAYS_IN_PARAGRAPH };
-  const r = Aside.answer(s, ask, checked.answer, agentBy(), Date.now(), { undoLimit: UNDO_LIMIT });
+  const { answer, plan, error } = Changes.checkAgentAnswer(s.doc, ask, args, s.asks);
+  if (error) return { error };
+  const r = Aside.answer(s, ask, answer, agentBy(), Date.now(), { undoLimit: UNDO_LIMIT });
   saveKept(s);
   // Shots over a changed line get "Check", as when the person changes it (the B-roll part is here when it has shots).
   const flagged = r.landed && s.shots?.length && brollApi ? brollApi.touchKept(s.doc, s.shots) : [];
   if (flagged.length) s.flags = { ...s.flags, ...Object.fromEntries(flagged.map((id) => [id, true])) };
   renderKept();
-  if (!r.ok) return { error: "The text this ask was about has changed, so the ask was cancelled." };
+  if (!r.ok) return { error: Changes.ASK_TEXT_CHANGED };
   if (Aside.status(s) === "done") {
     const live = $("#asideLive"), say = `${agentBy().name} is done in ${s.name}.`;
     live.textContent = ""; // the same words again are read again
     setTimeout(() => { live.textContent = say; }, 100);
   }
-  if (checked.answer.kind === "links") return { result: Changes.answerResult("links", { linked: ask.answer.links.length, skipped: plan?.skipped || [] }) };
-  return { result: Changes.answerResult(checked.answer.kind, { cuesDropped: r.cuesDropped }) };
+  if (answer.kind === "links") return { result: Changes.answerResult("links", { linked: ask.answer.links.length, skipped: plan?.skipped || [] }) };
+  return { result: Changes.answerResult(answer.kind, { cuesDropped: r.cuesDropped }) };
 }
 // A script kept aside goes to its own file (auto-save rules, saving.saveLeft), one write after the other. Its draft,
 // under its own key (TOOLS-361), keeps its open asks, the agent's marked changes and its "Check" flags, before and
@@ -2954,7 +2953,7 @@ async function openOne(handle, was) {
     const file = await handle.getFile();
     const text = await file.text();
     const browser = await isInBrowser(handle);
-    if (!browser) await scriptKeys.forFile(handle); // its own key for its draft and B-roll (TOOLS-361)
+    if (!browser && !isHelperHandle(handle)) await scriptKeys.forFile(handle); // its own key for its draft and B-roll (TOOLS-361)
     // It opens as it is in memory, unless its file holds other words now (another tab or program wrote it): then it is
     // read from the file like any other, and its draft has the agent's change (TOOLS-358).
     const asIs = kept && (await sameWords(text, kept.savedText));
@@ -3037,15 +3036,34 @@ $("#fileInput").addEventListener("change", async (e) => {
   catch { openProblem(file.name); }
 });
 
+function helperSaveExtras() {
+  const doc = state.doc ? Doc.cloneDoc(slash.open ? Doc.withoutCommand(state.doc, slash) : state.doc) : null;
+  const brollMd = brollStatus() === "ok" ? brollApi?.exports?.()?.[0]?.text ?? null : null;
+  return { doc, brollMd };
+}
+const studioHelper = createStudioHelper({
+  getState: () => ({ doc: state.doc, handle: state.handle, guest: state.guest, hasRoomLink: !!roomLink }),
+  isDirty,
+  isActivelyTyping: () => Date.now() - lastTypedAt < 2000,
+  loadScript: (text, { handle, name, modified, fresh }) => {
+    loadText(text, { name, handle, modified, fresh, browser: false });
+  },
+  showSwitchBanner: (video, proceed) => {
+    const title = video?.title || video?.name || video?.id || "selected video";
+    showBanner(`Unsaved edits in ${state.name}`, [[`Open ${title}`, () => { hideBanner(); proceed(); }], ["Stay here", hideBanner]]);
+  },
+  exportPrompter: (doc) => Doc.exportPrompter(doc),
+});
+
 // Saving lives in saving.js (TOOLS-308): it gets the file system, local storage and the clock, and writes the save
 // fields of `state`; what the person sees follows through `on`.
 const saving = createSaving({
   script: state,
   editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), dirty: () => isDirty(), paused: () => !!commandNow() },
   files: {
-    write: (handle, text) => writeHandle(handle, text),
+    write: (handle, text) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, helperSaveExtras()) : writeHandle(handle, text)),
     file: (handle) => handle.getFile(),
-    permitted: (handle, ask) => permitted(handle, ask),
+    permitted: (handle, ask) => (isHelperHandle(handle) ? true : permitted(handle, ask)),
     get pickSave() { return "showSaveFilePicker" in window ? (name) => window.showSaveFilePicker({ suggestedName: name, types: FILE_TYPES }) : null; },
     download: (text, name) => download(text, name, "text/markdown"),
     held: (name, fn) => copies.saving(name, fn),
@@ -3053,7 +3071,10 @@ const saving = createSaving({
   // Scripts saved in the browser (step J), named after their title.
   browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(from)), create: (name, text) => createBrowserScript(name, text) } : null,
   drafts: store,
-  keys: { of: (handle, name) => scriptKeys.keyOf(handle, name), adopt: (handle) => scriptKeys.adopt(handle) },
+  keys: {
+    of: (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name)),
+    adopt: (handle) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.adopt(handle)),
+  },
   clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id) },
   on: {
     status: () => renderSaveState(),
@@ -3263,6 +3284,7 @@ let lastHandle = null;
 async function sameFile(a, b) {
   if (!a || !b) return false;
   if (a === b) return true;
+  if (a.helper || b.helper) return Boolean(a.helper && b.helper && a.videoId === b.videoId && a.role === b.role);
   try { return await a.isSameEntry(b); } catch { return false; }
 }
 async function recentScripts({ strict = false } = {}) {
@@ -3308,8 +3330,8 @@ function updateRecent(change) {
   recentQueue = operation.catch(() => {}); // A failed turn must not block the next one.
   return operation;
 }
-const remember = (handle, browser = false) => updateRecent(async (list) => [{ handle, name: handle.name, at: Date.now(), ...(browser ? { browser: true } : {}) }, ...(await without(list, handle))].slice(0, RECENT_MAX));
-const forget = (handle) => updateRecent((list) => without(list, handle));
+const remember = (handle, browser = false) => (handle?.helper ? Promise.resolve() : updateRecent(async (list) => [{ handle, name: handle.name, at: Date.now(), ...(browser ? { browser: true } : {}) }, ...(await without(list, handle))].slice(0, RECENT_MAX)));
+const forget = (handle) => (handle?.helper ? Promise.resolve() : updateRecent((list) => without(list, handle)));
 
 /* ---------- Scripts saved in the browser (step J, Lex 2026-10-29) ---------- */
 // Every new script is saved in the browser's private file system at once ("always in the browser first"); its
@@ -3333,7 +3355,7 @@ async function browserScripts() {
   try { return await copies.list(); } catch { return []; } // storage off: none
 }
 async function isInBrowser(handle) {
-  if (!browserSaving || !handle) return false;
+  if (!browserSaving || !handle || isHelperHandle(handle)) return false;
   try { return !!(await (await scriptsDir()).resolve(handle)); } catch { return false; }
 }
 // Each script's own key for its draft, its B-roll link and list, and its "Check" flags (TOOLS-361, script-keys.js): a
@@ -3353,7 +3375,7 @@ const scriptKeys = createScriptKeys({
   live: () => [state.handle, ...asides.map((s) => s.handle)],
   inUse: filesInUse,
 });
-const scriptKey = () => scriptKeys.keyOf(state.handle, state.name);
+const scriptKey = () => (isHelperHandle(state.handle) ? helperKeyOf(state.handle) : scriptKeys.keyOf(state.handle, state.name));
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
 // each gets a copy of the B-roll link and list, the newest the draft, and the name lets go of them, unless a script in
 // the browser has that name (then they are its own; only the files on the list at the move get a copy). The demo
@@ -4073,7 +4095,6 @@ slashMenu.addEventListener("pointerdown", (e) => e.preventDefault());
 slashMenu.addEventListener("click", (e) => { const it = e.target.closest("[data-part]"); if (it) pickSlash(it.dataset.part); });
 
 /* ---------- Your own agent over MCP (live relay) ---------- */
-const STAYS_IN_PARAGRAPH = "This text would turn the asked paragraph into another kind of line (a heading, a list, a note). Send text that stays in the paragraph, with no new paragraphs.";
 const RETAKE_AFTER_MS = 2 * 60 * 1000;
 const BROLL_GONE = "The editor could not load its B-roll part. Ask the person to reload the page.";
 const SCRIPT_MOVED = "The person opened another script meanwhile, so nothing changed. Call get_script and send it again if it still fits.";
@@ -4102,17 +4123,19 @@ const agentBy = () => ({ id: `agent:${agent.info?.name || "agent"}`, name: agent
 // Written for any MCP client: the plain facts first, then the usual ways to add a server, so the agent picks its own.
 function connectionPrompt() {
   const url = `${location.origin}/mcp`, auth = `Bearer ${agent.agentKey}`;
+  // The preview is its own entry, so connecting it never replaces the live one.
+  const name = location.origin.startsWith("https://preview-") ? "script-editor-preview" : "script-editor";
   return `Connect to my script editor as an MCP server and answer my asks.
 Server: ${url} (Streamable HTTP)
 Header: Authorization: ${auth}
-1. Add this server as "script-editor" in your own MCP settings, the way your app does it. If a script-editor entry is already there, replace it: the token changes after Disconnect MCP. For example:
-   - Claude Code: claude mcp add --transport http script-editor ${url} --header "Authorization: ${auth}"
+1. Add this server as "${name}" in your own MCP settings, the way your app does it. If a ${name} entry is already there, replace it: the token changes after Disconnect MCP. For example:
+   - Claude Code: claude mcp add --transport http ${name} ${url} --header "Authorization: ${auth}"
    - Codex (~/.codex/config.toml):
-     [mcp_servers.script-editor]
+     [mcp_servers.${name}]
      url = "${url}"
      http_headers = { Authorization = "${auth}" }
    - Most other apps (JSON settings; use your app's key names):
-     { "mcpServers": { "script-editor": { "url": "${url}", "headers": { "Authorization": "${auth}" } } } }
+     { "mcpServers": { "${name}": { "url": "${url}", "headers": { "Authorization": "${auth}" } } } }
    If you can't change your settings yourself, tell me exactly what to paste where.
 2. Reload MCP servers, then use the watch_script prompt (or call wait_for_asks in a loop and answer each ask with answer_ask, answer_broll or sketch_shot, as the ask calls for).
 Keep the token private. It works until I press Disconnect MCP or the editor goes unused for 60 days.`;
@@ -4315,20 +4338,17 @@ function handleCall(call, ws = agent.ws) {
     }
     if (tool === "answer_ask") {
       const ask = state.asks.find((a) => a.id === args.askId);
-      const checked = Doc.checkAnswer(ask, args, state.doc);
-      if (checked.error) return send({ error: checked.error });
-      if (checked.answer.kind === "links") {
-        // Links (step G): the quotes that can't be linked are skipped and listed back; with none left, nothing changes.
-        const plan = Changes.planFor(state.doc, ask, checked.answer, { asks: state.asks });
-        if (plan && !plan.segments.length) return send({ error: Changes.noLinksError(plan.skipped) });
-        if (!receiveAnswer(ask.id, { ...checked.answer, by: agentBy() })) return send({ error: !plan || ask.status === "cancelled" ? "The text this ask was about has changed, so the ask was cancelled." : Changes.noLinksError(plan.skipped) });
+      const { answer, plan, error } = Changes.checkAgentAnswer(state.doc, ask, args, state.asks);
+      if (error) return send({ error });
+      if (!receiveAnswer(ask.id, { ...answer, by: agentBy() })) {
+        return send({ error: !plan || ask.status === "cancelled" ? Changes.ASK_TEXT_CHANGED : Changes.noLinksError(plan.skipped) });
+      }
+      if (answer.kind === "links") {
         return send({ result: Changes.answerResult("links", { linked: ask.answer.links.length, skipped: plan.skipped }) });
       }
-      if (!Changes.fits(state.doc, ask, checked.answer)) return send({ error: STAYS_IN_PARAGRAPH });
-      if (!receiveAnswer(ask.id, { ...checked.answer, by: agentBy() })) return send({ error: "The text this ask was about has changed, so the ask was cancelled." });
       const cuesDropped = cueDrops.get(ask.id) || 0;
       cueDrops.delete(ask.id);
-      return send({ result: Changes.answerResult(checked.answer.kind, { cuesDropped }) });
+      return send({ result: Changes.answerResult(answer.kind, { cuesDropped }) });
     }
     send({ error: `Unknown tool: ${tool}` });
   } catch (e) {
@@ -4913,3 +4933,5 @@ function openNewLink() {
 }
 openNewLink();
 addEventListener("hashchange", openNewLink);
+document.addEventListener("techies:helperready", (e) => { studioHelper.onHelperReady(e.detail).catch(() => {}); });
+document.addEventListener("techies:videoselect", (e) => { studioHelper.onVideoSelect(e.detail).catch(() => {}); });
