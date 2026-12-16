@@ -41,8 +41,8 @@ test("headers: a strict Content-Security-Policy that allows only what the editor
   assert.deepEqual(csp["style-src"], ["'self'"]);
   // Agent and guest pictures are data: addresses; a big one is read back with fetch(data:) to make it lighter.
   assert.deepEqual(csp["img-src"], ["'self'", "data:"]);
-  // Its own API, the live relay (wss on the live address, for browsers where 'self' does not cover wss) and data: pictures.
-  assert.deepEqual(csp["connect-src"], ["'self'", "wss://script.techies.tools", "data:"]);
+  // Its own API, the live relay (wss on the live address, for browsers where 'self' does not cover wss), the optional local Studio Helper, and data: pictures.
+  assert.deepEqual(csp["connect-src"], ["'self'", "wss://script.techies.tools", "http://127.0.0.1:47830", "data:"]);
   for (const name of ["object-src", "base-uri", "frame-ancestors", "frame-src", "worker-src", "manifest-src"]) {
     assert.deepEqual(csp[name], ["'none'"], name);
   }

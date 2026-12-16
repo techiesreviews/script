@@ -51,7 +51,7 @@ test("preview: the page says Preview and its version in the top bar, and never n
 test("preview: stays out of search engines, talks only to itself, keeps the live security headers", () => {
   const out = previewHeaders(headers);
   assert.match(out, /^\/\*\n {2}X-Robots-Tag: noindex$/m);
-  assert.match(out, /connect-src 'self' wss:\/\/preview-script\.techies\.tools data:;/);
+  assert.match(out, /connect-src 'self' wss:\/\/preview-script\.techies\.tools http:\/\/127\.0\.0\.1:47830 data:;/);
   assert.doesNotMatch(out, LIVE);
   const undo = out.replace("  X-Robots-Tag: noindex\n", "").replace("wss://preview-script.", "wss://script.");
   assert.equal(undo, headers);

@@ -1,0 +1,306 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parse, serialize, exportPrompter } from "../public/doc.js";
+import * as B from "../public/broll.js";
+import { videoFolder, writeFolder, openVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
+import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT, resolvePaths } from "../public/suite/video-folder.js";
+import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+const SCRIPT = read("../public/samples/demo-good-script.md");
+const LIST = read("../public/samples/demo-good-script-broll.md");
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function buildSample(over = {}) {
+  const doc = parse(SCRIPT);
+  const { shots, sketches } = B.parseBroll(LIST);
+  B.matchShots(doc, shots);
+  return {
+    doc,
+    scriptText: serialize(doc),
+    shots: B.scriptOrder(doc, shots),
+    sketches: { ...sketches, [shots[0].id]: PNG },
+    title: "Demo video",
+    date: new Date(2026, 11, 16, 10, 0),
+    linked: true,
+    broll: B,
+    ...over,
+  };
+}
+
+// Full FileSystemDirectoryHandle stub supporting .values(), nested dirs, and files.
+function fakeTree({ dirs = [], files: start = {}, name = "EP01" } = {}) {
+  const files = new Map(Object.entries(start));
+  const dirSet = new Set(dirs);
+  for (const p of files.keys()) {
+    const parts = p.split("/");
+    for (let i = 1; i < parts.length; i++) dirSet.add(parts.slice(0, i).join("/"));
+  }
+  const makeFileHandle = (fullPath) => ({
+    kind: "file",
+    name: fullPath.split("/").at(-1),
+    async getFile() {
+      const d = files.get(fullPath);
+      return {
+        size: typeof d === "string" ? d.length : d.byteLength,
+        lastModified: 1700000000000,
+        async text() { return typeof d === "string" ? d : new TextDecoder().decode(d); },
+        async arrayBuffer() { return typeof d === "string" ? new TextEncoder().encode(d).buffer : d.buffer; },
+      };
+    },
+    async createWritable() {
+      let data;
+      return {
+        async write(d) { data = d; },
+        async close() { files.set(fullPath, data); },
+      };
+    },
+  });
+  const makeDirHandle = (prefix) => ({
+    kind: "directory",
+    name: prefix ? prefix.replace(/\/$/, "").split("/").at(-1) : name,
+    async *values() {
+      const seen = new Set();
+      for (const d of dirSet) {
+        if (!d.startsWith(prefix)) continue;
+        const rest = d.slice(prefix.length);
+        const seg = rest.split("/")[0];
+        if (seg && !seen.has(`d:${seg}`)) {
+          seen.add(`d:${seg}`);
+          yield makeDirHandle(`${prefix}${seg}/`);
+        }
+      }
+      for (const f of files.keys()) {
+        if (!f.startsWith(prefix)) continue;
+        const rest = f.slice(prefix.length);
+        if (!rest.includes("/") && !seen.has(`f:${rest}`)) {
+          seen.add(`f:${rest}`);
+          yield makeFileHandle(f);
+        }
+      }
+    },
+    async getFileHandle(fname, { create = false } = {}) {
+      const fullPath = `${prefix}${fname}`;
+      if (!files.has(fullPath) && !create) {
+        throw Object.assign(new Error(`Not found: ${fullPath}`), { name: "NotFoundError" });
+      }
+      return makeFileHandle(fullPath);
+    },
+    async getDirectoryHandle(dname, { create = false } = {}) {
+      const fullDir = `${prefix}${dname}`;
+      if (!dirSet.has(fullDir)) {
+        if (!create) throw Object.assign(new Error(`Not found: ${fullDir}`), { name: "NotFoundError" });
+        dirSet.add(fullDir);
+      }
+      return makeDirHandle(`${fullDir}/`);
+    },
+  });
+  return { dir: makeDirHandle(""), files, dirs: dirSet };
+}
+
+test("6-folder routing: writeFolder routes all script, cue, B-roll, link and picture files into 05 Script and notes/", async () => {
+  const sample = buildSample();
+  const pack = videoFolder(sample);
+  const { dir, files } = fakeTree({
+    dirs: ["01 Final", "02 Publishing", "03 Thumbnails", "04 Edit project", "05 Script and notes", "06 Source recordings"],
+  });
+
+  const out = await writeFolder(dir, pack.files, { saved: "2026-12-16" });
+  assert.equal(out.layout, LAYOUT_SIX);
+  assert.deepEqual(out.kept, []);
+  for (const rel of [
+    "05 Script and notes/script.md",
+    "05 Script and notes/prompter.md",
+    "05 Script and notes/recording-notes.md",
+    "05 Script and notes/b-roll.md",
+    "05 Script and notes/b-roll.json",
+    "05 Script and notes/prompter-link.txt",
+    "05 Script and notes/save-receipt.md",
+  ]) {
+    assert.ok(files.has(rel), `expected ${rel} to be written`);
+    assert.ok(out.written.includes(rel), `expected written[] to include ${rel}`);
+  }
+  const picPath = [...files.keys()].find((k) => k.startsWith("05 Script and notes/pictures/") && k.endsWith(".png"));
+  assert.ok(picPath, "picture written under 05 Script and notes/pictures/");
+  assert.ok(!files.has("script.md"), "root script.md is not created in 6-folder layout");
+  assert.equal(files.get("05 Script and notes/script.md"), sample.scriptText);
+});
+
+test("6-folder routing: existing 05 Script and notes/prompter.md is kept and used for prompter-link.txt", async () => {
+  const sample = buildSample();
+  const pack = videoFolder(sample);
+  const customCues = "# Custom Cues\n\n### **1 · Hook · 0:10**\n\nKeep this custom cue line intact.\n";
+  const { dir, files } = fakeTree({
+    dirs: ["01 Final", "05 Script and notes"],
+    files: { "05 Script and notes/prompter.md": customCues },
+  });
+
+  const out = await writeFolder(dir, pack.files, { saved: "2026-12-16" });
+  assert.equal(out.layout, LAYOUT_SIX);
+  assert.deepEqual(out.kept, ["05 Script and notes/prompter.md"]);
+  assert.equal(files.get("05 Script and notes/prompter.md"), customCues);
+  assert.ok(files.has("05 Script and notes/prompter-link.txt"));
+  assert.match(files.get("05 Script and notes/prompter-link.txt"), /^https:\/\/prompter\.techies\.tools\/#s=/);
+});
+
+test("6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05 Script and notes/ and flat root", async () => {
+  const six = fakeTree({
+    dirs: ["01 Final", "05 Script and notes"],
+    files: {
+      "05 Script and notes/script.md": "# Six folder script\n",
+      "05 Script and notes/b-roll.md": "# B-roll\n",
+    },
+  });
+  const sixRes = await openVideoFolder(six.dir);
+  assert.equal(sixRes.layout, LAYOUT_SIX);
+  assert.equal(sixRes.scriptPath, "05 Script and notes/script.md");
+  assert.equal(await (await sixRes.scriptHandle.getFile()).text(), "# Six folder script\n");
+  assert.equal(await (await sixRes.brollHandle.getFile()).text(), "# B-roll\n");
+
+  const flat = fakeTree({
+    files: { "script.md": "# Flat folder script\n" },
+  });
+  const flatRes = await openVideoFolder(flat.dir);
+  assert.equal(flatRes.layout, LAYOUT_FLAT);
+  assert.equal(flatRes.scriptPath, "script.md");
+  assert.equal(await (await flatRes.scriptHandle.getFile()).text(), "# Flat folder script\n");
+  assert.equal(flatRes.brollHandle, null);
+});
+
+test("flat backward compatibility: writeFolder keeps flat folders writing at root", async () => {
+  const sample = buildSample();
+  const pack = videoFolder(sample);
+  const { dir, files } = fakeTree({ files: { "notes.txt": "flat" } });
+
+  const out = await writeFolder(dir, pack.files, { saved: "2026-12-16" });
+  assert.equal(out.layout, LAYOUT_FLAT);
+  assert.ok(files.has("script.md"));
+  assert.ok(files.has("prompter.md"));
+  assert.ok(files.has("b-roll.md"));
+  assert.ok(files.has("prompter-link.txt"));
+  assert.ok([...files.keys()].some((k) => k.startsWith("pictures/")));
+  assert.ok(!files.has("05 Script and notes/script.md"));
+});
+
+test("resolveFolderFilePath maps known roles, pictures, and receipt cleanly", () => {
+  const six = resolvePaths(LAYOUT_SIX);
+  assert.equal(resolveFolderFilePath("script.md", six), "05 Script and notes/script.md");
+  assert.equal(resolveFolderFilePath("pictures/B1.png", six), "05 Script and notes/pictures/B1.png");
+  assert.equal(resolveFolderFilePath("save-receipt.md", six), "05 Script and notes/save-receipt.md");
+
+  const flat = resolvePaths(LAYOUT_FLAT);
+  assert.equal(resolveFolderFilePath("script.md", flat), "script.md");
+  assert.equal(resolveFolderFilePath("pictures/B1.png", flat), "pictures/B1.png");
+  assert.equal(resolveFolderFilePath("save-receipt.md", flat), "save-receipt.md");
+});
+
+test("studio helper: loads script on helperready, avoids clobbering active typing or unsaved edits, and auto-saves roles", async () => {
+  const roleStore = new Map([
+    ["vid-1:script", "# Video One\n\nOpening line.\n"],
+    ["vid-2:script", "# Video Two\n\nSecond script.\n"],
+  ]);
+  const writes = [];
+  const fakeClient = {
+    async readRole(id, role) {
+      const k = `${id}:${role}`;
+      if (!roleStore.has(k)) return null;
+      return { id, role, text: roleStore.get(k) };
+    },
+    async writeRole(id, role, content) {
+      roleStore.set(`${id}:${role}`, content);
+      writes.push({ id, role, content });
+      return { ok: true, id, role };
+    },
+  };
+
+  let curState = { doc: null, handle: null, guest: false, hasRoomLink: false };
+  let dirty = false;
+  let typing = false;
+  const loaded = [];
+  const banners = [];
+
+  const helper = createStudioHelper({
+    client: fakeClient,
+    getState: () => curState,
+    isDirty: () => dirty,
+    isActivelyTyping: () => typing,
+    loadScript: (text, opts) => {
+      loaded.push({ text, ...opts });
+      curState = { doc: parse(text), handle: opts.handle, guest: false, hasRoomLink: false };
+    },
+    showSwitchBanner: (video, proceed) => banners.push({ video, proceed }),
+    exportPrompter: (doc) => exportPrompter(doc),
+  });
+
+  // 1. Initial helperready loads active video script.
+  const r1 = await helper.onHelperReady({ videos: [{ id: "vid-1", title: "Video One" }, { id: "vid-2", title: "Video Two" }], activeId: "vid-1" });
+  assert.equal(r1.action, "loaded");
+  assert.equal(loaded.length, 1);
+  assert.ok(isHelperHandle(curState.handle));
+  assert.equal(helperKeyOf(curState.handle), "helper:vid-1:script");
+  assert.ok(sameHelperHandle(curState.handle, helper.makeHandle("vid-1")));
+
+  // 2. Repeated helperready (e.g. from file-changed poll after autosave) does NOT reload/clobber.
+  const r2 = await helper.onHelperReady({ videos: [{ id: "vid-1", title: "Video One" }], activeId: "vid-1" });
+  assert.equal(r2.action, "skip");
+  assert.equal(r2.reason, "same-video");
+  assert.equal(loaded.length, 1);
+
+  // 3. Auto-save writes script + prompter (when absent) + brollMd.
+  const edited = "# Video One\n\nUpdated opening line.\n";
+  await helper.writeHandle(curState.handle, edited, { doc: parse(edited), brollMd: "# B-roll\n" });
+  assert.equal(roleStore.get("vid-1:script"), edited);
+  assert.ok(roleStore.get("vid-1:prompter").includes("Updated opening line."));
+  assert.equal(roleStore.get("vid-1:brollMd"), "# B-roll\n");
+
+  // 4. Hand-edited prompter.md is preserved on subsequent script auto-saves.
+  roleStore.set("vid-1:prompter", "Hand-edited cues by Lex");
+  const edited2 = "# Video One\n\nSecond edit.\n";
+  await helper.writeHandle(curState.handle, edited2, { doc: parse(edited2) });
+  assert.equal(roleStore.get("vid-1:script"), edited2);
+  assert.equal(roleStore.get("vid-1:prompter"), "Hand-edited cues by Lex");
+
+  // 5. Active typing during videoselect prompts instead of clobbering.
+  typing = true;
+  const r3 = await helper.onVideoSelect({ id: "vid-2", video: { id: "vid-2", title: "Video Two" } });
+  assert.equal(r3.action, "prompted");
+  assert.equal(banners.length, 1);
+  assert.equal(curState.handle.videoId, "vid-1");
+
+  // 6. Confirming the banner proceeds cleanly to vid-2.
+  typing = false;
+  await banners[0].proceed();
+  assert.equal(curState.handle.videoId, "vid-2");
+  assert.equal(loaded.at(-1).text, "# Video Two\n\nSecond script.\n");
+
+  // 7. Unsaved local non-helper script is never clobbered on helperready.
+  curState = { doc: parse("# Local unsaved\n"), handle: null, guest: false, hasRoomLink: false };
+  dirty = true;
+  const r4 = await helper.onHelperReady({ videos: [{ id: "vid-1", title: "Video One" }], activeId: "vid-1" });
+  assert.equal(r4.action, "skip");
+  assert.equal(r4.reason, "editor-busy");
+});
+
+test("studio helper fallback: offline helper probe fails silently and read errors do not throw", async () => {
+  const offlineClient = createHelperClient({
+    fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
+    probeTimeoutMs: 50,
+  });
+  const probed = await offlineClient.probe();
+  assert.deepEqual(probed, { ok: false });
+
+  const helper = createStudioHelper({
+    client: offlineClient,
+    getState: () => ({ doc: null, handle: null, guest: false, hasRoomLink: false }),
+    isDirty: () => false,
+    loadScript: () => { throw new Error("should not load when offline"); },
+  });
+  const res = await helper.onHelperReady({ videos: [{ id: "vid-1" }], activeId: "vid-1" });
+  assert.equal(res.action, "error");
+});
+
+test("index.html enables optional Studio Helper on techies-suite element", () => {
+  const html = read("../public/index.html");
+  assert.match(html, /<techies-suite\b[^>]*\bapp="script"[^>]*\bplacement="header"[^>]*\benable-helper\b[^>]*><\/techies-suite>/);
+});
