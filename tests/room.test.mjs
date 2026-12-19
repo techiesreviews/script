@@ -928,6 +928,26 @@ test("together: typed letters that match the deleted text still count as typing 
   assert.ok(!g.c.undoMine());
 });
 
+// The guest's delete across paragraphs waits behind its own typing in flight while the host types in the last paragraph.
+for (const [what, more, left] of [
+  ["waits", "", "First Also line here."],
+  ["waits and the guest types on", "so ", "First Also so line here."],
+]) test(`together: a delete across paragraphs that ${what} keeps what the host types after it meanwhile`, async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  g.a.blocks[0].text = "First line hereX.";
+  g.c.local();
+  assert.ok(g.c.pending, "the typing is in flight");
+  replaceAcross(g, ["p1", 6], ["p4", 5]);
+  if (more) { g.a.blocks[0].text = `First ${more}line here.`; g.a.at = { blockId: "p1", offset: 6 + more.length }; g.c.local(); }
+  ha.blocks[3].text = "Last Also line here.";
+  host.local();
+  await settle(60);
+  assert.equal(g.a.text(), ha.text(), "both tabs show the same");
+  assert.equal(ha.blocks.length, 1);
+  assert.equal(ha.blocks[0].text, left);
+});
+
 test("together: Undo of a delete across paragraphs hands back the step it took, with what the tab kept on it", async () => {
   const { guest } = await session(four());
   const g = await guest("Ana");
