@@ -552,6 +552,8 @@
 ✔ together: a delete across paragraphs that waits keeps what the host types after it meanwhile
 ✔ together: a delete across paragraphs that waits and the guest types on keeps what the host types after it meanwhile
 ✔ together: Undo of a delete across paragraphs hands back the step it took, with what the tab kept on it
+✔ together: the step keeps its shots when someone else presses Enter and types in another paragraph first
+✔ together: a delete across paragraphs behind a refused batch still reaches the host
 ✔ together: Undo of a delete across paragraphs keeps what others typed around it
 ✔ together: an Enter by someone else before the joint moves the Undo along
 ✔ together: a change by someone else inside what I typed over it ends that Undo step
@@ -818,9 +820,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 816
+ℹ tests 818
 ℹ suites 0
-ℹ pass 816
+ℹ pass 818
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
