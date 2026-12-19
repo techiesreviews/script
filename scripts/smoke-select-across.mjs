@@ -908,8 +908,8 @@ for (const width of [1280, 390]) {
       results.push(`${width}px list linked again: met — after a span delete moved B2 ("Moved here"), the demo's list was linked through the file field and Undo put the words back: B2 shows on its paragraph with no "Moved here"`);
     }
 
-    // 19. In a shared script the selection stays inside one paragraph, as before (Lex, 2026-11-26, TOOLS-477): one
-    // Undo there could not take back an edit across paragraphs. Host and guest alike.
+    // 19. In a shared script a selection across paragraphs works too, and one Undo takes the edit back for the one who
+    // made it (TOOLS-478). Guest and host alike.
     {
       await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } }); true`);
       // A span drawn before the room starts (Share pressed with no pointer press, as from the keyboard) ends there: the
@@ -932,24 +932,37 @@ for (const width of [1280, 390]) {
         await guest.eval(`document.querySelector("#joinName").value = "Guest"; true`);
         await guest.click("#joinForm button");
         await guest.until(`document.querySelector("#script").textContent.includes(${JSON.stringify(P3)})`, "the guest's script", 12000);
-        // Each Delete takes only words of the first paragraph (the guest's from "deadline" on), so the host finds that
-        // paragraph by its start and starts at an earlier word of it.
-        for (const [who, tab, word] of [["guest", guest, "deadline"], ["host", page, "blank"]]) {
+        // The shots reach a guest after the words, and their frames move the text.
+        const frames = await page.eval(`document.querySelectorAll(".shot-frame").length`);
+        await guest.until(`document.querySelectorAll(".shot-frame").length === ${frames}`, "the guest's shot frames", 12000);
+        // A guest's edit of covered words flags the shot "Check" on the host, and Undo leaves that flag, as for any
+        // edit by someone else: only the places are compared then. The host's own Undo puts the flags back too.
+        const shotsOf = (who) => `JSON.stringify(window.__scriptEditor.broll()${who === "guest" ? ".map(({ check, ...s }) => s)" : ""})`;
+        for (const [who, tab, other] of [["guest", guest, page], ["host", page, guest]]) {
           await tab.send("Page.bringToFront");
-          await drag(tab, ["A blank page.", word], [P3, "Today:"]);
+          const before = await md(page), shotsBefore = await page.eval(shotsOf(who));
+          await drag(tab, ["A blank page.", "blank"], [P3, "Today:"]);
           const s = await spanState(tab);
-          assert.ok(!s.on && s.ranges === 0, `${who}: no selection across paragraphs in a shared script: ${JSON.stringify(s)}`);
+          assert.ok(s.on && s.ranges === 3, `${who}: a span over three paragraphs is drawn in a shared script: ${JSON.stringify(s)}`);
           await tab.key("Delete", "Delete", 46);
-          await sleep(200);
-          const text = await md(tab);
-          assert.ok(text.includes(P2) && text.includes(P3), `${who}: Delete leaves the other paragraphs`);
-          assert.deepEqual(tab.log, [], `${who}: no browser errors`);
+          for (const t of [tab, other]) await t.until(`!window.__scriptEditor.markdown().includes(${JSON.stringify(P2)}) && !window.__scriptEditor.markdown().includes(${JSON.stringify(P3)})`, `${who}: Delete takes the selection out in both tabs`);
+          assert.ok(!(await spanState(tab)).on, `${who}: the span ends with the edit`);
+          // Undo by the other person does not touch it.
+          await other.send("Page.bringToFront");
+          await undo(other);
+          await sleep(300);
+          assert.ok(!(await md(page)).includes(P2), `${who}: the other person's Undo leaves this edit alone`);
+          await tab.send("Page.bringToFront");
+          await undo(tab);
+          for (const t of [tab, other]) await t.until(`window.__scriptEditor.markdown() === ${JSON.stringify(before)}`, `${who}: one Undo puts every paragraph back in both tabs`);
+          await page.until(`${shotsOf(who)} === ${JSON.stringify(shotsBefore)}`, `${who}: the shots are back where they were`);
+          for (const t of [tab, other]) assert.deepEqual(t.log, [], `${who}: no browser errors`);
         }
-        results.push(`${width}px shared script: met — a span from before sharing ends; guest and host drags stay inside one paragraph; Delete leaves the other paragraphs`);
+        results.push(`${width}px shared script: met — a span from before sharing ends; guest and host each delete across three paragraphs, the other person's Undo leaves it alone, and one own Undo puts words and shots back in both tabs`);
       } finally {
         await guest.close();
       }
-      // Once sharing stops, the host selects across paragraphs again.
+      // Once sharing stops, the host still selects across paragraphs.
       await page.send("Page.bringToFront");
       await page.eval(`document.querySelector("#stopShare").click(); true`);
       await page.until(`document.querySelector("#stopShare").hidden`, "sharing stopped");
@@ -957,7 +970,7 @@ for (const width of [1280, 390]) {
       const back = await spanState(page);
       assert.ok(back.on && back.ranges === 2,`host: after sharing stops the span is drawn again: ${JSON.stringify(back)}`);
       await page.key("Escape", "Escape", 27);
-      results.push(`${width}px after sharing: met — once sharing stops, a drag selects across paragraphs again`);
+      results.push(`${width}px after sharing: met — once sharing stops, a drag still selects across paragraphs`);
     }
 
   } catch (error) {

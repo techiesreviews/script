@@ -505,8 +505,10 @@ export function createTogether(app, { loadRoom = importRoom } = {}) {
       const s = app.selection();
       if (s) room.caret({ blockId: s.id, offset: s.focus, selEnd: s.anchor });
     },
-    /** Ctrl/Cmd+Z in a room undoes only your own changes. */
-    undo() { return room?.undoMine() ?? false; },
+    /** Ctrl/Cmd+Z in a room undoes only your own changes. Returns the step it took back, or null. */
+    undo() { return room?.undoMine() ?? null; },
+    /** Your newest step in the room, for what the app keeps with it (the B-roll shots a step moved). */
+    lastStep() { return room?.mine.at(-1) ?? null; },
     /** Redraw the carets (people's and the agent's) after the script re-rendered or the asks changed. */
     redraw() { carets.set(caretList()); if (room) renderPeople(); },
     /** May I Keep, Undo or cancel this ask? */

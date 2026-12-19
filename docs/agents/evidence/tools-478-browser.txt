@@ -1,0 +1,67 @@
+# One Undo for an edit across paragraphs in a shared script (TOOLS-478): headless Chrome, local Worker (wrangler dev), demo script with its B-roll list; 1280 px and 390 px. 2026-12-19T14:22:50Z
+# scripts/smoke-select-across.mjs, full run; step 19 is the shared script, host and guest
+PROOF 1280px drag-select: met — three paragraphs highlighted ("Why does it sound so stiff on camera? | …")
+PROOF 1280px copy: met — "Why does it sound so stiff on camera?\n\nMost of us "… with blank lines, no shot labels
+PROOF 1280px scrollbar press: met — a left and a middle press at innerWidth-4 (on the 15px scrollbar) kept the span, and so did dragging it (the page scrolled 1006 → 1205); Ctrl+C still copied it
+PROOF 1280px delete: met — ends joined, B2 moved to the joined paragraph ("Moved here"), Over "\"Most of us write a video like a blog post.\"" → "\"A blank page. A deadline. And a script…\""
+PROOF 1280px undo: met — words and B2's Over back as they were, the span selected again
+PROOF 1280px type-over: met — "Short. " replaced three paragraphs, the caret went on at the join, Undo took it back
+PROOF 1280px section title: met — selected and deleted with the text around it; Undo put it back
+PROOF 1280px from the title: met — folded notes left out, copy "1 · Hook (0:00–0:20)\n\n[ON SCREEN: a neat"…
+PROOF 1280px picture paste: met — words unchanged, the span still selected
+PROOF 1280px composed text: met — "é" replaced three paragraphs; one Undo put the words and the span back
+PROOF 1280px gap below: met — a drag 12 px past the paragraph stays the paragraph's own selection
+PROOF 1280px right and middle click: met — a spelling fix and a middle click never replace the span
+PROOF 1280px cancelled composition: met — later typing is its own Undo step
+PROOF 1280px Ctrl keys: met — Ctrl+Backspace deletes the span, Ctrl+B leaves it
+PROOF 1280px cut and Enter: met — cut copied and deleted, Enter split at the join, each one Undo
+PROOF 1280px copy, cut and paste in the shot card: met — the field got them, the script stayed as it was; once the card closed, Ctrl+C copied the span again
+PROOF 1280px drag near the window's end: met — the page scrolled 1116 px and the selection grew from 12 to 26 blocks; letting go stopped it
+PROOF 1280px agent's change: met — bolding a word in the first paragraph ended the span; Copy and Delete took nothing of it
+PROOF 1280px asks after the span: met — an ask on "sounds like you" and a Sounds like me mark stayed open through Delete, Undo, Redo and Undo, each time on its words
+PROOF 1280px asks after the span, Enter (review round 3): met — Enter took the ask and the Sounds like me mark to the new paragraph; Undo, Redo and Undo kept both open, each time on their words
+PROOF 1280px agent's change during a held drag: met — the span ended at once and the drag with its scrolling stopped (spanBusy false); moving on and letting go drew no span; near the window's end held there 0.5 s more (the page went 234 → 358, the browser's own scrolling of its selection in the first paragraph) and let go, no span came back
+PROOF 1280px agent's change to the middle paragraph during a held drag (review round 3): met — the span ended and the drag stopped (spanBusy false); moving on and letting go drew no span
+PROOF 1280px agent's change before the drag left its paragraph: met — moving on into the third paragraph and letting go drew no span; the drag had stopped
+PROOF 1280px asks after a span whose join only adds bold: met — an ask on "quokka" and a Sounds like me mark on "wombat" stayed open through Delete, Undo, Redo and Undo, each time on their words at the same place
+PROOF 1280px composed text over the span with an ask after it (fix round 3): met — "你好你好你好你好" over the span moved the ask on the second "keep" to 20–24; Undo, Redo and Undo kept it open on that "keep" each time
+PROOF 1280px ask on a repeated word before the span (TOOLS-484): met — "**go go go live**" + "Other paragraph.", an ask and a Sounds like me mark on the first "go", the span from "live" through "Other " deleted: both were on the first "go" of "go go go paragraph." (0–2), back on it after Undo (2–4), on it after Redo and after Undo again; the ask on "paragraph" followed too
+PROOF 1280px Undo through a span delete that is not the latest step (TOOLS-484): met — after the delete "Now " was typed at the join; the first Undo took the typed text, the second put "**go go go live**" and "Other paragraph." back with the ask and the mark on the first "go" and the ask on "paragraph", all open
+PROOF 1280px ask on a repeated word after the span (TOOLS-484): met — "Intro words" + "**live go** go go end", an ask on the second "go", the span from "words" through "**live " deleted: the ask was on the second "go" of "Intro go go go end" (9–11), back on it after Undo (12–14), on it again after Redo and after Undo again
+PROOF 1280px moved shot on mouse-over: met — the orange frame stays (oklch(0.704 0.1915 37.1) 0px 0px 0px 2px inset)
+PROOF 1280px list linked again: met — after a span delete moved B2 ("Moved here"), the demo's list was linked through the file field and Undo put the words back: B2 shows on its paragraph with no "Moved here"
+PROOF 1280px shared script: met — a span from before sharing ends; guest and host each delete across three paragraphs, the other person's Undo leaves it alone, and one own Undo puts words and shots back in both tabs
+PROOF 1280px after sharing: met — once sharing stops, a drag still selects across paragraphs
+PROOF 390px drag-select: met — three paragraphs highlighted ("Why does it sound so stiff on camera? | …")
+PROOF 390px copy: met — "Why does it sound so stiff on camera?\n\nMost of us "… with blank lines, no shot labels
+PROOF 390px scrollbar press: met — a left and a middle press at innerWidth-4 (on the 15px scrollbar) kept the span, and so did dragging it (the page scrolled 1994 → 2290); Ctrl+C still copied it
+PROOF 390px delete: met — ends joined, B2 moved to the joined paragraph ("Moved here"), Over "\"Most of us write a video like a blog post.\"" → "\"A blank page. A deadline. And a script…\""
+PROOF 390px undo: met — words and B2's Over back as they were, the span selected again
+PROOF 390px type-over: met — "Short. " replaced three paragraphs, the caret went on at the join, Undo took it back
+PROOF 390px section title: met — selected and deleted with the text around it; Undo put it back
+PROOF 390px from the title: met — folded notes left out, copy "1 · Hook (0:00–0:20)\n\n[ON SCREEN: a neat"…
+PROOF 390px picture paste: met — words unchanged, the span still selected
+PROOF 390px composed text: met — "é" replaced three paragraphs; one Undo put the words and the span back
+PROOF 390px gap below: met — a drag 12 px past the paragraph stays the paragraph's own selection
+PROOF 390px right and middle click: met — a spelling fix and a middle click never replace the span
+PROOF 390px cancelled composition: met — later typing is its own Undo step
+PROOF 390px Ctrl keys: met — Ctrl+Backspace deletes the span, Ctrl+B leaves it
+PROOF 390px cut and Enter: met — cut copied and deleted, Enter split at the join, each one Undo
+PROOF 390px copy, cut and paste in the shot card: met — the field got them, the script stayed as it was; once the card closed, Ctrl+C copied the span again
+PROOF 390px drag near the window's end: met — the page scrolled 1100 px and the selection grew from 7 to 18 blocks; letting go stopped it
+PROOF 390px agent's change: met — bolding a word in the first paragraph ended the span; Copy and Delete took nothing of it
+PROOF 390px asks after the span: met — an ask on "sounds like you" and a Sounds like me mark stayed open through Delete, Undo, Redo and Undo, each time on its words
+PROOF 390px asks after the span, Enter (review round 3): met — Enter took the ask and the Sounds like me mark to the new paragraph; Undo, Redo and Undo kept both open, each time on their words
+PROOF 390px agent's change during a held drag: met — the span ended at once and the drag with its scrolling stopped (spanBusy false); moving on and letting go drew no span; near the window's end held there 0.5 s more (the page went 413 → 537, the browser's own scrolling of its selection in the first paragraph) and let go, no span came back
+PROOF 390px agent's change to the middle paragraph during a held drag (review round 3): met — the span ended and the drag stopped (spanBusy false); moving on and letting go drew no span
+PROOF 390px agent's change before the drag left its paragraph: met — moving on into the third paragraph and letting go drew no span; the drag had stopped
+PROOF 390px asks after a span whose join only adds bold: met — an ask on "quokka" and a Sounds like me mark on "wombat" stayed open through Delete, Undo, Redo and Undo, each time on their words at the same place
+PROOF 390px composed text over the span with an ask after it (fix round 3): met — "你好你好你好你好" over the span moved the ask on the second "keep" to 20–24; Undo, Redo and Undo kept it open on that "keep" each time
+PROOF 390px ask on a repeated word before the span (TOOLS-484): met — "**go go go live**" + "Other paragraph.", an ask and a Sounds like me mark on the first "go", the span from "live" through "Other " deleted: both were on the first "go" of "go go go paragraph." (0–2), back on it after Undo (2–4), on it after Redo and after Undo again; the ask on "paragraph" followed too
+PROOF 390px Undo through a span delete that is not the latest step (TOOLS-484): met — after the delete "Now " was typed at the join; the first Undo took the typed text, the second put "**go go go live**" and "Other paragraph." back with the ask and the mark on the first "go" and the ask on "paragraph", all open
+PROOF 390px ask on a repeated word after the span (TOOLS-484): met — "Intro words" + "**live go** go go end", an ask on the second "go", the span from "words" through "**live " deleted: the ask was on the second "go" of "Intro go go go end" (9–11), back on it after Undo (12–14), on it again after Redo and after Undo again
+PROOF 390px moved shot on mouse-over: met — the orange frame stays (oklch(0.704 0.1915 37.1) 0px 0px 0px 2px inset)
+PROOF 390px list linked again: met — after a span delete moved B2 ("Moved here"), the demo's list was linked through the file field and Undo put the words back: B2 shows on its paragraph with no "Moved here"
+PROOF 390px shared script: met — a span from before sharing ends; guest and host each delete across three paragraphs, the other person's Undo leaves it alone, and one own Undo puts words and shots back in both tabs
+PROOF 390px after sharing: met — once sharing stops, a drag still selects across paragraphs
+RESULT: ok tools-470-browser 64/64 checks at 1280 and 390 px
