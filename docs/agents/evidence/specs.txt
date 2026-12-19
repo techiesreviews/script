@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 24 files, 614026 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 24 files, 617754 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -472,7 +472,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 24 files, 614026 bytes; on first use: together/room.js 34578, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 24 files, 617754 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -546,6 +546,18 @@
 ✔ together: links keep the key after #, and keys travel as subprotocols
 ✔ together: a tab without a secret never takes over a live entry, and its client id stays tied
 ✔ together: a host tab that heard nothing from its room for 7 days does not make it anew
+✔ together: one Ctrl+Z brings back a delete across paragraphs, for host and guest
+✔ together: typing over everything, and typing on, is one Undo step
+✔ together: typed letters that match the deleted text still count as typing on
+✔ together: a delete across paragraphs that waits keeps what the host types after it meanwhile
+✔ together: a delete across paragraphs that waits and the guest types on keeps what the host types after it meanwhile
+✔ together: Undo of a delete across paragraphs hands back the step it took, with what the tab kept on it
+✔ together: Undo of a delete across paragraphs keeps what others typed around it
+✔ together: an Enter by someone else before the joint moves the Undo along
+✔ together: a change by someone else inside what I typed over it ends that Undo step
+✔ together: Undo steps back through my own later changes to the same text
+✔ together: what someone else typed before my text stays when I undo it step by step
+✔ together: pasted paragraphs go in one Undo step
 ✔ save queue: within one file the newest text and the strongest flags win
 ✔ save queue: another file keeps the old request as a snapshot and starts a fresh record
 ✔ save queue: A -> B -> A does not carry B's force onto A
@@ -806,9 +818,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 804
+ℹ tests 816
 ℹ suites 0
-ℹ pass 804
+ℹ pass 816
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
