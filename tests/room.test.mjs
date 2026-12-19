@@ -298,7 +298,7 @@ test("together: a change made for the agent goes out under its name; the host's 
   assert.equal(g.a.text(), ha.text());
   assert.deepEqual(ops, ["agent"], "attributed to the agent, not the host");
   assert.equal(host.log.at(-1).by, "agent");
-  assert.equal(host.undoMine(), false, "the host's Ctrl/Cmd+Z doesn't take the agent's change");
+  assert.equal(host.undoMine(), null, "the host's Ctrl/Cmd+Z doesn't take the agent's change");
   assert.ok(!g.c.canUndo("host"), "the host's name tag offers no Undo for it");
   // The host types a "/" command (held back), and the agent's change lands after it in the same line.
   ha.heldNow = true;
@@ -926,6 +926,19 @@ test("together: typed letters that match the deleted text still count as typing 
   await settle(60);
   assert.deepEqual(ha.blocks, before);
   assert.ok(!g.c.undoMine());
+});
+
+test("together: Undo of a delete across paragraphs hands back the step it took, with what the tab kept on it", async () => {
+  const { guest } = await session(four());
+  const g = await guest("Ana");
+  assert.equal(g.c.undoMine(), null, "nothing to undo yet");
+  replaceAcross(g, ["p1", 6], ["p3", 5]);
+  const step = g.c.mine.at(-1), shots = [{ id: "B1" }];
+  step.shots = shots; // app.js keeps the shots' places on the step
+  await settle(60);
+  assert.equal(g.c.mine.at(-1), step, "the host's answer keeps the step");
+  assert.equal(g.c.undoMine()?.shots, shots);
+  assert.equal(g.c.undoMine(), null);
 });
 
 test("together: Undo of a delete across paragraphs keeps what others typed around it", async () => {

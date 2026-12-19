@@ -964,7 +964,12 @@ function restore(snap, to) {
   changed();
 }
 function undo() {
-  if (together?.active) { hideBar(); return void together.undo(); }
+  if (together?.active) {
+    hideBar();
+    const step = together.undo();
+    if (step?.shots) brollApi?.placeShots(step.shots);
+    return;
+  }
   historyStep(true);
 }
 function redo() {
@@ -1366,10 +1371,10 @@ scriptEl.addEventListener("paste", (e) => {
 // its words; cut, delete, typing, Enter and paste replace it in one Undo step; shots on the paragraphs it takes out go
 // to the joined one.
 const canHighlight = () => !!window.CSS?.highlights && typeof Highlight === "function";
-// In a shared script the selection stays inside one paragraph, as before (Lex, 2026-11-26, TOOLS-477): the room's
-// Undo is each person's own and records only one-block changes, so an edit across paragraphs could not be taken back.
-// From the moment Share is pressed (`sharing`: the host's room may still be waiting for its part) or a guest joins.
-const spanShared = () => !!(together?.active || together?.sharing);
+// It works in a shared script too (TOOLS-478): the room's Undo takes such an edit back as one step of that person's own.
+// Only while the room is still starting there is no selection across paragraphs: the Undo steps from before end when it
+// is there, so an edit made in between could not be taken back.
+const spanWaits = () => !!together?.sharing && !together.active;
 let spanDrag = null, spanPoint = null, spanScroll = 0;
 const COMPOSE_GROUP_MS = 60000;
 // The notes folded away at the top are never part of it, even from a drag that starts on the title.
@@ -1385,14 +1390,14 @@ function setSpan(next) {
 }
 // The span, if the blocks it covers are as they were.
 function liveSpan() {
-  if (span && (!state.doc || spanShared() || spanSees(span) !== spanSaw)) { setSpan(null); spanDragStop(); }
+  if (span && (!state.doc || spanWaits() || spanSees(span) !== spanSaw)) { setSpan(null); spanDragStop(); }
   return span;
 }
 // Drawn again after every render (the blocks' text nodes are new) and kept to the script as it is now.
 function paintSpan() {
   if (!canHighlight()) return;
   if (span && state.doc) {
-    const now = !spanShared() && spanSees(span) === spanSaw && spanAt(span.from, span.to);
+    const now = !spanWaits() && spanSees(span) === spanSaw && spanAt(span.from, span.to);
     // A drag still held stops too, with its scrolling: its next move would draw a span from old offsets (TOOLS-483).
     if (!now) { span = spanSaw = null; scriptEl.removeAttribute("data-span"); spanDragStop(); }
     else if (now !== span) { span = now; spanSaw = spanSees(now); }
@@ -1462,7 +1467,7 @@ document.addEventListener("pointerdown", (e) => {
   }
   if (span) setSpan(null);
   spanDrag = null;
-  if (e.pointerType !== "mouse" || e.shiftKey || !canHighlight() || spanShared() || !state.doc || state.pendingDraft || state.locked) return;
+  if (e.pointerType !== "mouse" || e.shiftKey || !canHighlight() || spanWaits() || !state.doc || state.pendingDraft || state.locked) return;
   const el = blockOf(e.target);
   if (!el || el.closest("details:not([open])")) return;
   const anchor = spotAt(e.clientX, e.clientY);
@@ -1508,8 +1513,8 @@ function applySpan(text, { split = false } = {}) {
   state.preCaret = { ...was.from };
   checkpoint("span", first);
   state.preCaret = null;
-  // Never in a shared script (spanShared): the step is this tab's own Undo.
-  const step = state.undo.at(-1);
+  // In a shared script checkpoint makes no step: the room keeps its own (roomStep, below).
+  const step = together?.active ? null : state.undo.at(-1), roomStep = together?.lastStep();
   if (step) Object.assign(step, { span: was, otherSpan: null });
   // Open asks and "Sounds like me" marks in the span's first and last block go with their words, by their offsets
   // (replaceSpan's `follow`): before the span in its first block, after it in its last. They are never searched for by
@@ -1542,6 +1547,7 @@ function applySpan(text, { split = false } = {}) {
   const back = shots.length ? brollApi?.followSpan(shots) : null;
   if (step && back) step.shots = back;
   changed();
+  if (back && together?.active && together.lastStep() !== roomStep) together.lastStep().shots = back;
   return r.caret;
 }
 function spanCaret(end) {
@@ -4844,8 +4850,9 @@ together = createTogether({
   guestEnded,
   joinFailed,
   // Undo steps from before sharing would bring back old text over other people's work.
-  sharing: () => { state.undo = []; state.redo = []; state.lastStep = null; },
-  // Also runs inside the Share click: a span drawn before sharing goes off the screen there (paintSpan, spanShared).
+  // A selection across paragraphs drawn before sharing ends with them.
+  sharing: () => { state.undo = []; state.redo = []; state.lastStep = null; setSpan(null); spanDragStop(); },
+  // Also runs inside the Share click: a span drawn before sharing goes off the screen there (paintSpan, spanWaits).
   renderTop: () => { renderTop(); paintSpan(); },
   renderDots: () => { if (state.doc) renderTocDots(); },
   asks: () => state.asks,

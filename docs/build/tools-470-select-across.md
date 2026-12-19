@@ -50,12 +50,12 @@ After the review (round 4):
 
 ## Limits
 
-- Shared scripts keep the one-paragraph selection for now (Lex, 2026-11-26, TOOLS-477): from the moment Share is pressed (`together.sharing`, while the host's room is still starting) and while a room is on (`together.active`, host and guests), no drag starts a span, and a span drawn before sharing goes when Share is pressed. The room's Undo is each person's own and records only one-block changes (typing in one block, one split, one join), so one Undo could not take back an edit across paragraphs. Batch Undo in rooms is TOOLS-478.
+- Shared scripts had no selection across paragraphs until TOOLS-478 (below). While the host's room is still starting (`spanWaits` in `public/app.js`) no drag starts a span, and a span drawn before sharing goes when Share is pressed.
 - Touch screens and browsers without the Highlight API keep the old one-paragraph selection.
 
 ## TOOLS-477 (after the merge, 2026-11-26)
 
-- Shared scripts: the span is off in a room (above, `spanShared` in `public/app.js`).
+- Shared scripts: the span was off in a room (TOOLS-478 turned it on).
 - Enter over a span that ends at the end of a last word that is a link (`Second [two](https://example.com)`): the hidden address is not words left, so the paragraph's shots stay at the join (`wordsAfter` in `public/span.js` counts only the spoken letters and digits of a paragraph).
 - A moved shot keeps its orange frame under the mouse (`app.css`, the hover rule covers `[data-moved]` as it did `[data-lit]`).
 - Tests first: a `span.test.mjs` case (the linked last word) failed first (`rest` was true), then passed. Two browser checks failed first: the moved shot under the mouse showed the thin grey frame (`oklch(0.84 0 none) 0px 0px 0px 1px inset`), and in a shared script the host's drag drew a span over three paragraphs; both pass after the fix, 36/36 at 1280 and 390 px at that point (`docs/agents/evidence/tools-470-browser.txt`). Headless Chrome reports no mouse unless started with the `--blink-settings` flags named at the top of `scripts/smoke-select-across.mjs`; the mouse-over check refuses to run without them.
@@ -90,3 +90,11 @@ Done when 1: met — a mouse drag from the first paragraph into the third draws 
 Done when 2: met — copy gives the words with blank lines between; Delete joins the ends and the shot on the removed paragraph moves to the joined one with "Moved here"; typing replaces the selection; one Undo restores words, shots and the selection.
 
 Done when 3: met — Lex said go on 2026-11-26: "you can publish them directly now" (script editor, Prompter and Video Review, production included).
+
+## TOOLS-478 (shared scripts, 2026-12-19)
+
+- The room now records an edit across paragraphs as one step per person (`public/together/room.js`, `public/together/ops.js`), so a delete, a cut, Enter, a paste or typing over a selection across paragraphs is one Undo for the one who made it. The others' Undo leaves it alone. Words others typed around the edit stay.
+- `spanWaits` replaces `spanShared`: the selection is off only between Share and the room's start, for the host and for nobody else.
+- The tab that made the edit keeps the shots' old places on its step (`together.lastStep().shots`), and its Undo puts the shots back too.
+- Limits: a room has no Redo. An ask that the edit closed does not come back on Undo. Composed text (an accent, Chinese) that ends more than 1.5 s after it replaced the selection is a second step. After a guest's edit and Undo the host still sees "Check" on the shot, as after any change by someone else to the words under a shot.
+- Proof: `tests/room.test.mjs` (the new cases failed first) and step 19 of `scripts/smoke-select-across.mjs`, host and guest, at 1280 and 390 px (`docs/agents/evidence/tools-478-browser.txt`).

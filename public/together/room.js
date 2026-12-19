@@ -406,19 +406,19 @@ export class RoomClient {
     this.changes.delete(pid);
     return this.run(ch);
   }
-  /** Ctrl/Cmd+Z in a room: undo my own newest change that is still there. */
+  /** Ctrl/Cmd+Z in a room: undo my own newest change that is still there. Returns it, or null when there is none. */
   undoMine() {
     while (this.mine.length) {
       const ch = this.mine.pop();
       if (ch.alive && this.fits(ch)) {
         this.run(ch, "mine");
         for (const [old, place] of ch.over || []) Object.assign(old, place);
-        return true;
+        return ch;
       }
       // This step stays in the text, so the places kept by older steps are no longer sure.
       for (const old of this.mine) old.over = null;
     }
-    return false;
+    return null;
   }
 
   /* ---------- People and carets, as lists for the app ---------- */
