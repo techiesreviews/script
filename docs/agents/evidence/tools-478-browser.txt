@@ -1,5 +1,3 @@
-# One Undo for an edit across paragraphs in a shared script (TOOLS-478): headless Chrome, local Worker (wrangler dev), demo script with its B-roll list; 1280 px and 390 px. 2026-12-19T14:22:50Z
-# scripts/smoke-select-across.mjs, full run; step 19 is the shared script, host and guest
 PROOF 1280px drag-select: met — three paragraphs highlighted ("Why does it sound so stiff on camera? | …")
 PROOF 1280px copy: met — "Why does it sound so stiff on camera?\n\nMost of us "… with blank lines, no shot labels
 PROOF 1280px scrollbar press: met — a left and a middle press at innerWidth-4 (on the 15px scrollbar) kept the span, and so did dragging it (the page scrolled 1006 → 1205); Ctrl+C still copied it
@@ -16,7 +14,7 @@ PROOF 1280px cancelled composition: met — later typing is its own Undo step
 PROOF 1280px Ctrl keys: met — Ctrl+Backspace deletes the span, Ctrl+B leaves it
 PROOF 1280px cut and Enter: met — cut copied and deleted, Enter split at the join, each one Undo
 PROOF 1280px copy, cut and paste in the shot card: met — the field got them, the script stayed as it was; once the card closed, Ctrl+C copied the span again
-PROOF 1280px drag near the window's end: met — the page scrolled 1116 px and the selection grew from 12 to 26 blocks; letting go stopped it
+PROOF 1280px drag near the window's end: met — the page scrolled 1116 px and the selection grew from 12 to 27 blocks; letting go stopped it
 PROOF 1280px agent's change: met — bolding a word in the first paragraph ended the span; Copy and Delete took nothing of it
 PROOF 1280px asks after the span: met — an ask on "sounds like you" and a Sounds like me mark stayed open through Delete, Undo, Redo and Undo, each time on its words
 PROOF 1280px asks after the span, Enter (review round 3): met — Enter took the ask and the Sounds like me mark to the new paragraph; Undo, Redo and Undo kept both open, each time on their words
@@ -34,7 +32,7 @@ PROOF 1280px shared script: met — a span from before sharing ends; guest and h
 PROOF 1280px after sharing: met — once sharing stops, a drag still selects across paragraphs
 PROOF 390px drag-select: met — three paragraphs highlighted ("Why does it sound so stiff on camera? | …")
 PROOF 390px copy: met — "Why does it sound so stiff on camera?\n\nMost of us "… with blank lines, no shot labels
-PROOF 390px scrollbar press: met — a left and a middle press at innerWidth-4 (on the 15px scrollbar) kept the span, and so did dragging it (the page scrolled 1994 → 2290); Ctrl+C still copied it
+PROOF 390px scrollbar press: met — a left and a middle press at innerWidth-4 (on the 15px scrollbar) kept the span, and so did dragging it (the page scrolled 2014 → 2314); Ctrl+C still copied it
 PROOF 390px delete: met — ends joined, B2 moved to the joined paragraph ("Moved here"), Over "\"Most of us write a video like a blog post.\"" → "\"A blank page. A deadline. And a script…\""
 PROOF 390px undo: met — words and B2's Over back as they were, the span selected again
 PROOF 390px type-over: met — "Short. " replaced three paragraphs, the caret went on at the join, Undo took it back

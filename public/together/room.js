@@ -110,7 +110,8 @@ export class RoomClient {
     this.carets = new Map(); // pid → { blockId, offset, selEnd? }
     this.changes = new Map(); // pid → their last text change { blockId, start, end, removed, at, alive }
     this.mine = []; // my changes, newest last, for Ctrl/Cmd+Z
-    this.ready = null; // my last change across blocks as operations, for the next flush (see stepOps)
+    this.ready = null; // my changes across blocks that are not sent yet, as operations on `shadow` (see unsent)
+    this.made = null; // an Undo's own operations, for the local() call it makes
     this.queue = [];
     this.status = "connecting";
     this.retry = 0;
@@ -198,11 +199,13 @@ export class RoomClient {
     if (!this.live || this.applying || this.stopped) return;
     const cur = this.adapter.read();
     const caret = this.adapter.caret?.();
-    if (!this.undoing) this.ready = null;
-    let step = this.stepOps(this.live, cur);
+    const made = this.made;
+    this.made = null;
+    let step = made && leads(this.live, made, cur) ? made : diff(this.live, cur, caret);
     if (!step.length) return this.flush();
     const c = step.length > 1 && !this.undoing && changedSpan(this.live, cur, caret);
-    if (c) step = this.ready = spanDiff(this.live, cur, { ...c, to: c.bTo }, caret);
+    if (c) step = spanDiff(this.live, cur, { ...c, to: c.bTo }, caret);
+    if (c || step === made) this.ready = [...this.unsent(), ...step];
     this.see(step, this.pid, cloneBlocks(this.live), { record: !this.undoing });
     this.live = cur;
     this.on.changed?.();
@@ -230,17 +233,31 @@ export class RoomClient {
     this.see(step, by, cloneBlocks(this.live), { record: true });
     this.live = cur;
     this.shadow = shadow;
+    this.ready = null;
     this.commit(ops, by);
     this.on.changed?.();
     this.on.carets?.();
     this.flush();
   }
-  // The operations from `before` to `after`: the ones made ready for exactly this step, else a plain diff.
-  stepOps(before, after) {
-    if (this.ready) {
-      try { if (sameDoc(applyOps(cloneBlocks(before), this.ready), after)) return this.ready; } catch { /* made for another document */ }
-    }
-    return diff(before, after, this.adapter.caret?.());
+  // `shadow` with my unsent changes across blocks in it. What was typed since is the plain difference from there to `live`.
+  readyDoc() {
+    try { if (this.ready) return applyOps(cloneBlocks(this.shadow), this.ready); } catch { this.ready = null; }
+    return this.shadow;
+  }
+  /** The operations from `shadow` to `live`. A change across blocks keeps its own (a merge moves the words after it), also
+   *  when it waits behind a batch in flight, so words someone else types in those paragraphs meanwhile stay. */
+  unsent() {
+    const caret = this.adapter.caret?.();
+    if (!this.ready) return diff(this.shadow, this.live, caret);
+    if (sameDoc(this.shadow, this.live)) { this.ready = null; return []; }
+    const doc = this.readyDoc();
+    return [...(this.ready ?? []), ...diff(doc, this.live, caret)];
+  }
+  // Someone else's operations on `shadow`, moved to `live`, and my unsent changes across blocks moved past them.
+  pastUnsent(ops) {
+    const doc = this.readyDoc();
+    const [r, ready] = transformOps(ops, this.ready ?? [], true);
+    return [transformOps(r, diff(doc, this.live), true)[0], this.ready && ready];
   }
   flush() {
     this.flushOps();
@@ -251,14 +268,15 @@ export class RoomClient {
   flushOps() {
     if (this.stopped || this.adapter.held?.()) return;
     if (this.role === "host") {
-      const ops = this.stepOps(this.shadow, this.live);
+      const ops = this.unsent();
       if (!ops.length) return;
       this.shadow = cloneBlocks(this.live);
+      this.ready = null;
       this.commit(ops, "host");
     } else {
       // Only while the room is live; otherwise the changes stay unsent (live differs from shadow) until then.
       if (!this.synced || this.pending || this.resyncing || this.status !== "live") return;
-      const ops = this.stepOps(this.shadow, this.live);
+      const ops = this.unsent();
       if (!ops.length) return;
       const pending = { seq: this.seq + 1, ops };
       // Key order matters: the room reads type, base and seq from the start of an oversized frame (docs/together.md).
@@ -266,6 +284,7 @@ export class RoomClient {
       this.seq = pending.seq;
       this.pending = pending;
       this.shadow = cloneBlocks(this.live);
+      this.ready = null;
     }
   }
 
@@ -394,8 +413,8 @@ export class RoomClient {
     ch.alive = false;
     const ops = this.undoOps(ch);
     this.undoing = how;
-    if (ch.kind === "span") this.ready = ops;
-    try { this.adapter.apply(ops, { by: this.pid, local: true }); this.local(); } finally { this.undoing = false; }
+    if (ch.kind === "span") this.made = ops;
+    try { this.adapter.apply(ops, { by: this.pid, local: true }); this.local(); } finally { this.undoing = false; this.made = null; }
     this.on.carets?.();
     return true;
   }
@@ -553,9 +572,10 @@ export class RoomClient {
       const shadow = applyOps(cloneBlocks(this.shadow), g);
       if (this.adapter.validBlocks && !this.adapter.validBlocks(shadow, this.shadow)) return this.snapshotTo(from, { refused: seq });
       // The host's own changes not sent yet (a "/" command being typed) stay on top.
-      const [gl] = transformOps(g, diff(this.shadow, this.live), true);
+      const [gl, ready] = this.pastUnsent(g);
       const next = applyOps(cloneBlocks(this.live), gl);
       this.shadow = shadow;
+      this.ready = ready;
       this.commit(g, from, client, seq);
       this.applyRemote(gl, from, next);
     } catch (e) {
@@ -612,6 +632,7 @@ export class RoomClient {
     this.pending = null;
     this.shadow = cloneBlocks(this.confirmed);
     this.live = live;
+    this.ready = null;
     this.mine = [];
   }
   refused({ seq } = {}) {
@@ -640,6 +661,7 @@ export class RoomClient {
     this.confirmed = cloneBlocks(fresh);
     this.shadow = cloneBlocks(fresh);
     this.live = live;
+    this.ready = null;
     this.carets = new Map(Object.entries(carets || {}).filter(([, c]) => validCaret(c) && c));
     this.applying = true;
     this.meta = doc.meta;
@@ -683,16 +705,17 @@ export class RoomClient {
       return this.flush();
     }
     try {
-      let [r, p] = transformOps(ops, this.pending?.ops ?? [], true);
+      const [r, p] = transformOps(ops, this.pending?.ops ?? [], true);
       const confirmed = applyOps(cloneBlocks(this.confirmed), ops);
       const shadow = applyOps(cloneBlocks(this.shadow), r);
-      [r] = transformOps(r, diff(this.shadow, this.live), true);
-      const next = applyOps(cloneBlocks(this.live), r);
+      const [mine, ready] = this.pastUnsent(r);
+      const next = applyOps(cloneBlocks(this.live), mine);
       this.confirmed = confirmed;
       this.shadow = shadow;
+      this.ready = ready;
       if (this.pending) this.pending.ops = p;
       this.v = v;
-      this.applyRemote(r, by, next);
+      this.applyRemote(mine, by, next);
     } catch {
       this.resync();
     }
@@ -700,6 +723,10 @@ export class RoomClient {
 }
 
 /* ---------- Changes across blocks, for Undo ---------- */
+/** Whether `ops` take `before` to exactly `after`. */
+function leads(before, ops, after) {
+  try { return sameDoc(applyOps(cloneBlocks(before), ops), after); } catch { return false; }
+}
 // What a change of several operations did, as one step: `was` is the text it took away, by block, and it now stands
 // from `start` in the first of `ids` to `end` in the last. `attrs` are those blocks' attrs as I left them.
 function spanRecord(base, ops, caret, at) {
