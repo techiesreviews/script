@@ -871,3 +871,166 @@ test("together: a host tab that heard nothing from its room for 7 days does not 
   assert.equal(opened, 2, "no socket is opened");
   assert.ok(statuses.includes("away"));
 });
+
+/* ---------- One Undo for a change across paragraphs (TOOLS-478) ---------- */
+// What span.js leaves after a delete or type-over from `from` to `to`: one block with the first id, the caret after `typed`.
+const replaceAcross = ({ a, c }, [fromId, at], [toId, end], typed = "", attrs = null) => {
+  const i = a.blocks.findIndex((b) => b.id === fromId), j = a.blocks.findIndex((b) => b.id === toId);
+  const text = a.blocks[i].text.slice(0, at) + typed + a.blocks[j].text.slice(end);
+  a.blocks.splice(i, j - i + 1, { id: fromId, text, attrs: attrs ?? { ...a.blocks[i].attrs } });
+  a.at = { blockId: fromId, offset: at + typed.length };
+  c.local();
+};
+const four = () => [para("p1", "First line here."), para("p2", "Second line here."), { id: "p3", text: "Note line.", attrs: { type: "note" } }, para("p4", "Last line here.")];
+
+test("together: one Ctrl+Z brings back a delete across paragraphs, for host and guest", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  for (const me of [{ a: ha, c: host }, g]) {
+    const before = cloneBlocks(ha.blocks);
+    replaceAcross(me, ["p1", 6], ["p4", 5]);
+    await settle(60);
+    assert.equal(ha.text(), "First line here.");
+    assert.equal(g.a.text(), ha.text());
+    assert.ok(me.c.undoMine());
+    await settle(60);
+    assert.deepEqual(ha.blocks, before);
+    assert.deepEqual(g.a.blocks, before);
+    assert.ok(!me.c.undoMine(), "it was one step");
+  }
+});
+
+test("together: typing over everything, and typing on, is one Undo step", async () => {
+  const { ha, guest } = await session(four());
+  const g = await guest("Ana");
+  const before = cloneBlocks(ha.blocks);
+  replaceAcross(g, ["p1", 0], ["p4", 15], "N", { type: "note" });
+  g.a.type("p1", 1, "ew"); g.c.local();
+  await settle(60);
+  assert.equal(ha.text(), "New");
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.deepEqual(ha.blocks, before);
+  assert.deepEqual(g.a.blocks, before);
+});
+
+test("together: typed letters that match the deleted text still count as typing on", async () => {
+  const { ha, guest } = await session(four());
+  const g = await guest("Ana");
+  const before = cloneBlocks(ha.blocks);
+  replaceAcross(g, ["p1", 6], ["p4", 5], "l");
+  g.a.type("p1", 7, " "); g.c.local();
+  g.a.type("p1", 8, "x"); g.c.local();
+  await settle(60);
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.deepEqual(ha.blocks, before);
+  assert.ok(!g.c.undoMine());
+});
+
+test("together: Undo of a delete across paragraphs keeps what others typed around it", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  replaceAcross(g, ["p1", 6], ["p3", 5]);
+  await settle(60);
+  assert.equal(ha.text(), "First line.|Last line here.");
+  ha.type("p1", 0, "My "); host.local();
+  ha.type("p1", 14, " Yes."); host.local();
+  ha.type("p4", 0, "The "); host.local();
+  await settle(60);
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.equal(ha.text(), "My First line here.|Second line here.|Note line. Yes.|The Last line here.");
+  assert.equal(g.a.text(), ha.text());
+  assert.equal(ha.blocks[2].attrs.type, "note");
+});
+
+test("together: an Enter by someone else before the joint moves the Undo along", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  replaceAcross(g, ["p1", 6], ["p3", 5]);
+  await settle(60);
+  ha.blocks.splice(1, 0, para("n1", ha.blocks[0].text.slice(3)));
+  ha.blocks[0].text = ha.blocks[0].text.slice(0, 3);
+  host.local();
+  await settle(60);
+  assert.equal(ha.text(), "Fir|st line.|Last line here.");
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.equal(ha.text(), "Fir|st line here.|Second line here.|Note line.|Last line here.");
+  assert.equal(g.a.text(), ha.text());
+});
+
+test("together: a change by someone else inside what I typed over it ends that Undo step", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  replaceAcross(g, ["p1", 6], ["p3", 5], "typed ");
+  await settle(60);
+  ha.type("p1", 8, "X"); host.local();
+  await settle(60);
+  const now = ha.text();
+  assert.ok(!g.c.undoMine());
+  await settle(60);
+  assert.equal(ha.text(), now);
+});
+
+test("together: Undo steps back through my own later changes to the same text", async () => {
+  const { ha, guest } = await session(four());
+  const g = await guest("Ana");
+  const before = cloneBlocks(ha.blocks);
+  replaceAcross(g, ["p1", 0], ["p4", 15], "Hello world");
+  g.a.type("p1", 5, " big"); g.c.local();
+  // Enter in the middle, then a delete across the two lines.
+  g.a.blocks.splice(1, 0, para("n1", g.a.blocks[0].text.slice(9)));
+  g.a.blocks[0].text = g.a.blocks[0].text.slice(0, 9);
+  g.a.at = { blockId: "n1", offset: 0 };
+  g.c.local();
+  replaceAcross(g, ["p1", 2], ["n1", 3]);
+  await settle(60);
+  assert.equal(ha.text(), "Herld");
+  const seen = [];
+  while (g.c.undoMine()) seen.push(g.a.text());
+  await settle(80);
+  assert.deepEqual(seen, ["Hello big| world", "Hello big world", "Hello world", before.map((b) => b.text).join("|")]);
+  assert.deepEqual(ha.blocks, before);
+});
+
+test("together: what someone else typed before my text stays when I undo it step by step", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  replaceAcross(g, ["p1", 0], ["p3", 10], "Hello world");
+  g.a.type("p1", 5, " big"); g.c.local();
+  await settle(60);
+  ha.type("p1", 0, "Oh. "); host.local();
+  await settle(60);
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.equal(ha.text(), "Oh. Hello world|Last line here.");
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.equal(ha.text(), "Oh. First line here.|Second line here.|Note line.|Last line here.");
+  assert.equal(g.a.text(), ha.text());
+});
+
+test("together: pasted paragraphs go in one Undo step", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  const before = cloneBlocks(ha.blocks);
+  g.a.blocks[0].text = "First one";
+  g.a.blocks.splice(1, 0, para("n1", "two"), para("n2", "three line here."));
+  g.a.at = { blockId: "n2", offset: 5 };
+  g.c.local();
+  await settle(60);
+  assert.ok(g.c.undoMine());
+  await settle(60);
+  assert.deepEqual(ha.blocks, before);
+  // Whole paragraphs taken out: they come back in place, and what others add to the line above stays there.
+  g.a.blocks.splice(1, 2); g.a.at = null; g.c.local();
+  await settle(60);
+  ha.type("p1", 16, " More."); host.local();
+  await settle(60);
+  g.c.undoMine();
+  await settle(60);
+  assert.equal(ha.text(), "First line here. More.|Second line here.|Note line.|Last line here.");
+  assert.equal(g.a.text(), ha.text());
+});

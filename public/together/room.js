@@ -6,7 +6,7 @@
 // A guest never drops its own changes: it sends only while the room is live, keeps the batch in flight and the
 // rest unsent across a lost connection or an away host, and on rejoining catches up from its last confirmed
 // version (or rebases onto a snapshot) before sending them again.
-import { diff, applyOps, transformOps, cloneBlocks, validOps, validCaret, movePoint, opEnd, Conflict } from "./ops.js";
+import { diff, applyOps, transformOps, cloneBlocks, validOps, validCaret, movePoint, opEnd, Conflict, changedSpan, spanDiff, sameDoc } from "./ops.js";
 import { random, ROOM_RE, SECRET_RE, KEY_RE, newRoom, makeLink, parseLink } from "./link.js";
 
 export { ROOM_RE, SECRET_RE, KEY_RE, newRoom, makeLink, parseLink };
@@ -110,6 +110,7 @@ export class RoomClient {
     this.carets = new Map(); // pid → { blockId, offset, selEnd? }
     this.changes = new Map(); // pid → their last text change { blockId, start, end, removed, at, alive }
     this.mine = []; // my changes, newest last, for Ctrl/Cmd+Z
+    this.ready = null; // my last change across blocks as operations, for the next flush (see stepOps)
     this.queue = [];
     this.status = "connecting";
     this.retry = 0;
@@ -196,8 +197,12 @@ export class RoomClient {
   local() {
     if (!this.live || this.applying || this.stopped) return;
     const cur = this.adapter.read();
-    const step = diff(this.live, cur, this.adapter.caret?.());
+    const caret = this.adapter.caret?.();
+    if (!this.undoing) this.ready = null;
+    let step = this.stepOps(this.live, cur);
     if (!step.length) return this.flush();
+    const c = step.length > 1 && !this.undoing && changedSpan(this.live, cur, caret);
+    if (c) step = this.ready = spanDiff(this.live, cur, { ...c, to: c.bTo }, caret);
     this.see(step, this.pid, cloneBlocks(this.live), { record: !this.undoing });
     this.live = cur;
     this.on.changed?.();
@@ -230,6 +235,13 @@ export class RoomClient {
     this.on.carets?.();
     this.flush();
   }
+  // The operations from `before` to `after`: the ones made ready for exactly this step, else a plain diff.
+  stepOps(before, after) {
+    if (this.ready) {
+      try { if (sameDoc(applyOps(cloneBlocks(before), this.ready), after)) return this.ready; } catch { /* made for another document */ }
+    }
+    return diff(before, after, this.adapter.caret?.());
+  }
   flush() {
     this.flushOps();
     // A guest whose text is now all with the host (sent and confirmed, or nothing left to send) says so: asks waiting
@@ -239,14 +251,14 @@ export class RoomClient {
   flushOps() {
     if (this.stopped || this.adapter.held?.()) return;
     if (this.role === "host") {
-      const ops = diff(this.shadow, this.live, this.adapter.caret?.());
+      const ops = this.stepOps(this.shadow, this.live);
       if (!ops.length) return;
       this.shadow = cloneBlocks(this.live);
       this.commit(ops, "host");
     } else {
       // Only while the room is live; otherwise the changes stay unsent (live differs from shadow) until then.
       if (!this.synced || this.pending || this.resyncing || this.status !== "live") return;
-      const ops = diff(this.shadow, this.live, this.adapter.caret?.());
+      const ops = this.stepOps(this.shadow, this.live);
       if (!ops.length) return;
       const pending = { seq: this.seq + 1, ops };
       // Key order matters: the room reads type, base and seq from the start of an oversized frame (docs/together.md).
@@ -282,23 +294,32 @@ export class RoomClient {
   see(ops, by, base, { record }) {
     const text = (id) => base.find((b) => b.id === id)?.text ?? "";
     const op1 = ops.length === 1 ? ops[0] : null;
+    const mine = by === this.pid;
     const now = this.now();
     let rec = null;
     if (op1?.type === "text") rec = { kind: "text", blockId: op1.blockId, start: op1.at, end: op1.at + op1.ins.length, removed: text(op1.blockId).slice(op1.at, op1.at + op1.del), at: now, alive: true };
     else if (op1?.type === "split") rec = { kind: "split", blockId: op1.blockId, newId: op1.newId, at: now, alive: true };
     else if (op1?.type === "merge") rec = { kind: "merge", blockId: op1.into, start: text(op1.into).length, end: text(op1.into).length, newId: op1.blockId, attrs: { ...base.find((b) => b.id === op1.blockId)?.attrs }, at: now, alive: true };
+    else if (mine && record && ops.some((op) => op.type !== "attrs")) rec = spanRecord(base, ops, this.adapter.caret?.(), now);
     // Typing on at the end of the same change, or Backspace inside it, makes the change longer or shorter.
     const grow = (prev) => {
-      if (!prev?.alive || prev.kind !== "text" || rec?.kind !== "text" || prev.blockId !== rec.blockId || now - prev.at > GROUP_MS) return false;
-      const o = op1;
+      // A change of one block's kind ("## " becoming a heading) stays a step of its own.
+      const span = prev?.kind === "span" && (prev.ids.length > 1 || prev.was.length > 1);
+      if (!prev?.alive || (prev.kind !== "text" && !span) || rec?.kind !== "text" || now - prev.at > GROUP_MS) return false;
+      if ((span ? prev.ids.at(-1) : prev.blockId) !== rec.blockId) return false;
+      const o = op1, start = span && prev.ids.length > 1 ? 0 : prev.start;
       if (o.del === 0 && o.at === prev.end) prev.end += o.ins.length;
-      else if (!o.ins && o.at >= prev.start && o.at + o.del === prev.end) prev.end -= o.del;
+      else if (!o.ins && o.at >= start && o.at + o.del === prev.end) prev.end -= o.del;
       else return false;
       prev.at = now;
       return true;
     };
-    const mineTop = by === this.pid ? this.mine.at(-1) : null;
-    const grewMine = record && by === this.pid && grow(mineTop);
+    const mineTop = mine ? this.mine.at(-1) : null;
+    const grewMine = record && mine && grow(mineTop);
+    // My newest step remembers where my older ones were, also those it wrote over: undoing it puts them back.
+    const own = mine && (record ? !!rec || ops.every((op) => op.type === "attrs") : this.undoing === "mine");
+    const over = !own || !record || !rec ? null : grewMine ? mineTop.over : (rec.over = new Map());
+    if (!own) for (const ch of this.mine) if (ch.over && touches(ch, ops)) ch.over = null;
     const theirs = this.changes.get(by);
     const grewTheirs = by !== this.pid && grow(theirs);
     let author = null;
@@ -313,14 +334,16 @@ export class RoomClient {
       }
       for (const ch of [...this.changes.values(), ...this.mine]) {
         if ((ch === mineTop && grewMine) || (ch === theirs && grewTheirs)) continue;
-        follow(ch, op, joinAt);
+        const was = over && !over.has(ch) && this.mine.includes(ch) ? placeOf(ch) : null;
+        const moved = follow(ch, op, joinAt, own);
+        if (was && moved) over.set(ch, was);
       }
       author = opEnd(op, joinAt) || author;
       applyOps(base, [op]);
     }
     if (by !== this.pid && author && this.people.has(by)) this.carets.set(by, author);
     if (rec && !grewTheirs && by !== this.pid && rec.kind === "text") this.changes.set(by, rec);
-    if (rec && record && by === this.pid && !grewMine) {
+    if (rec && record && mine && !grewMine) {
       this.mine.push(rec);
       if (this.mine.length > MINE_MAX) this.mine.shift();
     }
@@ -333,6 +356,13 @@ export class RoomClient {
     return !!ch?.alive && (ch.end > ch.start || !!ch.removed) && this.fits(ch);
   }
   fits(ch) {
+    if (ch.kind === "span") {
+      const i = this.live?.findIndex((b) => b.id === ch.ids[0]) ?? -1;
+      if (i < 0 || ch.ids.some((id, k) => this.live[i + k]?.id !== id)) return false;
+      const z = this.live[i + ch.ids.length - 1];
+      if (ch.start > this.live[i].text.length || ch.end > z.text.length || (ch.ids.length === 1 && ch.start > ch.end)) return false;
+      return !ch.was.some((b) => !ch.ids.includes(b.id) && this.live.some((x) => x.id === b.id));
+    }
     const b = this.live?.find((x) => x.id === ch.blockId);
     if (!b) return false;
     if (ch.kind === "text") return ch.end <= b.text.length;
@@ -340,14 +370,31 @@ export class RoomClient {
     return ch.start <= b.text.length && !this.live.some((x) => x.id === ch.newId);
   }
   undoOps(ch) {
+    if (ch.kind === "span") return this.undoSpan(ch);
     if (ch.kind === "text") return [{ type: "text", blockId: ch.blockId, at: ch.start, del: ch.end - ch.start, ins: ch.removed }];
     if (ch.kind === "split") return [{ type: "merge", blockId: ch.newId, into: ch.blockId, at: this.live.find((b) => b.id === ch.blockId).text.length }];
     return [{ type: "split", blockId: ch.blockId, at: ch.start, newId: ch.newId, attrs: ch.attrs }];
   }
-  run(ch) {
+  // The blocks as they were, between what stands before and after the change now. A kind or mark someone else gave a
+  // block since stays.
+  undoSpan(ch) {
+    const from = this.live.findIndex((b) => b.id === ch.ids[0]), to = from + ch.ids.length - 1;
+    const head = this.live[from].text.slice(0, ch.start), rest = this.live[to].text.slice(ch.end);
+    const was = ch.was.map((b) => {
+      const attrs = { ...b.attrs }, then = ch.attrs[b.id], now = then && this.live.find((x) => x.id === b.id)?.attrs;
+      if (now) for (const k of new Set([...Object.keys(then), ...Object.keys(now)])) if (now[k] !== then[k]) attrs[k] = now[k];
+      return { ...b, attrs };
+    });
+    was[0].text = head + was[0].text;
+    was.at(-1).text += rest;
+    const after = [...this.live.slice(0, from), ...was, ...this.live.slice(to + 1)];
+    return spanDiff(this.live, after, { from, to, aTo: from + was.length - 1, tail: rest.length });
+  }
+  run(ch, how = true) {
     ch.alive = false;
     const ops = this.undoOps(ch);
-    this.undoing = true;
+    this.undoing = how;
+    if (ch.kind === "span") this.ready = ops;
     try { this.adapter.apply(ops, { by: this.pid, local: true }); this.local(); } finally { this.undoing = false; }
     this.on.carets?.();
     return true;
@@ -363,7 +410,13 @@ export class RoomClient {
   undoMine() {
     while (this.mine.length) {
       const ch = this.mine.pop();
-      if (ch.alive && this.fits(ch)) return this.run(ch);
+      if (ch.alive && this.fits(ch)) {
+        this.run(ch, "mine");
+        for (const [old, place] of ch.over || []) Object.assign(old, place);
+        return true;
+      }
+      // This step stays in the text, so the places kept by older steps are no longer sure.
+      for (const old of this.mine) old.over = null;
     }
     return false;
   }
@@ -646,9 +699,99 @@ export class RoomClient {
   }
 }
 
-// A tracked change follows an operation; it dies when someone changes it from inside or its block goes.
-function follow(ch, op, joinAt) {
-  if (!ch.alive || op.type === "attrs") return;
+/* ---------- Changes across blocks, for Undo ---------- */
+// What a change of several operations did, as one step: `was` is the text it took away, by block, and it now stands
+// from `start` in the first of `ids` to `end` in the last. `attrs` are those blocks' attrs as I left them.
+function spanRecord(base, ops, caret, at) {
+  const after = applyOps(cloneBlocks(base), ops);
+  const c = changedSpan(base, after, caret);
+  if (!c) return null;
+  const was = cloneBlocks(base.slice(c.from, c.bTo + 1)), now = after.slice(c.from, c.aTo + 1);
+  was.at(-1).text = was.at(-1).text.slice(0, was.at(-1).text.length - c.tail);
+  was[0].text = was[0].text.slice(c.start);
+  return {
+    kind: "span", ids: now.map((b) => b.id), attrs: Object.fromEntries(now.map((b) => [b.id, { ...b.attrs }])),
+    start: c.start, end: now.at(-1).text.length - c.tail, was, whole: c.whole, at, alive: true,
+  };
+}
+const placeOf = ({ alive, blockId, newId, start, end, ids, attrs, was }) => ({ alive, blockId, newId, start, end, ids, attrs, was });
+const blocksOf = (ch) => [ch.blockId, ch.newId, ...(ch.ids || []), ...(ch.was || []).map((b) => b.id)];
+const touches = (ch, ops) => {
+  const ids = new Set([ch, ...ch.over.values()].flatMap(blocksOf));
+  return ops.some((op) => [op.blockId, op.into, op.newId, op.after, op.block?.id].some((id) => id && ids.has(id)));
+};
+// `own`: my own later change. Inside the span it only makes the span longer or shorter; someone else's ends it, since
+// undoing would take their words away. Lists are replaced, never changed, so a kept place stays as it was.
+function followSpan(ch, op, joinAt, own) {
+  const { ids, start, end } = ch, i = ids.indexOf(op.blockId), z = ids.length - 1, one = !z;
+  const die = () => { ch.alive = false; };
+  if (op.type === "attrs") {
+    if (own && i >= 0) ch.attrs = { ...ch.attrs, [op.blockId]: { ...ch.attrs[op.blockId], ...op.attrs } };
+    return;
+  }
+  if (op.type === "insert") {
+    const k = ids.indexOf(op.after);
+    if (k < 0 || k === z) return;
+    if (!own) return die();
+    ch.ids = ids.toSpliced(k + 1, 0, op.block.id);
+    return;
+  }
+  if (i < 0) return; // also a block joined to the end of the last one
+  const lo = i ? 0 : start, hi = i === z ? end : Infinity; // the part of this block inside the span
+  if (op.type === "text") {
+    const to = op.at + op.del;
+    const before = to <= lo && i === 0, behind = op.at >= hi;
+    if (!before && !behind) {
+      if (!own || op.at < lo || to > hi) return die();
+      if (i === z) ch.end = end + op.ins.length - op.del;
+      return;
+    }
+    if (one && start === end && op.at === start && !op.del) {
+      // Typed right at the joint: it goes with the words after it, or before it when whole blocks were taken out.
+      if (ch.whole) ch.start = ch.end = end + op.ins.length;
+      return;
+    }
+    if (before) {
+      ch.start = start + op.ins.length - op.del;
+      if (one) ch.end = end + op.ins.length - op.del;
+    }
+    return;
+  }
+  if (op.type === "split") {
+    if (op.at >= hi && !(ch.whole && one && start === end && op.at === end)) return;
+    if (i === 0 && op.at <= lo) {
+      // Enter before the span: it is in the new block now.
+      const swap = (id) => (id === op.blockId ? op.newId : id);
+      const { [op.blockId]: _, ...attrs } = ch.attrs;
+      ch.ids = ids.map(swap);
+      ch.attrs = { ...attrs, [op.newId]: { ...op.attrs } };
+      ch.was = ch.was.map((b) => (b.id === op.blockId ? { ...b, id: op.newId, attrs: { ...op.attrs } } : b));
+      ch.start = start - op.at;
+      if (one) ch.end = end - op.at;
+      return;
+    }
+    if (!own) return die();
+    ch.ids = ids.toSpliced(i + 1, 0, op.newId);
+    if (i === z) ch.end = end - op.at;
+    return;
+  }
+  // A block of the span joined to the one before it, or taken out.
+  if (!own || !i || (op.type === "remove" && i === z)) return die();
+  ch.ids = ids.toSpliced(i, 1);
+  if (op.type === "merge" && i === z) ch.end = end + joinAt;
+}
+
+// A tracked change follows an operation; it dies when someone changes it from inside or its block goes. True when its
+// place changed.
+function follow(ch, op, joinAt, own = false) {
+  if (!ch.alive) return false;
+  const was = placeOf(ch);
+  if (ch.kind === "span") followSpan(ch, op, joinAt, own);
+  else followOne(ch, op, joinAt);
+  return Object.keys(was).some((k) => was[k] !== ch[k]);
+}
+function followOne(ch, op, joinAt) {
+  if (op.type === "attrs") return;
   if (ch.kind === "split") {
     // An Enter is undone by joining the two blocks again: any other structure change to them ends it.
     if (op.type !== "text" && [op.blockId, op.into, op.newId].some((id) => id && (id === ch.blockId || id === ch.newId))) ch.alive = false;

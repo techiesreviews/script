@@ -250,6 +250,53 @@ export function diff(before, after, caret = null) {
   return ops;
 }
 
+/* ---------- A change across blocks ---------- */
+const sameAttrs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => a[k] === b[k]);
+export const sameDoc = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id && x.text === b[i].text && sameAttrs(x.attrs, b[i].attrs));
+
+/** The one stretch where `before` and `after` differ: blocks `from`..`bTo` of before and `from`..`aTo` of after
+ *  (both included), from `start` in the first block to `tail` characters before the end of the last. `whole`: blocks
+ *  were only taken out, after the end of the first. `caret` as for diff. null when there is nothing to compare. */
+export function changedSpan(before, after, caret = null) {
+  const same = (x, y) => x.id === y.id && x.text === y.text && sameAttrs(x.attrs, y.attrs);
+  const max = Math.min(before.length, after.length);
+  let from = 0, back = 0;
+  while (from < max && same(before[from], after[from])) from++;
+  while (back < max - from && same(before[before.length - 1 - back], after[after.length - 1 - back])) back++;
+  let bTo = before.length - 1 - back, aTo = after.length - 1 - back, whole = false;
+  if (bTo < from && aTo < from) return null;
+  // Whole blocks came or went: a block beside them, the same in both, holds the place.
+  if (bTo < from || aTo < from) {
+    if (from) { from--; whole = aTo === from; } else if (back) { bTo++; aTo++; } else return null;
+  }
+  const b0 = before[from].text, a0 = after[from].text, bz = before[bTo].text, az = after[aTo].text;
+  let start = 0, tail = 0;
+  if (before[from].id === after[from].id) {
+    const most = Math.min(b0.length, a0.length, caret?.blockId === after[from].id ? caret.offset : Infinity);
+    while (start < most && b0[start] === a0[start]) start++;
+  }
+  const room = Math.min(bz.length - (bTo === from ? start : 0), az.length - (aTo === from ? start : 0), caret?.blockId === after[aTo].id ? Math.max(0, az.length - caret.offset) : Infinity);
+  while (tail < room && bz[bz.length - 1 - tail] === az[az.length - 1 - tail]) tail++;
+  return { from, bTo, aTo, start, tail, whole };
+}
+
+/** Like diff, for a change of blocks `from`..`to` of `before` into blocks `from`..`aTo` of `after`, where the last
+ *  `tail` characters stay: they move along by joining or cutting blocks instead of being typed again, so other people's
+ *  carets and typing in them stay with their words. */
+export function spanDiff(before, after, { from, to, aTo, tail }, caret = null) {
+  const work = cloneBlocks(before), ops = [];
+  const push = (op) => { applyOp(work, op); ops.push(op); };
+  const first = work[from], last = work[to], want = after[aTo];
+  const between = work.slice(from + 1, to);
+  if (tail && last.id !== want.id && after[from].id === first.id && !between.some((b) => after.some((x) => x.id === b.id))) {
+    for (const b of between) push({ type: "remove", blockId: b.id });
+    if (to > from) push({ type: "merge", blockId: last.id, into: first.id, at: first.text.length });
+    if (aTo > from && !work.some((b) => b.id === want.id)) push({ type: "split", blockId: first.id, at: work[from].text.length - tail, newId: want.id, attrs: { ...want.attrs } });
+  }
+  ops.push(...diff(work, after, caret));
+  return ops;
+}
+
 /* ---------- Checking operations from someone else ---------- */
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const TEXT_MAX = 200_000;
