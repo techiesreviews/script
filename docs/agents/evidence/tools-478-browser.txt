@@ -1,3 +1,5 @@
+# One Undo for an edit across paragraphs in a shared script (TOOLS-478): headless Chrome, local Worker (wrangler dev), demo script with its B-roll list; 1280 px and 390 px. 2026-12-19T14:29:00Z
+# scripts/smoke-select-across.mjs, full run; step 19 is the shared script, host and guest
 PROOF 1280px drag-select: met — three paragraphs highlighted ("Why does it sound so stiff on camera? | …")
 PROOF 1280px copy: met — "Why does it sound so stiff on camera?\n\nMost of us "… with blank lines, no shot labels
 PROOF 1280px scrollbar press: met — a left and a middle press at innerWidth-4 (on the 15px scrollbar) kept the span, and so did dragging it (the page scrolled 1006 → 1205); Ctrl+C still copied it

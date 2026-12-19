@@ -632,7 +632,7 @@ export class RoomClient {
     this.pending = null;
     this.shadow = cloneBlocks(this.confirmed);
     this.live = live;
-    this.ready = null;
+    this.ready = null; // rare (a refused batch): a change across blocks waiting behind it goes out as a plain difference
     this.mine = [];
   }
   refused({ seq } = {}) {

@@ -84,8 +84,8 @@ adapter = {
 }
 on = { status(s), people(list), carets(), message(msg), changed(), joined(pid) }
 status: connecting | live | away | ended | refused | full
-room.local()  room.localAs(by)  room.caret(c)  room.undoMine()  room.lastStep()  room.undoFor(pid)  room.canUndo(pid)  room.stop()
-// undoMine() returns the step it took back (or null), with what the editor kept on lastStep()
+room.local()  room.localAs(by)  room.caret(c)  room.undoMine()  room.undoFor(pid)  room.canUndo(pid)  room.stop()
+// undoMine() returns the step it took back (or null), with what the editor kept on it
 room.peopleList()  room.caretList()  room.send(msg)  room.sendAll(msg)  room.sendTo(pid, msg)   // the last two: host
 ```
 
