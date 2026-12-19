@@ -961,6 +961,37 @@ test("together: Undo of a delete across paragraphs hands back the step it took, 
   assert.equal(g.c.undoMine(), null);
 });
 
+test("together: the step keeps its shots when someone else presses Enter and types in another paragraph first", async () => {
+  const { host, ha, guest } = await session(four());
+  const g = await guest("Ana");
+  replaceAcross(g, ["p1", 6], ["p3", 5]);
+  const shots = [{ id: "B1" }];
+  g.c.mine.at(-1).shots = shots;
+  await settle(60);
+  ha.type("p4", 4, " good"); host.local();
+  ha.blocks.push({ id: "p5", attrs: { ...ha.blocks[0].attrs }, text: "New one." }); host.local();
+  await settle(60);
+  assert.equal(g.c.undoMine()?.shots, shots);
+  await settle(60);
+  assert.equal(g.a.text(), "First line here.|Second line here.|Note line.|Last good line here.|New one.");
+  assert.equal(ha.text(), g.a.text());
+});
+
+test("together: a delete across paragraphs behind a refused batch still reaches the host", async () => {
+  const { ha, guest } = await session(four());
+  ha.validBlocks = (blocks) => !blocks.some((b) => b.text.includes("BAD"));
+  const g = await guest("Ana");
+  g.a.blocks[0].text = "First line hereBAD.";
+  g.c.local();
+  assert.ok(g.c.pending);
+  replaceAcross(g, ["p1", 6], ["p3", 5]);
+  await settle(200);
+  g.c.local();
+  await settle(60);
+  assert.equal(g.a.text(), ha.text(), "both tabs show the same");
+  assert.equal(g.a.text(), "First line.|Last line here.");
+});
+
 test("together: Undo of a delete across paragraphs keeps what others typed around it", async () => {
   const { host, ha, guest } = await session(four());
   const g = await guest("Ana");
