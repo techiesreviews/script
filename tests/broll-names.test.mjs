@@ -70,7 +70,7 @@ function fixture({ blocked = false } = {}) {
   // The browser store as app.js makes it (handle-store.js): the stand-in IndexedDB, and local storage read from the sandbox.
   sandbox.idbLinkedNames = createHandleStore(sandbox).linkedNames;
   const context = vm.createContext(sandbox);
-  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "followTitle", "openScript"].map(functionSource).join("\n")}`, context);
+  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "followTitle", "openBlockers", "openScript"].map(functionSource).join("\n")}`, context);
   return { fail, stored, state, loaded, notices, renamed, created, run: (code) => vm.runInContext(code, context) };
 }
 

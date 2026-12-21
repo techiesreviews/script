@@ -74,6 +74,7 @@ function linkFixture({ hash, answer, guest = false, room = false, sharing = fals
   const calls = [];
   const sandbox = {
     roomLink: room ? {} : null, state: { guest, doc, handle, pendingDraft, conflict }, together: sharing ? { sharing: true } : null, isDirty: () => dirty,
+    askingToOpen: null,
     parseLink: (h) => (h.startsWith("#room=") ? {} : null), readNewLink, location: { hash, pathname: "/", search: "" },
     history: { replaceState: (_, __, url) => { calls.push(["address", url]); sandbox.location.hash = ""; } },
     // A line with its own button records the button's label and what a click on it does.
@@ -83,7 +84,10 @@ function linkFixture({ hash, answer, guest = false, room = false, sharing = fals
     openHandle: (h) => calls.push(["openHandle", h]),
     openScript: (args) => { calls.push(["open", args.markdown]); return answer; },
   };
-  vm.runInContext(APP.slice(start, APP.indexOf("\n}\n", start) + 2), vm.createContext(sandbox));
+  // openNewLink reads what stops an open from openBlockers, so the page's own copy of it runs too.
+  const blockers = APP.indexOf("\nfunction openBlockers() {") + 1;
+  vm.runInContext(APP.slice(blockers, APP.indexOf("\n}\n", blockers) + 2), vm.createContext(sandbox));
+  vm.runInContext(APP.slice(start, APP.indexOf("\n}\n", start) + 2), sandbox);
   vm.runInContext("openNewLink()", sandbox);
   return calls;
 }

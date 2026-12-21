@@ -4364,10 +4364,24 @@ function handleCall(call, ws = agent.ws) {
 
 /* ---------- The agent opens a script or puts in its whole text (step H, Lex 2026-10-29) ---------- */
 const NO_SCRIPT = "No script is open in the editor. Open one with open_script (list_scripts gives the person's recent scripts), or ask the person to open one.";
-function busyChoice() {
-  if (askingToOpen) return `The editor is waiting for the person to answer whether to open ${askingToOpen}. Try again after they answer.`;
-  if (state.pendingDraft) return "The editor is waiting for the person to choose Restore or Discard for unsaved changes. Ask them to choose first.";
-  if (state.conflict) return "The script's file changed on disk and the editor is waiting for the person to choose a version. Ask them to choose first.";
+// Everything that stops another script from opening now, each one that holds: an agent's open waits for the person's
+// Open or Not now (asking), the script is shared, Restore or Discard waits (draft), the file changed on disk and waits
+// for a choice (conflict), or a script with no file has unsaved changes. Each caller picks them in its own order and
+// says them in its own words: the agent's open_script, the agent's Open button and the new-script link.
+function openBlockers() {
+  const open = !!state.doc;
+  return {
+    asking: !!askingToOpen,
+    sharing: !!together?.sharing,
+    draft: open && !!state.pendingDraft,
+    conflict: open && !!state.conflict,
+    unsaved: open && !state.handle && isDirty(),
+  };
+}
+function busyChoice(blockers = openBlockers()) {
+  if (blockers.asking) return `The editor is waiting for the person to answer whether to open ${askingToOpen}. Try again after they answer.`;
+  if (blockers.draft) return "The editor is waiting for the person to choose Restore or Discard for unsaved changes. Ask them to choose first.";
+  if (blockers.conflict) return "The script's file changed on disk and the editor is waiting for the person to choose a version. Ask them to choose first.";
   return "";
 }
 function scriptProblem(markdown) {
@@ -4383,12 +4397,13 @@ async function scriptList() {
   return { open: state.doc ? state.name : null, recent };
 }
 async function openScript(args, by) {
-  if (askingToOpen) return { error: busyChoice() };
-  if (together?.sharing) return { error: "The person is sharing this script with others; opening another one would end that. Ask them to stop sharing first." };
-  const busy = state.doc ? busyChoice() : "";
+  const blockers = openBlockers();
+  if (blockers.asking) return { error: busyChoice(blockers) };
+  if (blockers.sharing) return { error: "The person is sharing this script with others; opening another one would end that. Ask them to stop sharing first." };
+  const busy = busyChoice(blockers);
   if (busy) return { error: busy };
   // A script without a file can't be saved on the way out: leaving it would leave it only as a hidden draft.
-  if (state.doc && !state.handle && isDirty()) return { error: `The script open now (${state.name}) is not saved yet. Ask the person to save it first (Ctrl/Cmd+S).` };
+  if (blockers.unsaved) return { error: `The script open now (${state.name}) is not saved yet. Ask the person to save it first (Ctrl/Cmd+S).` };
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
     if (problem) return { error: problem };
@@ -4447,8 +4462,9 @@ async function openScript(args, by) {
     if (choice) return;
     choice = "open";
     // Things may have changed since the line showed up (sharing, a choice, unsaved text without a file), or the
-    // browser's prompt may be refused: then nothing opens and the line goes, as with Not now.
-    const allowed = () => line === lineSeq && !together?.sharing && !(state.doc && (state.pendingDraft || state.conflict || (!state.handle && isDirty())));
+    // browser's prompt may be refused: then nothing opens and the line goes, as with Not now. Its own question is this
+    // line, so only the other blockers count.
+    const allowed = () => line === lineSeq && Object.entries(openBlockers()).every(([name, holds]) => name === "asking" || !holds);
     const ok = allowed() && (await permitted(r.handle, true));
     if (choice !== "open") return;
     if (!(ok && allowed())) return notNow();
@@ -4927,11 +4943,14 @@ function openNewLink() {
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
   // The file-changed answer can still be owed with no question on screen ("Open that version" found no file, so saving
   // can't read it either); opening another script is the step that clears it.
-  const failed = () => say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
-    : state.doc && state.conflict ? "The file changed on disk: open another script, then send it again."
-    : state.doc && state.pendingDraft ? "Choose Restore or Discard first, then send it again."
-    : together?.sharing ? "Stop sharing first, then send it again."
-    : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+  const failed = () => {
+    const blockers = openBlockers();
+    say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
+      : blockers.conflict ? "The file changed on disk: open another script, then send it again."
+      : blockers.draft ? "Choose Restore or Discard first, then send it again."
+      : blockers.sharing ? "Stop sharing first, then send it again."
+      : blockers.unsaved ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+  };
   openScript({ markdown: link.markdown }).then((r) => {
     if (r.error) failed();
     else if (r.kept) say(r.kept.listed ? `${r.kept.name} is in your recent scripts` : `${r.kept.name} is saved in this browser, but your recent scripts couldn't list it`,
