@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 24 files, 617754 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 24 files, 618572 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -454,6 +454,12 @@
 ✔ new-script link: a guest's tab, or an address that is also an edit link, ignores it and keeps the address
 ✔ new script from words: the open counter is wired into loadText
 ✔ new script from words: a script the person opened meanwhile is never replaced
+✔ open blockers: nothing holds on an empty page, and with no script open only an agent's question and sharing count
+✔ open blockers: every blocker that holds is named, not only the first
+✔ open blockers: unsaved means a script with no file and changes; one with a file is saved on the way out
+✔ open blockers: the agent's open_script says the first in its own order: question, sharing, Restore or Discard, changed file, no file
+✔ open blockers: the agent's other tools wait only for a question on screen, never for sharing or a script with no file
+✔ open blockers: the three places that open a script read them from openBlockers, not from the page's state
 ✔ press: a mouse lifts after 5 px, moves follow, and a release after the lift is a drop; the listeners go
 ✔ press: a release before the lift is a tap, for a mouse and a finger
 ✔ press: a finger lifts after holding still for HOLD_MS, at where it is; a small wobble is fine
@@ -472,7 +478,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 24 files, 617754 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 24 files, 618572 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -820,9 +826,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 818
+ℹ tests 824
 ℹ suites 0
-ℹ pass 818
+ℹ pass 824
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
