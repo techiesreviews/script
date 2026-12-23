@@ -81,7 +81,7 @@ export function createStudioHelper({
     try {
       const current = (await client.readRole(videoId, role))?.text || "";
       const own = current === recognising.get(key); // still what the script gave on opening
-      if (current && current !== next && !own && (await fingerprint(current)) !== written.get(key)) return;
+      if (current && !own && (await fingerprint(current)) !== written.get(key)) return;
       if (current !== next) await client.writeRole(videoId, role, next);
       written.set(key, await fingerprint(next));
     } catch { /* optional */ }
