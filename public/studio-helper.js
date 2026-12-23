@@ -11,6 +11,18 @@ export const sameHelperHandle = (a, b) => isHelperHandle(a) && isHelperHandle(b)
 export const helperKeyOf = (handle) => `helper:${handle.videoId}:${handle.role || "script"}`;
 
 /**
+ * What the editor wrote last to each optional file, as { get(key), set(key, fingerprint) }. `storage` returns the
+ * browser's local storage, so it outlives a reload; when that is full or blocked, this tab still remembers.
+ */
+export function writtenStore(storage, prefix = "") {
+  const here = new Map();
+  return {
+    get(key) { try { return storage().getItem(prefix + key) ?? here.get(key); } catch { return here.get(key); } },
+    set(key, value) { here.set(key, value); try { storage().setItem(prefix + key, value); } catch { /* kept in this tab */ } },
+  };
+}
+
+/**
  * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter, written })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
@@ -66,8 +78,23 @@ export function createStudioHelper({
     } catch { /* optional */ }
   }
 
+  // Files from before the editor kept that record: one that still holds exactly what this script gives, before anything
+  // in it changed, is the editor's own. Call it when a script opens and when its B-roll list is ready.
+  async function recognise(handle, { doc = null, brollMd = null } = {}) {
+    const check = async (role, text) => {
+      const key = `${handle.videoId}:${role}`;
+      if (!text || written.get(key)) return;
+      try {
+        if ((await client.readRole(handle.videoId, role))?.text === text) written.set(key, await fingerprint(text));
+      } catch { /* optional */ }
+    };
+    await check("prompter", doc && exportPrompter(doc));
+    await check("brollMd", brollMd);
+  }
+
   async function writeHandle(handle, text, { doc = null, brollMd = null, brollJson = null } = {}) {
-    // The extras come from the open script; a script saved after you left it must not get them.
+    // The extras come from the open script; a script saved after you left it must not get them. Its own last B-roll
+    // and cue changes reach their files at the next save after it is opened again.
     const ownExtras = (handle.role || "script") === "script" && sameHelperHandle(handle, getState().handle);
     await client.writeRole(handle.videoId, handle.role || "script", text);
     if (ownExtras) {
@@ -135,6 +162,7 @@ export function createStudioHelper({
       return { action: "skip", reason: "same-video" };
     }
     if (isActivelyTyping() || (st.doc && isDirty() && !st.handle)) {
+      loads++; // this pick is the newest: an older one still on its way opens nothing
       showSwitchBanner(meta, () => loadVideo(id, meta, { createIfMissing: true }));
       return { action: "prompted", videoId: id };
     }
@@ -146,6 +174,7 @@ export function createStudioHelper({
     isConnected: () => connected,
     activeVideoId: () => activeVideoId,
     makeHandle,
+    recognise,
     writeHandle,
     loadVideo,
     onHelperReady,
