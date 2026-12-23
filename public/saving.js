@@ -298,7 +298,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
 
   const request = (force, auto) => ({
     handle: script.handle, name: script.name, text: editor.text(), browser: script.inBrowser,
-    savedText: script.savedText, force, auto,
+    savedText: script.savedText, force, auto, extras: editor.extras?.(),
   });
   // A script the person left could not be written: its draft (under its own key) is stamped now, so reopening it
   // offers "Unsaved changes from …".
@@ -320,7 +320,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
       try {
         if (await files.permitted(snap.handle, false)) {
           if (!(await diskConflict(snap.handle, snap))) {
-            return { handle: snap.handle, text: snap.text, modified: await files.write(snap.handle, snap.text) };
+            return { handle: snap.handle, text: snap.text, modified: await files.write(snap.handle, snap.text, snap.extras) };
           }
         }
       } catch { /* kept as a draft below */ }
@@ -353,6 +353,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
     stop();
     const { handle, savedText, inBrowser } = script;
     const text = editor.text();
+    const extras = editor.extras?.(); // taken with the text: another script may be open by the time it is written
     let written = null;
     script.saving = true;
     script.autoSaving = auto;
@@ -372,7 +373,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
             on.conflict(conflict.at);
           } else if (!conflict) {
             // Written to the file it was made for, even if another script was opened meanwhile.
-            written = { handle, text, modified: await files.write(handle, text) };
+            written = { handle, text, modified: await files.write(handle, text, extras) };
             if (handle === script.handle) {
               script.fileModified = written.modified;
               script.conflict = false;

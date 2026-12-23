@@ -88,7 +88,8 @@ export function createStudioHelper({
   }
 
   // Files from before the editor kept that record: one that still holds exactly what this script gives, before anything
-  // in it changed, is the editor's own. Call it when a script opens and when its B-roll list is ready.
+  // in it changed, is the editor's own (also when someone else wrote the same words). One that is older than the list
+  // can't be told from one changed by hand, so it stays; delete it and the next save writes it anew. Call it when a script opens and when its B-roll list is ready.
   async function recognise(handle, { doc = null, brollMd = null } = {}) {
     const key = (role) => `${handle.videoId}:${role}`;
     const files = Object.entries({ prompter: doc && exportPrompter(doc), brollMd }).filter(([role, text]) => text && !written.get(key(role)));
@@ -104,11 +105,10 @@ export function createStudioHelper({
   }
 
   async function writeHandle(handle, text, { doc = null, brollMd = null, brollJson = null } = {}) {
-    // The extras come from the open script; a script saved after you left it must not get them. Its own last B-roll
-    // and cue changes reach their files at the next save after it is opened again.
-    const ownExtras = (handle.role || "script") === "script" && sameHelperHandle(handle, getState().handle);
+    // saving.js takes the extras at the same moment as the text, so they are this script's own, also when another
+    // script is open by now.
     await client.writeRole(handle.videoId, handle.role || "script", text);
-    if (ownExtras) {
+    if ((handle.role || "script") === "script") {
       const cues = doc && exportPrompter(doc);
       if (cues) await syncRole(handle.videoId, "prompter", cues);
       if (typeof brollMd === "string") await syncRole(handle.videoId, "brollMd", brollMd);

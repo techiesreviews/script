@@ -900,6 +900,25 @@ test("together: one Ctrl+Z brings back a delete across paragraphs, for host and 
   }
 });
 
+test("together: one Ctrl+Z brings back whole paragraphs taken from the top, or takes back ones put there", async () => {
+  const { ha, guest } = await session(four());
+  const g = await guest("Ana"), before = cloneBlocks(ha.blocks);
+  const steps = [() => g.a.blocks.splice(0, 2), () => g.a.blocks.unshift(para("n1", "New one."), para("n2", "New two."))];
+  for (const step of steps) {
+    step();
+    g.a.at = { blockId: g.a.blocks[0].id, offset: 0 };
+    g.c.local();
+    await settle(60);
+    assert.equal(ha.text(), g.a.text());
+    assert.notDeepEqual(ha.blocks, before);
+    assert.ok(g.c.undoMine());
+    await settle(60);
+    assert.deepEqual(ha.blocks, before);
+    assert.deepEqual(g.a.blocks, before);
+    assert.ok(!g.c.undoMine(), "it was one step");
+  }
+});
+
 test("together: typing over everything, and typing on, is one Undo step", async () => {
   const { ha, guest } = await session(four());
   const g = await guest("Ana");

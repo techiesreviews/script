@@ -64,4 +64,4 @@ PROOF 390px moved shot on mouse-over: met — the orange frame stays (oklch(0.70
 PROOF 390px list linked again: met — after a span delete moved B2 ("Moved here"), the demo's list was linked through the file field and Undo put the words back: B2 shows on its paragraph with no "Moved here"
 PROOF 390px shared script: met — a span from before sharing ends; guest and host each delete across three paragraphs, the other person's Undo leaves it alone, and one own Undo puts words and shots back in both tabs
 PROOF 390px after sharing: met — once sharing stops, a drag still selects across paragraphs
-RESULT: ok tools-470-browser 64/64 checks at 1280 and 390 px
+RESULT: ok tools-478-browser 64/64 checks at 1280 and 390 px
