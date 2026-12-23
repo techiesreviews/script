@@ -282,6 +282,87 @@ test("studio helper: loads script on helperready, avoids clobbering active typin
   assert.equal(r4.reason, "editor-busy");
 });
 
+// A Studio Helper folder in memory; `kept` stands in for the browser's local storage, so a second helper is a reload.
+function helperFolder(files = {}) {
+  const roles = new Map(Object.entries(files)), kept = new Map(), loaded = [];
+  const client = {
+    readRole: async (id, role) => (roles.has(`${id}:${role}`) ? { text: roles.get(`${id}:${role}`) } : null),
+    writeRole: async (id, role, text) => { roles.set(`${id}:${role}`, text); },
+  };
+  let open = null;
+  const tab = () => createStudioHelper({
+    client,
+    getState: () => ({ doc: open && {}, handle: open, guest: false, hasRoomLink: false }),
+    isDirty: () => false,
+    loadScript: (text, { handle }) => { open = handle; loaded.push(handle.videoId); },
+    exportPrompter: (doc) => doc.cues,
+    written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) },
+  });
+  return { roles, client, loaded, tab, open: (handle) => { open = handle; } };
+}
+
+test("studio helper: a b-roll.md or prompter.md someone else wrote survives every script save", async () => {
+  const f = helperFolder({ "v:brollMd": "# Notes by hand\n", "v:prompter": "Cues by hand" });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  for (const n of [1, 2]) await helper.writeHandle(handle, `Script ${n}`, { doc: { cues: `Cues ${n}` }, brollMd: `# List ${n}\n` });
+  assert.equal(f.roles.get("v:script"), "Script 2");
+  assert.equal(f.roles.get("v:brollMd"), "# Notes by hand\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues by hand");
+});
+
+test("studio helper: its own b-roll.md and prompter.md keep updating, also after a reload, until someone edits them", async () => {
+  const f = helperFolder();
+  let helper = f.tab();
+  const handle = helper.makeHandle("v");
+  f.open(handle);
+  const save = (n) => helper.writeHandle(handle, `Script ${n}`, { doc: { cues: `Cues ${n}` }, brollMd: `# List ${n}\n` });
+  await save(1);
+  await save(2);
+  assert.equal(f.roles.get("v:brollMd"), "# List 2\n");
+  helper = f.tab();
+  await save(3);
+  assert.equal(f.roles.get("v:brollMd"), "# List 3\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues 3");
+  f.roles.set("v:brollMd", "# List 3, edited by hand\n");
+  await save(4);
+  assert.equal(f.roles.get("v:brollMd"), "# List 3, edited by hand\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues 4");
+});
+
+test("studio helper: a b-roll.md that can't be read is left alone, and the script still saves", async () => {
+  const f = helperFolder({ "v:brollMd": "# Notes by hand\n" });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  f.client.readRole = async () => { throw new Error("HTTP 500"); };
+  await helper.writeHandle(handle, "Script", { brollMd: "# List\n" });
+  assert.equal(f.roles.get("v:script"), "Script");
+  assert.equal(f.roles.get("v:brollMd"), "# Notes by hand\n");
+});
+
+test("studio helper: a script saved after you left it never gets the open script's B-roll or cues", async () => {
+  const f = helperFolder();
+  const helper = f.tab(), left = helper.makeHandle("a");
+  f.open(helper.makeHandle("b"));
+  await helper.writeHandle(left, "Script A", { doc: { cues: "Cues B" }, brollMd: "# List B\n" });
+  assert.equal(f.roles.get("a:script"), "Script A");
+  assert.equal(f.roles.has("a:brollMd"), false);
+  assert.equal(f.roles.has("a:prompter"), false);
+});
+
+test("studio helper: with two quick picks the last one opens, whichever answers first", async () => {
+  const f = helperFolder({ "a:script": "A", "b:script": "B" });
+  const helper = f.tab(), read = f.client.readRole;
+  let answerA;
+  f.client.readRole = async (id, role) => { if (id === "a") await new Promise((r) => { answerA = r; }); return read(id, role); };
+  const a = helper.onVideoSelect({ id: "a" });
+  await helper.onVideoSelect({ id: "b" });
+  answerA();
+  assert.equal((await a).action, "skip");
+  assert.deepEqual(f.loaded, ["b"]);
+  assert.equal(helper.activeVideoId(), "b");
+});
+
 test("studio helper fallback: offline helper probe fails silently and read errors do not throw", async () => {
   const offlineClient = createHelperClient({
     fetchImpl: async () => { throw new Error("ECONNREFUSED"); },

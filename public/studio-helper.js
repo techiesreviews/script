@@ -2,6 +2,7 @@
 // Connects only when <techies-suite enable-helper> reports the local daemon (127.0.0.1:47830).
 // When absent, every call is a silent no-op and the editor keeps its browser/OPFS/picker behavior.
 import { createHelperClient } from "./suite/video-folder.js";
+import { fingerprint } from "./saving.js";
 
 export const isHelperHandle = (handle) => Boolean(handle && handle.helper === true && typeof handle.videoId === "string");
 
@@ -10,9 +11,11 @@ export const sameHelperHandle = (a, b) => isHelperHandle(a) && isHelperHandle(b)
 export const helperKeyOf = (handle) => `helper:${handle.videoId}:${handle.role || "script"}`;
 
 /**
- * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter })
+ * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter, written })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
+ * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
+ * the app gives local storage, so it outlives a reload.
  */
 export function createStudioHelper({
   client = createHelperClient(),
@@ -22,11 +25,12 @@ export function createStudioHelper({
   loadScript,
   showSwitchBanner = () => {},
   exportPrompter = () => "",
+  written = new Map(),
 } = {}) {
   let connected = false;
   let videos = [];
   let activeVideoId = "";
-  const syncedPrompter = new Map(); // videoId -> last prompter text written by this tab
+  let loads = 0; // the newest loadVideo; an older one that answers later opens nothing
 
   function videoById(id) {
     return videos.find((v) => v.id === id) || null;
@@ -50,36 +54,26 @@ export function createStudioHelper({
     };
   }
 
-  async function syncPrompterRole(videoId, doc) {
-    if (!doc) return false;
-    const nextPrompter = exportPrompter(doc);
-    if (!nextPrompter) return false;
+  // prompter.md and b-roll.md are also written by hand and by agents. Write one only when it is missing, empty or
+  // still what this editor wrote last. A failure never blocks the script's own save.
+  async function syncRole(videoId, role, next) {
+    const key = `${videoId}:${role}`;
     try {
-      const existing = await client.readRole(videoId, "prompter");
-      const currentText = typeof existing?.text === "string" ? existing.text : null;
-      const lastWritten = syncedPrompter.get(videoId);
-      // Write prompter.md when it does not exist yet or still matches what this editor wrote;
-      // leave hand-edited cue files intact.
-      if (currentText == null || currentText === "" || currentText === lastWritten) {
-        if (currentText !== nextPrompter) {
-          await client.writeRole(videoId, "prompter", nextPrompter);
-        }
-        syncedPrompter.set(videoId, nextPrompter);
-        return true;
-      }
-    } catch {
-      // Optional sync failure never blocks the primary script save.
-    }
-    return false;
+      const current = (await client.readRole(videoId, role))?.text || "";
+      if (current && current !== next && (await fingerprint(current)) !== written.get(key)) return;
+      if (current !== next) await client.writeRole(videoId, role, next);
+      written.set(key, await fingerprint(next));
+    } catch { /* optional */ }
   }
 
   async function writeHandle(handle, text, { doc = null, brollMd = null, brollJson = null } = {}) {
+    // The extras come from the open script; a script saved after you left it must not get them.
+    const ownExtras = (handle.role || "script") === "script" && sameHelperHandle(handle, getState().handle);
     await client.writeRole(handle.videoId, handle.role || "script", text);
-    if ((handle.role || "script") === "script") {
-      if (doc) await syncPrompterRole(handle.videoId, doc);
-      if (typeof brollMd === "string") {
-        try { await client.writeRole(handle.videoId, "brollMd", brollMd); } catch { /* optional */ }
-      }
+    if (ownExtras) {
+      const cues = doc && exportPrompter(doc);
+      if (cues) await syncRole(handle.videoId, "prompter", cues);
+      if (typeof brollMd === "string") await syncRole(handle.videoId, "brollMd", brollMd);
       if (brollJson != null) {
         try { await client.writeRole(handle.videoId, "brollJson", brollJson); } catch { /* optional */ }
       }
@@ -89,12 +83,14 @@ export function createStudioHelper({
 
   async function loadVideo(videoId, videoMeta = null, { createIfMissing = false } = {}) {
     const meta = videoMeta || videoById(videoId) || { id: videoId, title: videoId };
+    const load = ++loads;
     let res = null;
     try {
       res = await client.readRole(videoId, "script");
     } catch {
       return { action: "error", videoId };
     }
+    if (load !== loads) return { action: "skip", reason: "newer-pick", videoId };
     if (res == null || typeof res.text !== "string") {
       if (!createIfMissing) return { action: "missing", videoId };
       const title = meta.title || meta.name || videoId;
