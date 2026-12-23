@@ -394,6 +394,27 @@ test("studio helper: its own files from before it kept a record are recognised o
   }
 });
 
+test("studio helper: a save that finishes while an old file is being recognised keeps its own record", async () => {
+  const f = helperFolder({ "v:prompter": "Cues 1" });
+  const helper = f.tab(), handle = helper.makeHandle("v"), read = f.client.readRole;
+  f.open(handle);
+  let answer;
+  f.client.readRole = async (id, role) => {
+    f.client.readRole = read;
+    const old = await read(id, role);
+    await new Promise((done) => { answer = done; });
+    return old;
+  };
+  const recognising = helper.recognise(handle, { doc: { cues: "Cues 1" } });
+  while (!answer) await Promise.resolve();
+  f.roles.delete("v:prompter");
+  await helper.writeHandle(handle, "Script 2", { doc: { cues: "Cues 2" } });
+  answer();
+  await recognising;
+  await helper.writeHandle(handle, "Script 3", { doc: { cues: "Cues 3" } });
+  assert.equal(f.roles.get("v:prompter"), "Cues 3");
+});
+
 test("studio helper: what it wrote outlives a reload, and a blocked storage still remembers in this tab", () => {
   const kept = new Map(), storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
   writtenStore(() => storage, "p:").set("v:brollMd", "abc");

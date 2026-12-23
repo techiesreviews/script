@@ -3064,6 +3064,7 @@ const studioHelper = createStudioHelper({
   written: helperWritten,
 });
 // Once when a video's script opens (its cues), and once more when its B-roll list is ready.
+// A script kept aside is compared as it is in memory, on purpose: if its draft moved on, its files stay as they are.
 let recognised = "";
 function recogniseHelperFiles() {
   if (!state.doc || state.guest || !isHelperHandle(state.handle)) return;
