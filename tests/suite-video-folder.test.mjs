@@ -311,6 +311,16 @@ test("studio helper: a b-roll.md or prompter.md someone else wrote survives ever
   assert.equal(f.roles.get("v:prompter"), "Cues by hand");
 });
 
+test("studio helper: a file someone else wrote stays theirs, also when it equals what a save would write", async () => {
+  const f = helperFolder({ "v:brollMd": "# List 2\n", "v:prompter": "Cues 2" });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  for (const n of [2, 3]) await helper.writeHandle(handle, `Script ${n}`, { doc: { cues: `Cues ${n}` }, brollMd: `# List ${n}\n` });
+  assert.equal(f.roles.get("v:script"), "Script 3");
+  assert.equal(f.roles.get("v:brollMd"), "# List 2\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues 2");
+});
+
 test("studio helper: its own b-roll.md and prompter.md keep updating, also after a reload, until someone edits them", async () => {
   const f = helperFolder();
   let helper = f.tab();
@@ -464,6 +474,13 @@ test("studio helper: what it wrote outlives a reload, and a blocked storage stil
   assert.equal(full.get("v:brollMd"), "old");
   full.set("v:brollMd", "new");
   assert.equal(full.get("v:brollMd"), "new");
+  let refuse = true;
+  const again = writtenStore(() => ({ getItem: storage.getItem, setItem: (k, v) => { if (refuse) throw new Error("full"); kept.set(k, v); } }), "q:");
+  again.set("k", "a");
+  refuse = false;
+  again.set("k", "b");
+  kept.set("q:k", "c");
+  assert.equal(again.get("k"), "c");
 });
 
 test("studio helper fallback: offline helper probe fails silently and read errors do not throw", async () => {
