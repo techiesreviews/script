@@ -3047,6 +3047,12 @@ function helperSaveExtras() {
   const brollMd = brollStatus() === "ok" ? brollApi?.exports?.()?.[0]?.text ?? null : null;
   return { doc, brollMd };
 }
+// Without local storage (full or blocked) this tab still remembers what it wrote.
+const helperWrittenHere = new Map();
+const helperWritten = {
+  get: (key) => { try { return localStorage.getItem(`${LS}helperWrote:${key}`) ?? helperWrittenHere.get(key); } catch { return helperWrittenHere.get(key); } },
+  set: (key, value) => { helperWrittenHere.set(key, value); try { localStorage.setItem(`${LS}helperWrote:${key}`, value); } catch { /* kept in this tab */ } },
+};
 const studioHelper = createStudioHelper({
   getState: () => ({ doc: state.doc, handle: state.handle, guest: state.guest, hasRoomLink: !!roomLink }),
   isDirty,
@@ -3059,6 +3065,7 @@ const studioHelper = createStudioHelper({
     showBanner(`Unsaved edits in ${state.name}`, [[`Open ${title}`, () => { hideBanner(); proceed(); }], ["Stay here", hideBanner]]);
   },
   exportPrompter: (doc) => Doc.exportPrompter(doc),
+  written: helperWritten,
 });
 
 // Saving lives in saving.js (TOOLS-308): it gets the file system, local storage and the clock, and writes the save
