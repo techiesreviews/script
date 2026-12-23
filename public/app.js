@@ -14,7 +14,7 @@ import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot
 import * as Aside from "./aside.js";
 import { createScriptKeys, createHandOver, createInUse } from "./script-keys.js";
 import { createHandleStore } from "./handle-store.js";
-import { createStudioHelper, writtenStore, isHelperHandle, sameHelperHandle, helperKeyOf } from "./studio-helper.js";
+import { createStudioHelper, writtenStore, isHelperHandle, helperKeyOf } from "./studio-helper.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -3078,9 +3078,9 @@ function recogniseHelperFiles() {
 // fields of `state`; what the person sees follows through `on`.
 const saving = createSaving({
   script: state,
-  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), dirty: () => isDirty(), paused: () => !!commandNow() },
+  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), dirty: () => isDirty(), paused: () => !!commandNow() },
   files: {
-    write: (handle, text) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, helperSaveExtras()) : writeHandle(handle, text)),
+    write: (handle, text, extras) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, extras) : writeHandle(handle, text)),
     file: (handle) => handle.getFile(),
     permitted: (handle, ask) => (isHelperHandle(handle) ? true : permitted(handle, ask)),
     get pickSave() { return "showSaveFilePicker" in window ? (name) => window.showSaveFilePicker({ suggestedName: name, types: FILE_TYPES }) : null; },

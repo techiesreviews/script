@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 24 files, 621748 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 24 files, 622232 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -479,7 +479,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 24 files, 621748 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 24 files, 622232 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -554,6 +554,7 @@
 ✔ together: a tab without a secret never takes over a live entry, and its client id stays tied
 ✔ together: a host tab that heard nothing from its room for 7 days does not make it anew
 ✔ together: one Ctrl+Z brings back a delete across paragraphs, for host and guest
+✔ together: one Ctrl+Z brings back whole paragraphs taken from the top, or takes back ones put there
 ✔ together: typing over everything, and typing on, is one Undo step
 ✔ together: typed letters that match the deleted text still count as typing on
 ✔ together: a delete across paragraphs that waits keeps what the host types after it meanwhile
@@ -751,11 +752,14 @@
 ✔ studio helper: a file someone else wrote stays theirs, also when it equals what a save would write
 ✔ studio helper: its own b-roll.md and prompter.md keep updating, also after a reload, until someone edits them
 ✔ studio helper: a b-roll.md that can't be read is left alone, and the script still saves
-✔ studio helper: a script saved after you left it never gets the open script's B-roll or cues
+✔ studio helper: leaving a video while its save is on its way gives its own files its last change
+✔ studio helper: leaving a video while its save is waiting behind another gives its own files its last change
+✔ studio helper: a script saved without cues or a list writes only the script
 ✔ studio helper: with two quick picks the last one opens, whichever answers first
 ✔ studio helper: a pick that waits in the switch banner also stops an older pick
 ✔ studio helper: picking the open video again stops an older pick still on its way
 ✔ studio helper: its own files from before it kept a record are recognised on opening, hand-changed ones are not
+✔ studio helper: an old b-roll.md from before the list's last change is left as it is, and a deleted one is written anew
 ✔ studio helper: a save that finishes while an old file is being recognised keeps its own record
 ✔ studio helper: a save while an old file is still being recognised writes the new text
 ✔ studio helper: what it wrote outlives a reload, and a blocked storage still remembers in this tab
@@ -839,9 +843,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 837
+ℹ tests 841
 ℹ suites 0
-ℹ pass 837
+ℹ pass 841
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
