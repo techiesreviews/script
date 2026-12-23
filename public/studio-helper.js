@@ -16,9 +16,16 @@ export const helperKeyOf = (handle) => `helper:${handle.videoId}:${handle.role |
  */
 export function writtenStore(storage, prefix = "") {
   const here = new Map();
+  const unsaved = new Set(); // keys the storage refused: what it still holds for them is old
   return {
-    get(key) { try { return storage().getItem(prefix + key) ?? here.get(key); } catch { return here.get(key); } },
-    set(key, value) { here.set(key, value); try { storage().setItem(prefix + key, value); } catch { /* kept in this tab */ } },
+    get(key) {
+      if (unsaved.has(key)) return here.get(key);
+      try { return storage().getItem(prefix + key) ?? here.get(key); } catch { return here.get(key); }
+    },
+    set(key, value) {
+      here.set(key, value);
+      try { storage().setItem(prefix + key, value); unsaved.delete(key); } catch { unsaved.add(key); }
+    },
   };
 }
 
@@ -43,6 +50,7 @@ export function createStudioHelper({
   let videos = [];
   let activeVideoId = "";
   let loads = 0; // the newest loadVideo; an older one that answers later opens nothing
+  const recognising = new Map(); // what recognise() is looking for in a file right now
 
   function videoById(id) {
     return videos.find((v) => v.id === id) || null;
@@ -72,7 +80,8 @@ export function createStudioHelper({
     const key = `${videoId}:${role}`;
     try {
       const current = (await client.readRole(videoId, role))?.text || "";
-      if (current && current !== next && (await fingerprint(current)) !== written.get(key)) return;
+      const own = current === recognising.get(key); // still what the script gave on opening
+      if (current && current !== next && !own && (await fingerprint(current)) !== written.get(key)) return;
       if (current !== next) await client.writeRole(videoId, role, next);
       written.set(key, await fingerprint(next));
     } catch { /* optional */ }
@@ -81,17 +90,17 @@ export function createStudioHelper({
   // Files from before the editor kept that record: one that still holds exactly what this script gives, before anything
   // in it changed, is the editor's own. Call it when a script opens and when its B-roll list is ready.
   async function recognise(handle, { doc = null, brollMd = null } = {}) {
-    const check = async (role, text) => {
-      const key = `${handle.videoId}:${role}`;
-      if (!text || written.get(key)) return;
+    const key = (role) => `${handle.videoId}:${role}`;
+    const files = Object.entries({ prompter: doc && exportPrompter(doc), brollMd }).filter(([role, text]) => text && !written.get(key(role)));
+    for (const [role, text] of files) recognising.set(key(role), text); // a save can come before the reads below
+    for (const [role, text] of files) {
       try {
         const same = (await client.readRole(handle.videoId, role))?.text === text;
         const print = same && await fingerprint(text);
-        if (print && !written.get(key)) written.set(key, print); // a save while this read was on its way knows better
+        if (print && !written.get(key(role))) written.set(key(role), print); // a save while this read was on its way knows better
       } catch { /* optional */ }
-    };
-    await check("prompter", doc && exportPrompter(doc));
-    await check("brollMd", brollMd);
+      if (recognising.get(key(role)) === text) recognising.delete(key(role));
+    }
   }
 
   async function writeHandle(handle, text, { doc = null, brollMd = null, brollJson = null } = {}) {
@@ -161,6 +170,7 @@ export function createStudioHelper({
     const st = getState();
     if (st.guest) return { action: "skip", reason: "guest" };
     if (isHelperHandle(st.handle) && st.handle.videoId === id) {
+      loads++; // back to the open video is the newest pick too
       return { action: "skip", reason: "same-video" };
     }
     if (isActivelyTyping() || (st.doc && isDirty() && !st.handle)) {

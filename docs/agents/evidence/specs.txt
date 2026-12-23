@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 24 files, 621116 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 24 files, 621768 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -41,6 +41,7 @@
 ✔ createBroll: a script's linked list is read on load, shared with guests, exported and saved to the folder
 ✔ createBroll: a guest shows the host's list and cannot add shots
 ✔ createBroll: sketches in asks are cleaned where they come in, also the ones already there when it loads
+✔ app: a video's script has its cues recognised on opening, and its list once when that is ready
 ✔ B-roll move: Undo and Redo change only the shot, in order with script typing
 ✔ B-roll move: an Undo waiting for its save cannot restore old script words over new typing
 ✔ B-roll move: a failed Undo keeps the step available and preserves script history
@@ -478,7 +479,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 24 files, 621116 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 24 files, 621768 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -752,8 +753,10 @@
 ✔ studio helper: a script saved after you left it never gets the open script's B-roll or cues
 ✔ studio helper: with two quick picks the last one opens, whichever answers first
 ✔ studio helper: a pick that waits in the switch banner also stops an older pick
+✔ studio helper: picking the open video again stops an older pick still on its way
 ✔ studio helper: its own files from before it kept a record are recognised on opening, hand-changed ones are not
 ✔ studio helper: a save that finishes while an old file is being recognised keeps its own record
+✔ studio helper: a save while an old file is still being recognised writes the new text
 ✔ studio helper: what it wrote outlives a reload, and a blocked storage still remembers in this tab
 ✔ studio helper fallback: offline helper probe fails silently and read errors do not throw
 ✔ index.html enables optional Studio Helper on techies-suite element
@@ -835,9 +838,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 833
+ℹ tests 836
 ℹ suites 0
-ℹ pass 833
+ℹ pass 836
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

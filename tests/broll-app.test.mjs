@@ -182,3 +182,47 @@ test("createBroll: sketches in asks are cleaned where they come in, also the one
   assert.equal(b.cleanSketches(later), later);
   assert.doesNotMatch(later.answer.changes[0].sketch, /script|onclick/);
 });
+
+// The app's own functions, run with the real B-roll part and a stand-in Studio Helper.
+test("app: a video's script has its cues recognised on opening, and its list once when that is ready", async () => {
+  const { createBroll } = await import("../public/broll-app.js");
+  const app = read("app.js");
+  const fn = (name) => {
+    const src = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(app)?.[0];
+    assert.ok(src, `${name} is in app.js`);
+    return src;
+  };
+  const load = fn("loadText");
+  assert.match(load, /\{\n\s+opens\+\+;/, "every opening counts");
+  assert.match(load, /loadBroll\(\);\s+recogniseHelperFiles\(\);/, "opening a script recognises its files");
+
+  const { host, state } = stage();
+  host.getLinkKey = async () => ({ name: "demo-good-script-broll.md", text: LIST });
+  const calls = [];
+  const page = new Function("state", "studioHelper", "Doc", "isHelperHandle", "$$", `
+    let opens = 0, recognised = "", brollApi = null;
+    const slash = { open: false }, together = null, renderFolderNote = () => {};
+    const brollStatus = () => (brollApi ? brollApi.status() : "none");
+    ${fn("helperSaveExtras")}${fn("recogniseHelperFiles")}${fn("brollChanged")}
+    return { brollChanged, use: (api) => { brollApi = api; }, open: () => { opens++; recogniseHelperFiles(); } };
+  `)(state, { recognise: (handle, extras) => calls.push({ handle, ...extras }) }, D, (h) => h?.kind === "helper", () => []);
+  host.brollChanged = page.brollChanged;
+  const broll = createBroll(host);
+  page.use(broll);
+
+  page.open();
+  assert.equal(calls.length, 0, "a script that is no video's is left alone");
+  state.handle = { kind: "helper", videoId: "v" };
+  page.open();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].handle, state.handle);
+  assert.equal(D.exportPrompter(calls[0].doc), D.exportPrompter(state.doc));
+  assert.equal(calls[0].brollMd, null, "the list is not read yet");
+  await broll.load();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].brollMd, broll.exports()[0].text);
+  page.brollChanged();
+  assert.equal(calls.length, 2, "a later change of the list asks nothing again");
+  page.open();
+  assert.equal(calls.length, 3, "opening it again does");
+});

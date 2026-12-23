@@ -380,6 +380,19 @@ test("studio helper: a pick that waits in the switch banner also stops an older 
   assert.deepEqual(loaded, []);
 });
 
+test("studio helper: picking the open video again stops an older pick still on its way", async () => {
+  const f = helperFolder({ "a:script": "A", "b:script": "B" });
+  const helper = f.tab(), read = f.client.readRole;
+  await helper.onVideoSelect({ id: "a" });
+  let answerB;
+  f.client.readRole = async (id, role) => { if (id === "b") await new Promise((r) => { answerB = r; }); return read(id, role); };
+  const b = helper.onVideoSelect({ id: "b" });
+  assert.equal((await helper.onVideoSelect({ id: "a" })).reason, "same-video");
+  answerB();
+  assert.equal((await b).action, "skip");
+  assert.deepEqual(f.loaded, ["a"]);
+});
+
 test("studio helper: its own files from before it kept a record are recognised on opening, hand-changed ones are not", async () => {
   const before = { "v:prompter": "Cues 1", "v:brollMd": B.exportBroll([{ id: "B1", kind: "broll", what: "Desk", over: "Hi" }], {}, { title: "V" }) };
   for (const edited of [false, true]) {
@@ -415,6 +428,30 @@ test("studio helper: a save that finishes while an old file is being recognised 
   assert.equal(f.roles.get("v:prompter"), "Cues 3");
 });
 
+test("studio helper: a save while an old file is still being recognised writes the new text", async () => {
+  const f = helperFolder({ "v:prompter": "Cues 1", "v:brollMd": "# List 1\n" });
+  const helper = f.tab(), handle = helper.makeHandle("v"), read = f.client.readRole;
+  f.open(handle);
+  let answer;
+  f.client.readRole = async (id, role) => {
+    f.client.readRole = read;
+    const old = await read(id, role);
+    await new Promise((done) => { answer = done; });
+    return old;
+  };
+  const recognising = helper.recognise(handle, { doc: { cues: "Cues 1" }, brollMd: "# List 1\n" });
+  while (!answer) await Promise.resolve();
+  await helper.writeHandle(handle, "Script 2", { doc: { cues: "Cues 2" }, brollMd: "# List 2\n" });
+  assert.equal(f.roles.get("v:prompter"), "Cues 2");
+  assert.equal(f.roles.get("v:brollMd"), "# List 2\n");
+  answer();
+  await recognising;
+  f.roles.set("v:prompter", "Cues 1"); // put back by hand: no longer this editor's own
+  await helper.writeHandle(handle, "Script 3", { doc: { cues: "Cues 3" }, brollMd: "# List 3\n" });
+  assert.equal(f.roles.get("v:prompter"), "Cues 1");
+  assert.equal(f.roles.get("v:brollMd"), "# List 3\n");
+});
+
 test("studio helper: what it wrote outlives a reload, and a blocked storage still remembers in this tab", () => {
   const kept = new Map(), storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
   writtenStore(() => storage, "p:").set("v:brollMd", "abc");
@@ -423,6 +460,10 @@ test("studio helper: what it wrote outlives a reload, and a blocked storage stil
   assert.equal(blocked.get("v:brollMd"), undefined);
   blocked.set("v:brollMd", "abc");
   assert.equal(blocked.get("v:brollMd"), "abc");
+  const full = writtenStore(() => ({ getItem: () => "old", setItem: () => { throw new Error("full"); } }));
+  assert.equal(full.get("v:brollMd"), "old");
+  full.set("v:brollMd", "new");
+  assert.equal(full.get("v:brollMd"), "new");
 });
 
 test("studio helper fallback: offline helper probe fails silently and read errors do not throw", async () => {
