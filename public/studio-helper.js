@@ -85,7 +85,9 @@ export function createStudioHelper({
       const key = `${handle.videoId}:${role}`;
       if (!text || written.get(key)) return;
       try {
-        if ((await client.readRole(handle.videoId, role))?.text === text) written.set(key, await fingerprint(text));
+        const same = (await client.readRole(handle.videoId, role))?.text === text;
+        const print = same && await fingerprint(text);
+        if (print && !written.get(key)) written.set(key, print); // a save while this read was on its way knows better
       } catch { /* optional */ }
     };
     await check("prompter", doc && exportPrompter(doc));
