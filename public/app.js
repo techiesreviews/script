@@ -14,7 +14,7 @@ import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot
 import * as Aside from "./aside.js";
 import { createScriptKeys, createHandOver, createInUse } from "./script-keys.js";
 import { createHandleStore } from "./handle-store.js";
-import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf } from "./studio-helper.js";
+import { createStudioHelper, writtenStore, isHelperHandle, sameHelperHandle, helperKeyOf } from "./studio-helper.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -2678,6 +2678,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   goToPlace(kept, place);
   renderKept();
   loadBroll();
+  recogniseHelperFiles();
   together?.local();
   offerAsks(); // a waiting agent hears of asks left waiting in the script just left (or in this one)
 }
@@ -3047,12 +3048,7 @@ function helperSaveExtras() {
   const brollMd = brollStatus() === "ok" ? brollApi?.exports?.()?.[0]?.text ?? null : null;
   return { doc, brollMd };
 }
-// Without local storage (full or blocked) this tab still remembers what it wrote.
-const helperWrittenHere = new Map();
-const helperWritten = {
-  get: (key) => { try { return localStorage.getItem(`${LS}helperWrote:${key}`) ?? helperWrittenHere.get(key); } catch { return helperWrittenHere.get(key); } },
-  set: (key, value) => { helperWrittenHere.set(key, value); try { localStorage.setItem(`${LS}helperWrote:${key}`, value); } catch { /* kept in this tab */ } },
-};
+const helperWritten = writtenStore(() => localStorage, `${LS}helperWrote:`);
 const studioHelper = createStudioHelper({
   getState: () => ({ doc: state.doc, handle: state.handle, guest: state.guest, hasRoomLink: !!roomLink }),
   isDirty,
@@ -3067,6 +3063,15 @@ const studioHelper = createStudioHelper({
   exportPrompter: (doc) => Doc.exportPrompter(doc),
   written: helperWritten,
 });
+// Once when a video's script opens (its cues), and once more when its B-roll list is ready.
+let recognised = "";
+function recogniseHelperFiles() {
+  if (!state.doc || state.guest || !isHelperHandle(state.handle)) return;
+  const now = `${opens}:${brollStatus() === "ok"}`;
+  if (now === recognised) return;
+  recognised = now;
+  studioHelper.recognise(state.handle, helperSaveExtras());
+}
 
 // Saving lives in saving.js (TOOLS-308): it gets the file system, local storage and the clock, and writes the save
 // fields of `state`; what the person sees follows through `on`.
@@ -3822,6 +3827,7 @@ function brollChanged() {
   for (const b of $$('#exportMenu [data-export="broll"], #exportMenu [data-export="storyboard"]')) b.disabled = !ok;
   for (const n of $$('#exportMenu [data-note="broll"]')) n.hidden = ok;
   renderFolderNote(); // a note about the list follows it: it clears once the list is ready
+  if (ok) recogniseHelperFiles();
 }
 function renderBroll() {
   if (brollApi) return brollApi.render();
