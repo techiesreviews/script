@@ -29,7 +29,7 @@ Keep this file up to date: a change that adds, removes or guards a move also cha
 
 Follows one open script from typed words to words safely on disk, including a file that changed elsewhere, a refused permission and a save asked for while another runs.
 
-Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.test.mjs.
+Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.test.mjs; the new Studio script and the changed-on-disk question in tests/drafts.test.mjs; `scripts/smoke-saving.mjs` in a real browser.
 
 **Kept in**
 
@@ -65,6 +65,9 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - Words typed after a save began are still dirty after it ends.
 - While conflict is true nothing overwrites the file without a choice.
 - Words that cannot be written are kept as a draft that is offered again (next section).
+- The changed-on-disk question stays until it is answered: another line keeps its buttons, or shows it again when that line ends. It goes after a good save, and with its script.
+- A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself.
+- When a save ends, every request that came in meanwhile still runs for its own script, also after a first save into the browser.
 
 **Moves**
 
@@ -75,12 +78,14 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | saving | another save is asked for | saving with one waiting | same script | `public/saving.js` save |
 | saving | write done | saved | text unchanged meanwhile | `public/saving.js` save |
 | saving | file holds other words | changed on disk | not forced | `public/saving.js` save |
+| saved (new Studio script) | first save | saving | the file was never seen and is still missing | `public/saving.js` diskConflict, `public/studio-helper.js` getFile |
+| changed on disk | another line shows, or ends | changed on disk | the question or its buttons are on screen | `public/app.js` quietLine, hideBanner, askConflict |
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
-| no file | Save as | saving | no save runs | `public/saving.js` saveAs |
+| no file | Save as | saving | no save runs: Export's "Markdown file" can't be chosen meanwhile and says "Saving…" | `public/saving.js` saveAs, `public/app.js` renderSaveState |
 | no file | first save into the browser | saving | none | `public/saving.js` saveInBrowser |
 
 ## Unsaved-words draft (Restore or Discard)

@@ -796,6 +796,9 @@ function renderSaveState() {
   allow.hidden = !(state.needsPermission && state.handle);
   if (!allow.hidden) allow.textContent = `Allow saving to ${state.handle.name}`;
   $("#saveAsAction").hidden = !!state.handle && !state.inBrowser;
+  // The browser opens its file picker only right after a click, so a click can't wait for the save that runs.
+  $("#saveAsAction").disabled = !!state.saving;
+  $("#saveAsNote").hidden = !state.saving;
   if (state.saving && !state.autoSaving) { s.dataset.state = "saving"; s.textContent = "Saving…"; s.removeAttribute("aria-label"); s.title = ""; }
   else if (state.saveError) { s.dataset.state = "error"; s.textContent = "Not saved"; s.title = state.saveError; s.removeAttribute("aria-label"); }
   else if (dirty) { s.dataset.state = "dirty"; s.textContent = ""; s.setAttribute("aria-label", "Unsaved changes"); s.title = "Unsaved changes"; s.setAttribute("role", "img"); }
@@ -2932,7 +2935,21 @@ function showBanner(text, actions) {
   }
   banner.hidden = false;
 }
-function hideBanner() { replaced = null; askingToOpen = null; $("#banner").hidden = true; $("#banner").replaceChildren(); }
+function clearBanner() { replaced = null; askingToOpen = null; $("#banner").hidden = true; $("#banner").replaceChildren(); }
+// A line that ends uncovers the changed-on-disk question while it still waits for its answer: auto-save is off until then.
+function hideBanner() {
+  clearBanner();
+  if (state.doc && state.conflict) askConflict();
+}
+// The file changed on disk `at` (a time to show). `extra`: more words, and a button of their own.
+let conflictAt = 0;
+function askConflict(at = conflictAt, extra = null) {
+  conflictAt = at;
+  showBanner(`The file changed on disk at ${clock(at)}`, [
+    ["Save mine", () => { saving.saveMine(); hideBanner(); }], ["Open that version", () => reloadFromDisk()], ...(extra ? [extra.button] : [])]);
+  markQuestion();
+  if (extra) addToQuestion(extra.text);
+}
 function restoreDraft() {
   const draft = state.pendingDraft;
   if (!draft) return hideBanner();
@@ -3053,6 +3070,7 @@ function openProblem(name) {
 function quietLine(text, [label, fn] = ["Open a script", openFile]) {
   // While the Restore/Discard choice is open, keep it: the script stays locked until the person chooses.
   if (state.doc && state.pendingDraft) return showBanner(`${text.replace(/\.$/, "")} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], [label, fn]]);
+  if (state.doc && state.conflict) return askConflict(conflictAt, { text, button: [label, fn] });
   if (state.doc) return showBanner(text, [[label, () => { hideBanner(); fn(); }]]);
   emptyNote(text, [[label, fn]]);
 }
@@ -3141,7 +3159,7 @@ function recogniseHelperFiles() {
 const tabId = Doc.newId(10);
 const saving = createSaving({
   script: state,
-  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), dirty: () => isDirty(), paused: () => !!commandNow() },
+  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), draft: () => draftNow(), dirty: () => isDirty(), paused: () => !!commandNow() },
   files: {
     write: (handle, text, extras) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, extras) : writeHandle(handle, text)),
     file: (handle) => handle.getFile(),
@@ -3164,12 +3182,13 @@ const saving = createSaving({
   clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id) },
   on: {
     status: () => renderSaveState(),
-    conflict: (at) => { showBanner(`The file changed on disk at ${clock(at)}`, [["Save mine", () => { hideBanner(); saving.saveMine(); }], ["Open that version", () => reloadFromDisk()]]); markQuestion(); },
-    async written(handle) {
-      if ($("#banner").textContent.startsWith("The file changed")) hideBanner();
-      await followTitle(handle);
+    conflict: (at) => askConflict(at),
+    written: (handle) => followTitle(handle),
+    done(moved) {
+      if (!state.conflict && $("#banner").textContent.startsWith("The file changed")) hideBanner(); // answered, also by Save as
+      renderTop(); if (moved) renderDerived();
+      persistDraft();
     },
-    done(moved) { renderTop(); if (moved) renderDerived(); persistDraft(); },
     // A script left behind reached its file: a script kept aside (or opened again meanwhile) compares with these words.
     left({ handle, text, modified }) {
       const s = asides.find((x) => x.handle === handle);
@@ -3186,7 +3205,7 @@ const saving = createSaving({
   },
 });
 async function reloadFromDisk() {
-  hideBanner();
+  clearBanner();
   if (!state.handle) return;
   // Keep what is on screen as a draft, so "Restore" brings it back.
   if (isDirty()) saving.drafts.set(scriptKey(), { text: saveText(), at: Date.now(), asks: state.asks.filter(isOpen), ...(brollFlags() ? { broll: brollFlags() } : {}) });
@@ -5041,8 +5060,7 @@ function openNewLink() {
   const say = (text, action) => addToQuestion(text) || quietLine(text, action);
   if (link.error) return say(link.error);
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
-  // The file-changed answer can still be owed with no question on screen ("Open that version" found no file, so saving
-  // can't read it either); opening another script is the step that clears it.
+  // The file-changed answer can still be owed while another line covers its question; opening another script clears it.
   const failed = () => {
     const blockers = openBlockers();
     say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."

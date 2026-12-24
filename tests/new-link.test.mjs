@@ -195,8 +195,9 @@ test("new-script link: a line shown over a question is not a question, so the li
 });
 
 test("new-script link: both questions are marked when they are shown", () => {
-  const conflict = APP.slice(APP.indexOf("conflict: (at) =>"), APP.indexOf("\n", APP.indexOf("conflict: (at) =>")));
-  assert.match(conflict, /showBanner\(`The file changed on disk at[^\n]*\); markQuestion\(\); \},$/);
+  const conflict = APP.slice(APP.indexOf("\nfunction askConflict("), APP.indexOf("\n}\n", APP.indexOf("\nfunction askConflict(")));
+  assert.match(conflict, /showBanner\(`The file changed on disk at[^]*\]\);\n  markQuestion\(\);/);
+  assert.match(APP, /\n    conflict: \(at\) => askConflict\(at\),\n/);
   assert.match(APP, /else emptyNote\(text, \[\["Open", open\], \["Not now", notNow\]\]\);\n  markQuestion\(\);\n  line = lineSeq;/);
 });
 

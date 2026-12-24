@@ -362,7 +362,17 @@ async function runMoveToFile() {
   await page.typeAtEnd("A line to move.");
   await page.until(`document.querySelector("#fileName").textContent === "move-me.md"`, "named after its title", 6000);
   await page.settled();
-  await exportItem(page, "markdown");
+  // While an auto-save runs, the item can't be chosen and says why; the next click after it works.
+  await page.eval(`window.__slow["move-me.md"] = 2500; true`);
+  await page.typeAtEnd(" More.");
+  await page.until(`window.__writing > 0`, "the auto-save runs");
+  await page.click("#exportBtn");
+  await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu during a save");
+  check(await page.eval(`document.querySelector("#saveAsAction").disabled && document.querySelector("#saveAsNote").checkVisibility() && document.querySelector("#saveAsNote").textContent === "Saving…"`),
+    "Save as: during an auto-save the Markdown file item waits and says Saving…");
+  await page.eval(`delete window.__slow["move-me.md"]; true`);
+  await page.until(`!document.querySelector("#saveAsAction").disabled && document.querySelector("#saveAsNote").hidden`, "the item is back after the save");
+  await page.click(`[data-export="markdown"]`);
   await page.until(`document.querySelector("#saveAsAction").hidden`, "the script is a file now");
   check(await page.eval(`window.__saveAsked`) === "move-me.md", "Save as: the picker suggests the script's name", await page.eval(`window.__saveAsked`));
   check((await read(page, "disk", "move-me.md"))?.includes("A line to move."), "Save as: the file on the computer holds the script");
@@ -728,6 +738,13 @@ async function runStudioVideo() {
   await two.eval(`localStorage.setItem("smoke:studio", JSON.stringify({ v: "# Video\\n\\nAnother app's line.\\n" })); true`);
   await two.typeAtEnd(" My own words.");
   await two.until(`document.querySelector("#banner").textContent.startsWith("The file changed")`, "the changed-on-disk line", 6000);
+  // Another line may cover the question; it is back when that line ends (TOOLS-655).
+  const pick = (id, title) => two.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: ${JSON.stringify(id)}, video: { id: ${JSON.stringify(id)}, title: ${JSON.stringify(title)} } } })); true`);
+  await two.typeAtEnd(" ");
+  await pick("w", "Next one");
+  await two.until(`document.querySelector("#banner").textContent.startsWith("Unsaved edits")`, "a video picked while typing asks first");
+  await clickBanner(two, "Stay here");
+  check(/^The file changed on disk at .*Save mineOpen that version$/.test(await banner(two)), "Studio video: the changed-on-disk question is back after Stay here", await banner(two));
   // With the browser's storage full, those words are only on screen: no other script takes their place.
   await two.eval(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("script-editor:tabDraft:")) localStorage.removeItem(k);
     let n = 0; for (let size = 1 << 20; size;) { try { localStorage.setItem("smoke:fill" + n, "x".repeat(size)); n++; } catch { size >>= 1; } } return n; })()`);
@@ -742,6 +759,15 @@ async function runStudioVideo() {
   check(/^Unsaved changes from/.test(await banner(two)), "Studio video: Open that version offers your own words", await banner(two));
   await clickBanner(two, "Restore");
   await two.until(`document.querySelector("#script").textContent.includes("My own words.")`, "Restore brings your own words back");
+  await two.settled("your own words are saved");
+  // A video without a script yet: its first save makes the file (TOOLS-655).
+  await sleep(2100);
+  await pick("n", "New one");
+  await two.until(`document.querySelector("#script").textContent.includes("New one")`, "the new video's script");
+  await two.eval(`(() => { const el = document.querySelector("#script .block"); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await two.send("Input.insertText", { text: " first words" });
+  await two.until(`JSON.parse(localStorage.getItem("smoke:studio")).n?.includes("New one first words")`, "Studio video: the first save writes the file");
+  check(await banner(two) === "", "Studio video: the first save asks nothing", await banner(two));
   await noErrors(two, "Studio video");
   await profile.close();
 }
