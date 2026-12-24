@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import * as D from "../public/doc.js";
 import * as B from "../public/broll.js";
+import { isHelperHandle } from "../public/studio-helper.js";
 
 // TOOLS-306: the B-roll part of the editor is one module (public/broll-app.js) that the app loads the first time a
 // script needs it (a linked list, B-roll asks, the Storyboard, an agent's B-roll call). The page's first load carries
@@ -205,14 +206,14 @@ test("app: a video's script has its cues recognised on opening, and its list onc
     const brollStatus = () => (brollApi ? brollApi.status() : "none");
     ${fn("helperSaveExtras")}${fn("recogniseHelperFiles")}${fn("brollChanged")}
     return { brollChanged, use: (api) => { brollApi = api; }, open: () => { opens++; recogniseHelperFiles(); } };
-  `)(state, { recognise: (handle, extras) => calls.push({ handle, ...extras }) }, D, (h) => h?.kind === "helper", () => []);
+  `)(state, { recognise: (handle, extras) => calls.push({ handle, ...extras }) }, D, isHelperHandle, () => []);
   host.brollChanged = page.brollChanged;
   const broll = createBroll(host);
   page.use(broll);
 
   page.open();
   assert.equal(calls.length, 0, "a script that is no video's is left alone");
-  state.handle = { kind: "helper", videoId: "v" };
+  state.handle = { helper: true, videoId: "v" };
   page.open();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].handle, state.handle);
