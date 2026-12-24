@@ -121,7 +121,7 @@ export function createStudioHelper({
       handle.version = res?.version || "";
     } catch (e) {
       // The person now chooses. Keeping their own version replaces the words that are there at this moment.
-      if (e?.status === 409) await handle.getFile();
+      if (e?.status === 409) await handle.getFile().catch(() => {}); // the 409 is what the person must hear; the next save looks again
       throw e;
     }
     if ((handle.role || "script") === "script") {

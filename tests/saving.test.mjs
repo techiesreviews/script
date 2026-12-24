@@ -1526,3 +1526,20 @@ test("saving: a save the Studio helper refuses asks the person which version to 
   assert.equal(script.conflict, false);
   assert.deepEqual(files.log, [["a.md", ed.text]]);
 });
+
+test("saving: a refused save of a script the person already left keeps its words as a draft and does not touch the open one", async () => {
+  const { files, script, ed, saving, events, ports, open, store } = setup();
+  const left = script.handle;
+  let refuse;
+  ports.files.write = () => new Promise((done, fail) => { refuse = () => fail(Object.assign(new Error("changed"), { status: 409 })); });
+  ed.text = "# A\n\nMine.\n";
+  const save = saving.save({ auto: true });
+  await until(() => refuse);
+  open(null, "# B\n");
+  refuse();
+  await save;
+  assert.equal(store.get(`draft:${left.name}`).text, "# A\n\nMine.\n");
+  assert.notEqual(script.conflict, true);
+  assert.equal(events.some((e) => e[0] === "conflict"), false);
+  assert.deepEqual(files.log, []);
+});
