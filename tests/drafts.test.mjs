@@ -36,8 +36,8 @@ function element() {
 }
 function browser(start = {}) {
   const local = new Map(), files = new Map(Object.entries(start)), open = new Set(); // open: the tabs not closed
-  // off: no file can be written; full: local storage takes nothing more; slow: a promise the next file write waits for.
-  const world = { local, files, open, now: 1000, off: false, full: false, slow: null, failOnce: false, ids: 0 };
+  // off: no file can be written; unread: the helper reads nothing; full: local storage takes nothing more; slow: a promise the next file write waits for.
+  const world = { local, files, open, now: 1000, off: false, full: false, slow: null, failOnce: false, unread: false, ids: 0 };
   world.words = () => [...local].filter(([k]) => /draft/i.test(k)).map(([, v]) => JSON.parse(v).text).filter((t) => t != null).sort();
   world.tab = () => makeTab(world);
   return world;
@@ -77,7 +77,7 @@ function makeTab(w) {
   vm.runInContext(FROM_APP, box);
   const helper = createStudioHelper({
     client: {
-      async readRole(video, role) { const k = `${video}:${role}`; return w.files.has(k) ? { text: w.files.get(k), version: w.files.get(k) } : null; },
+      async readRole(video, role) { if (w.unread) throw new Error("the helper does not answer"); const k = `${video}:${role}`; return w.files.has(k) ? { text: w.files.get(k), version: w.files.get(k) } : null; },
       async writeRole(video, role, text, { base } = {}) {
         const k = `${video}:${role}`;
         if (w.off) throw new Error("the helper is off");
@@ -846,4 +846,57 @@ test("a file made for a new Studio script between its check and its write is not
   assert.equal(w.files.get("new:script"), "# Theirs\n");
   await one.click("Save mine");
   assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+});
+
+test("a new Studio script's file that appears with exactly the starter text is saved into without a question", async () => {
+  const w = browser(), one = w.tab();
+  await one.video("new");
+  const starter = one.text();
+  one.type("# new\n\nMine.\n");
+  w.files.set("new:script", starter);
+  await one.save();
+  assert.equal(one.banner(), "");
+  assert.equal(one.state.conflict, false);
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+});
+
+test("a file that appears with the starter text and gets another word between the check and the write keeps its words", async () => {
+  const w = browser(), one = w.tab();
+  let go;
+  await one.video("new");
+  const starter = one.text();
+  one.type("# new\n\nMine.\n");
+  w.files.set("new:script", starter);
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  assert.equal(w.slow, null, "the check is done, the write waits");
+  w.files.set("new:script", `${starter}Theirs.\n`);
+  go();
+  await settle();
+  assert.match(one.banner(), /^The file changed on disk/);
+  assert.equal(w.files.get("new:script"), `${starter}Theirs.\n`);
+});
+
+test("Save mine never writes over words that could not be read: it asks again once they can", async () => {
+  const w = browser(), one = w.tab();
+  let go;
+  await one.video("new");
+  one.type("# new\n\nMine.\n");
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  w.files.set("new:script", "# Theirs\n");
+  w.unread = true; // the write is refused, and the read after it fails
+  go();
+  await settle();
+  assert.match(one.banner(), /^The file changed on disk/);
+  w.files.set("new:script", "# Theirs\n\nAnd more.\n");
+  w.unread = false;
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# Theirs\n\nAnd more.\n");
+  assert.match(one.banner(), /^The file changed on disk/, "asked again");
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+  assert.equal(one.state.conflict, false);
 });
