@@ -350,7 +350,7 @@ test("Discard with another tab's words next: the open asks of the discarded copy
     const w = browser({ f: "# F\n\nSome words here.\n" });
     const ask = { id: "q", scope: "selection", action: "simpler", status: "waiting", blockId: "gone", quote: "words", start: 5, end: 10 };
     w.local.set("tabDraft:x:file:f", JSON.stringify({ text: "# F\n\nSome words here. New.\n", at: 9, asks: [ask] }));
-    w.local.set("tabDraft:y:file:f", JSON.stringify({ text: "# F\n\nSome words here. Old.\n", at: 8, asks: [] }));
+    w.local.set("tabDraft:y:file:f", JSON.stringify({ text: "# F\n\nSome words here. Old.\n", at: 8, asks: [ask] }));
     const one = w.tab();
     await one.open(one.file("f"));
     await one.click("Discard");
