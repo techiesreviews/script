@@ -673,7 +673,9 @@ async function runTwoTabs() {
   await three.until(`document.querySelector("#script").textContent.includes("From tab two.")`, "Restore brings the crashed tab's words back");
   await three.settled("saved after Restore");
   check((await read(three, "disk", "shared.md")).includes("From tab two."), "two tabs: the restored words reach the file");
-  await three.until(`${KEPT}(Object.keys(localStorage).map((k) => /(file:.*)$/.exec(k)?.[1]).find(Boolean) ?? "") === null`, "no copy is left once the words are in the file");
+  const key = await three.eval(`(async () => { const h = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("disk")).getFileHandle("shared.md"); const list = await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const q = r.result.transaction("handles").objectStore("handles").get("fileIds"); q.onsuccess = () => res(q.result || []); }; }); for (const r of list) if (await r.handle.isSameEntry(h)) return "file:" + r.id; return null; })()`);
+  check(!!key, "two tabs: the file has a key of its own");
+  await three.until(`${KEPT}(${JSON.stringify(key)}) === null`, "no copy is left once the words are in the file");
   await noErrors(three, "two tabs (three)");
   await profile.close();
 }

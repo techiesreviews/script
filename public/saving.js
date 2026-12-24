@@ -291,10 +291,12 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     savedText: script.savedText, force, auto, extras: editor.extras?.(),
   });
   // A script the person left could not be written: its draft (under its own key) is stamped now, so reopening it
-  // offers "Unsaved changes from …".
-  function keepDraft(k, text) {
-    const draft = drafts.get(k);
-    drafts.set(k, { text, at: clock.now(), asks: draft?.asks ?? [], ...(draft?.broll ? { broll: draft.broll } : {}) });
+  // offers "Unsaved changes from …". Open again meanwhile, that script keeps its own draft, and these words go beside it.
+  function keepDraft(req, text) {
+    const k = keyOf(req), again = tab && script.handle && req.handle !== script.handle && k === keys.of(script.handle, script.name);
+    if (again && drafts.get(k)?.text === text) return;
+    const place = again ? drafts.left : drafts, draft = place.get(k);
+    place.set(k, { text, at: clock.now(), asks: draft?.asks ?? [], ...(draft?.broll ? { broll: draft.broll } : {}) });
   }
   // The changed-on-disk check: the file holds other words than this tab last wrote into it or read from it
   // (`savedText`). Gives { at: the file's time, to show }, else null. The file's time decides nothing.
@@ -314,7 +316,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
           }
         }
       } catch { /* kept as a draft below */ }
-      keepDraft(keyOf(snap), snap.text);
+      keepDraft(snap, snap.text);
       return null;
     });
   }
@@ -384,7 +386,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         if (e?.status === 409) { script.conflict = true; on.conflict(clock.now()); } else script.saveError = e?.message || "Could not save.";
       }
     });
-    if (!written && handle !== script.handle) keepDraft(keyOf({ handle }), text);
+    if (!written && handle !== script.handle) keepDraft({ handle }, text);
     if (written && handle !== script.handle) wroteLeft(written);
     queue = SaveQueue.settleQueue(queue, written);
     return drain(false);

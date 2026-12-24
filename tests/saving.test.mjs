@@ -78,7 +78,7 @@ function setup({ text = "# A\n\nOne.\n", handle = { name: "a.md" } } = {}) {
 test("saving: the interface is small, and app.js reaches saving only through it", () => {
   const { saving } = setup();
   assert.deepEqual(Object.keys(saving).sort(), ["allow", "drafts", "flush", "idle", "open", "queued", "save", "saveAs", "saveLeft", "saveMine", "schedule", "stop"]);
-  assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "drop", "get", "keep", "movable", "move", "offer", "saved", "set", "take", "wrote"]);
+  assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "drop", "get", "keep", "left", "movable", "move", "offer", "saved", "set", "take", "wrote"]);
   assert.equal(AUTOSAVE_MS, 1500);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /save-queue\.js|(Q|SaveQueue)\.(queueSave|settleQueue|splitQueue|changedOnDisk)/, "the save queue is the module's own");
@@ -251,6 +251,25 @@ test("saving: Save as onto a file that has its key already keeps that key; the d
   assert.equal(t.s.store.has("draft:file:b"), false);
   assert.deepEqual(t.s.store.get("draft:file:a"), { text: null, at: 1, asks: [{ id: "mine" }] });
 });
+test("saving: Save as of a browser script takes a crashed tab's draft along to the file; an open tab's stays (TOOLS-654)", async () => {
+  const s = setup({ text: "# A\n\nOne.\n", handle: { name: "a.md" } });
+  s.script.inBrowser = true;
+  s.files.port.pickSave = async () => ({ name: "script.md", path: "b/script.md" });
+  s.ports.drafts.keys = (prefix) => [...s.store.keys()].filter((k) => k.startsWith(prefix));
+  s.ports.tab = "me";
+  s.ports.gone = async (tab) => tab === "crashed";
+  s.ports.keys = { of: (h, name) => (h?.path ? "file:b" : name), adopt: async () => "file:b" };
+  s.ports.on.renamed = (from, to, o) => s.saving.drafts.move(from, to, o); // as app.js moveKeys does
+  s.saving = createSaving(s.ports);
+  const words = (text) => ({ text, at: 1, asks: [] });
+  s.store.set("tabDraft:crashed:a.md", words("crashed"));
+  s.store.set("tabDraft:open:a.md", words("open"));
+  s.store.set("tabDraft:crashed:file:b", words("what the file held before"));
+  await s.saving.saveAs();
+  await until(() => s.store.has("tabDraft:crashed:file:b") && !s.store.has("tabDraft:crashed:a.md"));
+  assert.deepEqual([...s.store].map(([k, v]) => [k, v.text]).sort(), [["tabDraft:crashed:file:b", "crashed"], ["tabDraft:open:a.md", "open"]]);
+});
+
 // Second look on the release (PR #89, P1): the draft kept for what the picked file held before goes, but not when the
 // picked file is the script's own: its draft was kept as the person left it while the key was still on its way.
 // `adopt` waits here until the test lets it answer.

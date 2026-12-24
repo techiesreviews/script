@@ -39,6 +39,12 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   const get = (key) => store.get(mine(key));
   const set = (key, draft) => store.set(mine(key), draft);
   const del = (key) => store.del(mine(key));
+  // A second place of this tab's, for words of a script it left while the same script is open again (a Studio video
+  // picked anew): kept beside the open one's copy, and offered and let go like a closed tab's.
+  const left = {
+    get: (key) => store.get(tabKey(`${tab}-left`, key)),
+    set: (key, draft) => store.set(tabKey(`${tab}-left`, key), draft),
+  };
   // Every copy kept for a script, newest first. `own`: this tab's own, when the caller has it at hand (storage may
   // have refused it).
   function all(key, own = null) {
@@ -108,5 +114,5 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
     for (const { id } of all(from)) if (parts(id).tab && (await closed(id))) out.push({ from: id, to: tabKey(parts(id).tab, to) });
     return out;
   }
-  return { get, set, del, all, offer, saved, take, keep, discard, wrote, drop, move, movable };
+  return { get, set, del, left, all, offer, saved, take, keep, discard, wrote, drop, move, movable };
 }

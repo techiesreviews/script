@@ -2916,8 +2916,10 @@ function restoreDraft() {
   checkpoint("restore", null);
   state.doc = Doc.parse(draft.text);
   state.pendingDraft = null;
+  const had = state.asks; // of words discarded just before (discardDraft)
   state.asks = [];
   adoptAsks(draft.asks);
+  adoptAsks(had.filter((a) => !state.asks.some((b) => b.id === a.id)));
   saving.drafts.take(draft.copy);
   adoptCopies();
   brollApi?.dropGone();
@@ -2933,10 +2935,9 @@ function discardDraft() {
   state.pendingDraft = null;
   hideBanner();
   if (draft) saving.drafts.discard(draft.copy);
-  if (offerDraft()) return; // the words of another tab, or older ones, are a choice of their own
   // The agent's marked changes come back only where the file itself has them, at their exact place (adoptAsks).
   if (draft?.asks) adoptAsks(draft.asks.filter((a) => a.scope === "script" || Changes.isMarked(a) || Doc.findQuote(state.doc, a.quote)));
-  adoptCopies();
+  if (!offerDraft()) adoptCopies(); // the words another closed tab left are a choice of their own
   brollApi?.dropGone();
   brollIfAsks();
   renderAll(getCaret());
