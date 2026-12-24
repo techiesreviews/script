@@ -599,6 +599,20 @@ test("studio helper: a save is refused when another page wrote after this one lo
   assert.equal(files.get("v:script").text, "mine again");
 });
 
+test("studio helper: a refusal stays a refusal when the file cannot be read again, and Save mine then works", async () => {
+  const files = Object.assign(new Map(), { start: { "v:script": "first" } });
+  const client = versionedClient(files);
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript() {} });
+  const handle = helper.makeHandle("v");
+  await textIn(handle);
+  client.put("v:script", "theirs");
+  client.readRole = async () => { throw new Error("gone"); };
+  await assert.rejects(helper.writeHandle(handle, "mine"), { status: 409 });
+  assert.equal(files.get("v:script").text, "theirs");
+  await helper.writeHandle(handle, "mine"); // "Save mine"
+  assert.equal(files.get("v:script").text, "mine");
+});
+
 test("studio helper: a prompter file that changes between the look and the save keeps the other words", async () => {
   const files = Object.assign(new Map(), { start: { "v:script": "first" } });
   const client = versionedClient(files);
