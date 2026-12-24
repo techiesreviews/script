@@ -18,7 +18,7 @@ function source(name) {
   return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
 }
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
-  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "followTitle", "moveKeys",
+  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "wordsKept", "addToQuestion", "quietLine", "openProblem"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -57,7 +57,7 @@ function makeTab(w) {
     openQueue: Promise.resolve(), deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
     lineOnScreen: () => banner && { get textContent() { return banner.text; }, set textContent(t) { banner.text = t; }, dataset: banner.question ? { question: banner.question } : {} },
-    markQuestion: () => { banner.question = banner.text; }, openFile: nothing, emptyNote: nothing, browserSaving: false,
+    markQuestion: () => { banner.question = banner.text; }, openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", openedNow: () => box.opens, selectTitle: nothing, renderSaveState: nothing,
     nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), brollKey: String, listKey: String, store,
     idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
@@ -625,4 +625,70 @@ test("New script waits too while the words here can be neither saved nor kept", 
   await one.box.newScript();
   assert.equal(one.text(), "# F\n\nMine.\n");
   assert.equal(one.banner(), "Couldn't open a new script: this browser can't keep the unsaved words here");
+});
+
+for (const opener of ["New script", "an agent's new script"]) {
+  test(`words typed while the browser makes the file of ${opener} are not lost when its storage is full`, async () => {
+    const w = browser(), one = w.tab(), { box } = one, dropped = [];
+    let made;
+    box.loadText("# Demo\n", { name: "demo.md" }); // clean, without a file
+    box.browserSaving = true;
+    box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: one.script(name), modified: 1 }; };
+    box.copies.discard = async (name) => { dropped.push(name); return true; };
+    w.full = true;
+    const opening = opener === "New script" ? box.newScript() : box.openScript({ markdown: "# Agent\n" });
+    await settle();
+    one.type("# Demo\n\nTyped meanwhile.\n");
+    made();
+    const answer = await opening;
+    assert.equal(one.text(), "# Demo\n\nTyped meanwhile.\n");
+    if (opener === "New script") {
+      assert.match(one.banner(), /can't keep the unsaved words here$/);
+      assert.deepEqual(dropped, ["untitled-script.md"], "the empty file made for it goes");
+    } else {
+      assert.match(answer.result, /^Saved as agent\.md in the person's browser, not opened: .*can't be saved/);
+      assert.equal(answer.kept.name, "agent.md", "the agent's words stay in their own file");
+    }
+  });
+}
+
+test("words on offer that the full storage refused stay on offer when another tab keeps newer ones", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab(), two = w.tab(), file = one.file("f");
+  await one.open(file);
+  w.full = true;
+  one.type("# F\n\nFrom A.\n");
+  w.files.set("f", "# F\n\nTheirs.\n");
+  await one.save();
+  await one.click("Open that version");
+  w.full = false; // room for the other tab's words only
+  w.now += 10;
+  two.saving.drafts.set("file:f", { text: "# F\n\nFrom B.\n", at: w.now, asks: [] });
+  w.full = true;
+  await one.open(file);
+  await one.click("Restore");
+  assert.equal(one.text(), "# F\n\nFrom A.\n", "the only copy of these words comes first");
+  await one.save();
+  assert.equal(w.files.get("f"), "# F\n\nFrom A.\n");
+  await one.open(file);
+  await one.click("Restore");
+  assert.equal(one.text(), "# F\n\nFrom B.\n", "the stored ones are offered after it");
+});
+
+test("a late answer kept beside the same video opened again keeps the open asks of its script", async () => {
+  const w = browser({ "v:script": "# V\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nTyped here.\n");
+  const doc = Doc.parse("# V\n\nThe answer.\n"), blockId = doc.blocks.at(-1).id;
+  const ask = { id: "a1", scope: "selection", action: "simpler", status: "waiting", blockId, quote: "answer", start: 4, end: 10 };
+  w.off = true;
+  one.box.saveKept({ handle: one.helper.makeHandle("v"), name: "script.md", doc, savedText: "# V\n", browser: false, asks: [ask] });
+  await settle();
+  one.type("# V\n");
+  one.hide();
+  one.crash();
+  const two = w.tab();
+  await two.video("v");
+  await two.click("Restore");
+  assert.equal(two.text(), "# V\n\nThe answer.\n");
+  assert.equal(two.state.asks.map((a) => a.id).join(), "a1");
 });
