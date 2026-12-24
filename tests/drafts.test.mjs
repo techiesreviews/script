@@ -18,7 +18,7 @@ function source(name) {
   return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
 }
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
-  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "followTitle", "moveKeys",
+  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "followTitle", "moveKeys",
   "wordsKept", "addToQuestion", "quietLine", "openProblem"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -57,7 +57,7 @@ function makeTab(w) {
     openQueue: Promise.resolve(), deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
     lineOnScreen: () => banner && { get textContent() { return banner.text; }, set textContent(t) { banner.text = t; }, dataset: banner.question ? { question: banner.question } : {} },
-    markQuestion: () => { banner.question = banner.text; }, openFile: nothing, emptyNote: nothing,
+    markQuestion: () => { banner.question = banner.text; }, openFile: nothing, emptyNote: nothing, browserSaving: false,
     nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), brollKey: String, listKey: String, store,
     idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
@@ -588,4 +588,41 @@ test("a background script's answer never replaces what was typed in the same vid
   kept.savedText = "# V\n\nThe answer.\n";
   one.box.persistKept(kept);
   assert.deepEqual(w.words(), ["# V\n\nTyped here.\n"]);
+});
+
+test("words set aside go along when the script takes its title's name, and are still offered", async () => {
+  const w = browser({ "old.md": "# Old\n", g: "# G\n" }), one = w.tab(), two = w.tab(), mine = one.script("old.md");
+  await one.open(mine);
+  one.type("# Old\n\nFrom A.\n");
+  w.files.set("old.md", "# Old\n\nFrom outside.\n");
+  await one.save();
+  await one.open(one.file("g"));
+  w.now += 10;
+  two.saving.drafts.set("old.md", { text: "# Old\n\nFrom B.\n", at: w.now, asks: [] });
+  two.crash();
+  await one.open(mine);
+  await one.click("Restore");
+  await one.save();
+  one.state.doc = Doc.parse("# New\n\nFrom B.\n"); // saved before the pause that keeps a copy
+  await one.save();
+  assert.equal(one.state.name, "new.md");
+  one.type("# New\n\nFrom B, and on.\n");
+  await one.save();
+  one.hide();
+  await settle();
+  assert.deepEqual(w.words(), ["# Old\n\nFrom A.\n"]);
+  await one.open(one.file("g"));
+  await one.open(mine);
+  await one.click("Restore");
+  assert.equal(one.text(), "# Old\n\nFrom A.\n");
+});
+
+test("New script waits too while the words here can be neither saved nor kept", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab();
+  await one.open(one.file("f"));
+  Object.assign(w, { full: true, off: true });
+  one.type("# F\n\nMine.\n");
+  await one.box.newScript();
+  assert.equal(one.text(), "# F\n\nMine.\n");
+  assert.equal(one.banner(), "Couldn't open a new script: this browser can't keep the unsaved words here");
 });
