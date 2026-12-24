@@ -69,12 +69,12 @@ test("new-script link: the page reads it at the end of startup and whenever the 
 
 // Runs the page's openNewLink with the address, the page state and openScript's answer given. `question` is a
 // question on screen (the file changed on disk, or an agent wants to open a script).
-function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false, pendingDraft = null, conflict = false, question = false }) {
+function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false, pendingDraft = null, conflict = false, question = false, kept = true }) {
   const start = APP.indexOf("\nfunction openNewLink() {") + 1;
   const calls = [];
   const sandbox = {
     roomLink: room ? {} : null, state: { guest, doc, handle, pendingDraft, conflict }, together: sharing ? { sharing: true } : null, isDirty: () => dirty,
-    askingToOpen: null,
+    askingToOpen: null, persistDraft: () => kept,
     parseLink: (h) => (h.startsWith("#room=") ? {} : null), readNewLink, location: { hash, pathname: "/", search: "" },
     history: { replaceState: (_, __, url) => { calls.push(["address", url]); sandbox.location.hash = ""; } },
     // A line with its own button records the button's label and what a click on it does.
@@ -115,6 +115,8 @@ test("new-script link: a refused or failed open says so, with what the person ca
   // Unsaved changes waiting for Restore or Discard: the line keeps those buttons (quietLine) and says to choose.
   assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, pendingDraft: {} })).at(-1),
     ["line", "Couldn't open the new script. Choose Restore or Discard first, then send it again."]);
+  // Words the browser has no room for (TOOLS-654): sending it again alone would be refused the same way.
+  assert.match((await go({ hash: words, answer: refused, doc: {}, handle: {}, kept: false })).at(-1)[1], /can't keep the unsaved words here: save them as a file first/);
   // The file-changed answer still owed with its question gone ("Open that version" found no file): the line says so.
   assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, conflict: true })).at(-1),
     ["line", "Couldn't open the new script. The file changed on disk: open another script, then send it again."]);

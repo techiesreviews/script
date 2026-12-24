@@ -91,10 +91,13 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 
 **Kept in**
 
-- local storage `tabDraft:<tab>:<script key>` - one copy per tab and script: `{ text, at, asks, broll? }`, `text` null when the file holds the words. `<tab>` is new at every page load; the tab holds a Web Lock on it while it lives
+- local storage `tabDraft:<tab>:<script key>` - the copy a tab writes: `{ text, at, asks, broll? }`, `text` null when the file holds the words. `<tab>` is new at every page load; the tab holds a Web Lock on it while it lives
+- local storage `tabDraft:<tab>-<n>:<script key>` - other words of the same tab and script, set aside: the tab goes on writing at a new number, so setting aside writes nothing and a full storage can't stop it
 - local storage `draft:<script key>` - the one copy per script that versions before TOOLS-654 kept: still read, offered and moved, never written with new words
 - `public/drafts.js` - `taken`: copies this tab took over, waiting to go
 - `public/drafts.js` - `refused`: words discarded here that an open tab still has
+- `public/drafts.js` - `places`, `writers`: where this tab writes for a script, and the file handle whose words are there
+- `public/drafts.js` - `settled`, `dropped`: the step of a script's last keep and of a discard. Each save carries the step it was asked for at (`since`)
 - `public/app.js` - `state.pendingDraft`: the copy on offer
 
 **States of one copy**
@@ -105,6 +108,8 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | words kept | `text` holds words that were not in the file |
 | asks only | `text` is null: open asks, marks or "Check" flags |
 | offered | `pendingDraft` is this copy: the script is locked until the person chooses |
+| set aside | words of this tab at a numbered place, offered like the others; for another tab it is an open tab's copy until this one closes |
+| on screen only | the storage refused the words: they are in no copy |
 | taken over | another tab goes on with it; it goes once that tab has kept its own and the copy's tab is closed |
 
 **Must always hold**
@@ -113,6 +118,10 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 - A copy is never put back by itself.
 - A tab writes only its own copy. It deletes another tab's copy only when that tab is closed and the copy has not changed since it was read. Where it can't be told whether a tab is closed, the copy stays.
 - A copy goes only when its words are in the file or in the copy of the tab that took it over, when the person discards it, or when its script is deleted or its file is written over with Save as.
+- A tab never writes over words of its own that were not offered yet: they are set aside first.
+- A script makes way for another one only when its words are in its file or in storage. Otherwise it stays open and the line on screen says so.
+- A browser script takes a new name only when every copy that goes along fits under it. Otherwise it keeps its name until a later save.
+- A save asked for before a discard of its words neither writes them nor keeps them again. A write the disk is already busy with can't be called back.
 - Discard is final for a closed tab's words. Words of a tab that is still open stay that tab's; the tab that discarded them does not offer them again while it lives.
 - Every draft goes by the script's own key (`keyFor`), also for a Studio video in the background.
 
@@ -122,7 +131,11 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | --- | --- | --- | --- | --- | --- |
 | none | typing pauses, page hides, script left or save done while dirty | words kept | no pending choice, not a guest | `public/app.js` persistDraft | "a tab that saves or hides never deletes or replaces another tab's unsaved words" |
 | none | a late answer in a background script | words kept | not the key of the open script | `public/app.js` persistKept | "a late answer in a Studio script kept aside…", "a late answer never replaces the copy of the same video…" |
-| words kept | a save of a script left behind fails while the same script is open again | words kept, beside the open one's copy | the open copy does not hold them already | `public/saving.js` keepDraft | "a late answer that can't be written keeps the typed words of the same video…" |
+| none or words kept | a save of a script left behind fails | words kept | not discarded, and no newer words kept, since the save was asked for | `public/drafts.js` failed | "words discarded while their save still ran…", "a running save that fails after Discard…", "an older save that fails never takes the place of newer words…" |
+| words kept | the same, while the script is open again under another handle | words kept, beside the open one's copy | this tab does not hold them already | `public/drafts.js` failed | "a late answer that can't be written keeps the typed words of the same video…" |
+| words kept | another handle of the same script has words to keep | set aside | the words differ | `public/drafts.js` keep | "a background script's answer never replaces what was typed…" |
+| words kept | Restore of another copy | set aside, offered the next time | the words differ | `public/drafts.js` restore | "Restore of another tab's newer words keeps the words this tab left itself…" |
+| on screen only | another script is asked for | stays open | the storage refuses the words, and one more save fails or waits for a choice | `public/app.js` wordsKept | "a script whose words can be neither saved nor kept stays open…", "with the browser's storage full…", "words on offer that the full storage could not take…" |
 | words kept | script read from its file | offered | words differ from the file, not discarded in this tab; newest first | `public/app.js` offerDraft | "a Studio video's unsaved words are offered back…", "a Studio video left with unsaved words…", "words kept by an older version of the editor…" |
 | words kept | Open that version | offered | the words on screen are handed over, also when storage is full | `public/app.js` loadText | "'Open that version' offers your own words of a Studio video" |
 | words kept or asks only | script read, and its file holds the words | taken over | none | `public/app.js` adoptCopies | "open asks of a closed tab come back once…" |
@@ -134,6 +147,7 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | words kept | this tab's script is clean at the next hide or save | none | own copy only | `public/drafts.js` keep | "a tab that saves or hides never deletes…" |
 | taken over | this tab keeps its own copy | none | its tab is closed and it did not change | `public/drafts.js` keep | "open asks of a closed tab come back once…" |
 | words kept | script renamed, or moved out of the browser | words kept, under the new key | own copy and closed tabs' copies | `public/drafts.js` move | "a renamed script takes the copies of closed tabs along…" |
+| words kept | the title changes and the storage has no room | words kept, the script keeps its name | none | `public/drafts.js` ready, `public/app.js` followTitle | "a title that changes while the browser's storage is full…", "a rename the browser refuses…" |
 
 ## Opening scripts
 
