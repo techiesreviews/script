@@ -4510,7 +4510,7 @@ async function openScript(args, by) {
     // Saved in the browser at once (step J), where the browser can.
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
-    const safe = await wordsKept("the new script"); // also words typed here while the file was made
+    const safe = openedNow() !== was || (await wordsKept("the new script")); // also words typed here while the file was made
     if (made && (!safe || openedNow() !== was)) {
       // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
       const listed = await remember(made.handle, true).then(() => true, () => false);
