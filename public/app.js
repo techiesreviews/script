@@ -2936,7 +2936,7 @@ function discardDraft() {
   hideBanner();
   if (draft) saving.drafts.discard(draft.copy);
   // The agent's marked changes come back only where the file itself has them, at their exact place (adoptAsks).
-  if (draft?.asks) adoptAsks(draft.asks.filter((a) => a.scope === "script" || Changes.isMarked(a) || Doc.findQuote(state.doc, a.quote)));
+  if (draft?.asks) adoptAsks(draft.asks.filter((a) => !state.asks.some((b) => b.id === a.id) && (a.scope === "script" || Changes.isMarked(a) || Doc.findQuote(state.doc, a.quote))));
   if (!offerDraft()) adoptCopies(); // the words another closed tab left are a choice of their own
   brollApi?.dropGone();
   brollIfAsks();
