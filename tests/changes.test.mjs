@@ -563,7 +563,7 @@ test("skippedText: names each skipped quote and why, or nothing", () => {
 
 test("carriedAsks: the safety-net copy and a script kept aside both use the one rule", () => {
   const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  for (const head of ["\nfunction persistDraft(", "\nfunction keptDraft("]) {
+  for (const head of ["\nfunction draftNow(", "\nfunction keptDraft("]) {
     const from = APP.indexOf(head);
     assert.ok(from > 0, head);
     const body = APP.slice(from, APP.indexOf("\n}\n", from));

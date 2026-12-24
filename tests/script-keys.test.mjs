@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 // the script's own key, not its file name. A file on the computer gets an id of its own, kept with its handle.
 const { createScriptKeys, createHandOver, createInUse, legacyPlan, fileKey, IDS_KEY, MIGRATED_KEY, IDS_MAX } = await import("../public/script-keys.js");
 const { tabLocks } = await import("../public/saving.js");
+const { createDrafts } = await import("../public/drafts.js");
 
 // Files stand in as objects with a path: two handle objects for one path are the same file (isSameEntry).
 const file = (path) => ({ name: path.split("/").pop(), path });
@@ -566,6 +567,7 @@ function overSetup({ browser = async () => false } = {}) {
     },
     key: { draft: (k) => `draft:${k}`, link: (k) => `broll:${k}`, list: (k) => `brollList:${k}` },
     browserHas: browser,
+    tabDrafts: createDrafts({ store: { get: (k) => JSON.parse(local.get(k) ?? "null"), keys: (p) => [...local.keys()].filter((k) => k.startsWith(p)) }, tab: "me", gone: async (t) => t !== "open" }).movable,
     keeps: (name) => name === "demo.md",
     inUse: { elsewhere: async (id) => { if (tab.has === "unknown") throw new Error("the locks can't be asked"); return tab.has.includes(id); } },
   });
@@ -579,6 +581,25 @@ function oldKeys(o, name = "script.md") {
   o.idb.set(`brollList:${name}`, "# B-roll\n");
 }
 const all = (o) => JSON.stringify([[...o.idb], [...o.local]]);
+
+test("hand-over: the drafts this tab and closed tabs kept under a name go to the file too; an open tab keeps its own (TOOLS-654)", async () => {
+  const o = overSetup();
+  for (const [tab, at] of [["me", 3], ["gone", 4], ["open", 5]]) o.local.set(`tabDraft:${tab}:script.md`, draftAt(`From ${tab}.`, at));
+  const before = all(o), letGo = await o.handOver("script.md", ["file:a"]);
+  assert.equal(o.local.size, 5, "copies first: nothing is deleted yet");
+  letGo.undo();
+  assert.equal(all(o), before, "a try whose ids could not be kept leaves no copies");
+  await (await o.handOver("script.md", ["file:a"]))();
+  assert.deepEqual([...o.local.keys()].sort(), ["tabDraft:gone:file:a", "tabDraft:me:file:a", "tabDraft:open:script.md"]);
+  assert.equal(o.local.get("tabDraft:gone:file:a"), draftAt("From gone.", 4));
+  // Storage that fills up halfway: the name still has everything, and no half is left under the file.
+  const full = overSetup();
+  for (const tab of ["me", "gone"]) full.local.set(`tabDraft:${tab}:script.md`, draftAt(`From ${tab}.`, 3));
+  full.bad.write.add("tabDraft:gone:file:a");
+  const was = all(full);
+  await assert.rejects(full.handOver("script.md", ["file:a"]));
+  assert.equal(all(full), was);
+});
 
 test("hand-over (P0): a draft that can't be read stops it: never taken for \"no draft\", nothing is written and nothing is deleted", async () => {
   for (const unreadable of ["draft:script.md", "draft:file:a"]) {

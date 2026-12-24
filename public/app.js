@@ -84,6 +84,7 @@ const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(LS + k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k) { try { localStorage.removeItem(LS + k); } catch { /* storage off */ } },
+  keys(prefix) { try { return Object.keys(localStorage).filter((k) => k.startsWith(LS + prefix)).map((k) => k.slice(LS.length)); } catch { return []; } },
 };
 // Local storage as it is stored, with its errors kept: for the hand-over of old keys (script-keys.js), where a read
 // that fails must never be taken for "nothing stored".
@@ -2607,9 +2608,8 @@ const browserSaving = !!navigator.storage?.getDirectory && typeof FileSystemFile
 // File handles, B-roll links and lists, and the files' ids, kept in the browser (handle-store.js).
 const { get: idbGet, read: idbRead, put: idbPut, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
 
-function persistDraft() {
-  clearTimeout(draftTimer);
-  if (!state.doc || state.pendingDraft || state.guest) return;
+// What this tab keeps of the open script as it is now (drafts.js), or null when the file holds everything.
+function draftNow() {
   // Open asks, and the agent's changes still marked, each with its exact place (so their mark and Undo come back
   // after a reload only there).
   // Waiting pictures (step K) stay out: local storage is small. After a reload a sketch ask's shot waits for its
@@ -2617,18 +2617,25 @@ function persistDraft() {
   const open = Changes.carriedAsks(state.asks, state.doc);
   const dirty = isDirty();
   const flags = brollFlags();
-  if (!dirty && !open.length && !flags) { saving.drafts.del(scriptKey()); return; }
-  saving.drafts.set(scriptKey(), { text: dirty ? saveText() : null, at: Date.now(), asks: open, ...(flags ? { broll: flags } : {}) });
+  if (!dirty && !open.length && !flags) return null;
+  return { text: dirty ? saveText() : null, at: Date.now(), asks: open, ...(flags ? { broll: flags } : {}) };
+}
+function persistDraft() {
+  clearTimeout(draftTimer);
+  if (!state.doc || state.pendingDraft || state.guest) return;
+  saving.drafts.keep(scriptKey(), draftNow());
 }
 
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
-// `draft`: this script's own draft, handed over (a script kept aside whose file changed), instead of the one by its name.
-function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: given = null }) {
+// `draft`: this tab's own draft of it, handed over (a script kept aside whose file changed), instead of the one stored.
+function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: own = null }) {
   opens++;
   // Leaving a script: keep its place (and the script itself while its agent works in it), write what is still waiting
   // to its own file, and keep a draft as a safety net, under the script's own key (TOOLS-361), also for a script
   // kept aside: its asks and the agent's marked changes then come back after a reload.
   if (state.doc) {
+    // Read again over unsaved words ("Open that version"): handed over, so they are offered also when storage is full.
+    if (handle && handle === state.handle && !state.pendingDraft) own ??= draftNow();
     leaveScript(handle);
     persistDraft();
     saving.flush();
@@ -2661,16 +2668,10 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   state.pendingDraft = null;
   state.frontOpen = false;
   state.hint = null;
-  const draft = given ?? saving.drafts.get(scriptKey());
-  setBrollFlags(kept ? keptFlags(kept) : draft?.broll);
+  setBrollFlags(kept && keptFlags(kept));
   hideBanner();
   if (kept) adoptKept(kept);
-  else if (draft?.text != null && draft.text !== text && (draft.at || 0) > modified) {
-    state.pendingDraft = draft;
-    showBanner(`Unsaved changes from ${clock(draft.at)}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
-  } else {
-    adoptAsks(draft?.asks);
-  }
+  else if (!offerDraft(own)) adoptCopies(own);
   renderTop();
   renderAll();
   renderDerived();
@@ -2681,6 +2682,29 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   recogniseHelperFiles();
   together?.local();
   offerAsks(); // a waiting agent hears of asks left waiting in the script just left (or in this one)
+}
+// Words kept for the open script that its file does not hold are always offered, the newest first, whichever tab kept
+// them and however old they are (TOOLS-654); never put back by themselves. False when there are none.
+function offerDraft(own = null) {
+  const copy = saving.drafts.offer(scriptKey(), state.savedText, own);
+  if (!copy) return false;
+  state.pendingDraft = { ...copy.draft, copy };
+  setBrollFlags(copy.draft.broll);
+  showBanner(`Unsaved changes from ${clock(copy.draft.at)}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
+  return true;
+}
+// The asks and "Check" flags kept for the open script beside words its file holds. This tab goes on with them, so what
+// a closed tab kept goes once they are in this tab's own copy.
+function adoptCopies(own = null) {
+  const copies = saving.drafts.saved(scriptKey(), state.savedText, own);
+  if (!copies.length) return;
+  const flags = Object.assign({}, ...copies.map((c) => c.draft.broll).reverse(), brollFlags());
+  if (Object.keys(flags).length) setBrollFlags(flags);
+  for (const c of copies) {
+    if (Array.isArray(c.draft.asks)) adoptAsks(c.draft.asks.filter((a) => !state.asks.some((b) => b.id === a?.id)));
+    saving.drafts.take(c);
+  }
+  persistDraft();
 }
 function adoptAsks(asks) {
   if (!Array.isArray(asks)) return;
@@ -2850,12 +2874,13 @@ function saveKept(s) {
     })
     .catch(() => {});
 }
-// The draft of a script kept aside, under its own key; none once it was deleted.
+// The draft of a script kept aside, under its own key; none once it was deleted. A Studio video picked again meanwhile
+// is open under the same key: the copy there is the open script's.
 function persistKept(s) {
   if (s.gone) return;
-  const key = scriptKeys.keyOf(s.handle, s.name), draft = keptDraft(s);
-  if (draft) saving.drafts.set(key, draft);
-  else saving.drafts.del(key);
+  const key = keyFor(s.handle, s.name);
+  if (state.doc && key === scriptKey()) return;
+  saving.drafts.keep(key, keptDraft(s));
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
@@ -2893,6 +2918,8 @@ function restoreDraft() {
   state.pendingDraft = null;
   state.asks = [];
   adoptAsks(draft.asks);
+  saving.drafts.take(draft.copy);
+  adoptCopies();
   brollApi?.dropGone();
   brollIfAsks();
   hideBanner();
@@ -2905,11 +2932,13 @@ function discardDraft() {
   const draft = state.pendingDraft;
   state.pendingDraft = null;
   hideBanner();
+  if (draft) saving.drafts.discard(draft.copy);
+  if (offerDraft()) return; // the words of another tab, or older ones, are a choice of their own
   // The agent's marked changes come back only where the file itself has them, at their exact place (adoptAsks).
   if (draft?.asks) adoptAsks(draft.asks.filter((a) => a.scope === "script" || Changes.isMarked(a) || Doc.findQuote(state.doc, a.quote)));
+  adoptCopies();
   brollApi?.dropGone();
   brollIfAsks();
-  saving.drafts.del(scriptKey());
   renderAll(getCaret());
   changed();
   offerAsks();
@@ -3076,6 +3105,7 @@ function recogniseHelperFiles() {
 
 // Saving lives in saving.js (TOOLS-308): it gets the file system, local storage and the clock, and writes the save
 // fields of `state`; what the person sees follows through `on`.
+const tabId = Doc.newId(10);
 const saving = createSaving({
   script: state,
   editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), dirty: () => isDirty(), paused: () => !!commandNow() },
@@ -3090,8 +3120,12 @@ const saving = createSaving({
   // Scripts saved in the browser (step J), named after their title.
   browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(from)), create: (name, text) => createBrowserScript(name, text) } : null,
   drafts: store,
+  // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
+  // asked, no other tab counts as closed.
+  tab: tabId,
+  gone: async (id) => !!navigator.locks?.query && !(await filesInUse.elsewhere(`tab:${id}`)),
   keys: {
-    of: (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name)),
+    of: (handle, name) => keyFor(handle, name),
     adopt: (handle) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.adopt(handle)),
   },
   clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id) },
@@ -3384,6 +3418,7 @@ const fileIdLocks = navigator.locks ?? tabLocks();
 // The tabs tell each other which files they have in use (a Web Lock per id): a full id list never lets go of one, and
 // the hand-over of old keys never writes a draft under the key of a file another tab has in use.
 const filesInUse = createInUse(fileIdLocks);
+filesInUse.hold(`tab:${tabId}`); // this tab is open: its drafts are its own (drafts.js)
 const scriptKeys = createScriptKeys({
   store: { get: idbRead, put: idbPut },
   sameFile,
@@ -3394,7 +3429,8 @@ const scriptKeys = createScriptKeys({
   live: () => [state.handle, ...asides.map((s) => s.handle)],
   inUse: filesInUse,
 });
-const scriptKey = () => (isHelperHandle(state.handle) ? helperKeyOf(state.handle) : scriptKeys.keyOf(state.handle, state.name));
+const keyFor = (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name));
+const scriptKey = () => keyFor(state.handle, state.name);
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
 // each gets a copy of the B-roll link and list, the newest the draft, and the name lets go of them, unless a script in
 // the browser has that name (then they are its own; only the files on the list at the move get a copy). The demo
@@ -3404,6 +3440,7 @@ const overTo = createHandOver({
   idb: { read: idbRead, put: idbPut, fill: idbFill },
   local: localRaw,
   key: { draft: draftKey, link: (k) => brollKey(k), list: (k) => listKey(k) },
+  tabDrafts: (from, to) => saving.drafts.movable(from, to),
   browserHas,
   keeps: (name) => name === SAMPLE.name,
   inUse: filesInUse,
@@ -3448,7 +3485,7 @@ async function nameTaken(own = "") {
     const l = n.toLowerCase();
     if (names.has(l)) return true;
     if (l === mine) return false;
-    return saving.drafts.get(n) != null || (!!state.doc && l === state.name.toLowerCase());
+    return saving.drafts.all(n).length > 0 || (!!state.doc && l === state.name.toLowerCase());
   };
 }
 let keepAsked = false;
@@ -3465,7 +3502,7 @@ async function createBrowserScript(name, text) {
 // when none is stored (the demo links its list by itself).
 async function moveKeys(from, to, { clear = false, link = null } = {}) {
   if (from === to) return;
-  saving.drafts.move(from, to);
+  saving.drafts.move(from, to, { clear });
   // The new name belongs to this script now: it takes this script's link, or none (never one left there before).
   await keyed(async () => {
     const stored = await idbGet(brollKey(from));
@@ -3504,7 +3541,7 @@ async function nameShared(name, handle) {
     ...asides.map((s) => ({ name: s.name, handle: s.handle })),
     ...places.map((p) => ({ name: p.handle?.name, handle: p.handle })),
     ...(await recentScripts()).filter((x) => x.browser).map((x) => ({ name: x.name, handle: x.handle })),
-  ].filter((k) => scriptKeys.keyOf(k.handle, k.name) === name);
+  ].filter((k) => keyFor(k.handle, k.name) === name);
   for (const k of known) if (k.handle && !(await sameFile(k.handle, handle))) return true;
   return false;
 }
@@ -3529,7 +3566,7 @@ async function deleteBrowserScript(r) {
   }
 }
 function dropKeys(name) {
-  saving.drafts.del(name);
+  saving.drafts.drop(name);
   delKept(name);
   setLinkKey(null, name);
 }

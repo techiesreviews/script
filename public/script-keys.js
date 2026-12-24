@@ -38,6 +38,8 @@ export function legacyPlan(keys, { browser = false, moving = false } = {}) {
  *   throws when it can't
  * - key: { draft(k), link(k), list(k) } → where a script key's draft, B-roll link and B-roll list are stored
  * - browserHas(name) → whether a script in the browser has that name; rejects when that can't be told
+ * - tabDrafts(from, to) → the drafts this tab and closed tabs kept under `from`, as [{ from, to }] places in local
+ *   storage (drafts.js movable): they go along with the one draft kept without a tab
  * - keeps(name) → a name that keeps its own keys (the demo)
  * - inUse: { elsewhere(id) } → whether another tab has a file in use (createInUse). handOver runs inside the id list's
  *   lock (createScriptKeys calls it there), which is what makes that answer hold until the write. Left out: tabs
@@ -46,7 +48,7 @@ export function legacyPlan(keys, { browser = false, moving = false } = {}) {
  * there" (a draft that could not be read would count as handed over, and be deleted). What a write goes by is read
  * again as it is made (see "The copies" below): other tabs do not wait for a hand-over.
  */
-export function createHandOver({ idb, local, key, browserHas, keeps = () => false, inUse = UNTOLD }) {
+export function createHandOver({ idb, local, key, browserHas, tabDrafts = async () => [], keeps = () => false, inUse = UNTOLD }) {
   // When a draft was written. One that can't be read as a draft is an error: which of two is newer can't be told.
   const writtenAt = (raw) => { const at = JSON.parse(raw)?.at; return typeof at === "number" ? at : 0; };
   // A removal that did not take is an error too, so nothing counts as let go while it is still there.
@@ -61,7 +63,9 @@ export function createHandOver({ idb, local, key, browserHas, keeps = () => fals
     const older = local.read(key.list(name)), draft = local.read(key.draft(name));
     const parsed = older == null ? null : JSON.parse(older);
     const list = typeof stored === "string" ? stored : typeof parsed === "string" ? parsed : null;
-    if (link == null && list == null && draft == null) return null;
+    const tabs = (plan.draft ? await tabDrafts(name, plan.draft) : []).map((t) => ({ ...t, raw: local.read(t.from) }))
+      .filter((t) => t.raw != null && local.read(t.to) == null);
+    if (link == null && list == null && draft == null && !tabs.length) return null;
     // What the files hold already. Only places never written are filled (a try again never writes over what a file
     // has since, nor brings back a link removed on purpose), and of two drafts the one written later stays.
     const places = [];
@@ -87,12 +91,15 @@ export function createHandOver({ idb, local, key, browserHas, keeps = () => fals
       if (!still) throw new Error("A draft changed while it was handed over.");
       local.write(key.draft(plan.draft), draft);
     }
+    const takeBack = () => { for (const t of tabs) if (t.copied && local.read(t.to) === t.raw) remove(t.to); };
+    try { for (const t of tabs) { local.write(t.to, t.raw); t.copied = true; } } catch (e) { takeBack(); throw e; }
     if (!plan.clear) return null;
     // The name lets go: its draft first, then its list and link. A draft written under the name since the copy is
     // never deleted: letting go stops, and the next try hands those words over.
     const letGo = async () => {
       if (local.read(key.draft(name)) !== draft) throw new Error("The draft changed since it was copied.");
       if (draft != null) remove(key.draft(name));
+      for (const t of tabs) if (local.read(t.from) === t.raw) remove(t.from);
       if (list != null && older != null) remove(key.list(name));
       if (list != null) await idb.put(key.list(name), null);
       if (link != null) await idb.put(key.link(name), null);
@@ -102,6 +109,7 @@ export function createHandOver({ idb, local, key, browserHas, keeps = () => fals
     // id before may get newer words from another tab meanwhile). List and link copies in IndexedDB stay: few, since
     // the ids are refused there too, and never read.
     letGo.undo = () => {
+      takeBack();
       if (!takes || local.read(key.draft(plan.draft)) !== draft) return;
       if (own == null) remove(key.draft(plan.draft));
       else local.write(key.draft(plan.draft), own);
