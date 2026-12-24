@@ -796,9 +796,10 @@ function renderSaveState() {
   allow.hidden = !(state.needsPermission && state.handle);
   if (!allow.hidden) allow.textContent = `Allow saving to ${state.handle.name}`;
   $("#saveAsAction").hidden = !!state.handle && !state.inBrowser;
-  // The browser opens its file picker only right after a click, so a click can't wait for the save that runs.
-  $("#saveAsAction").disabled = !!state.saving;
-  $("#saveAsNote").hidden = !state.saving;
+  // The browser opens its file picker only shortly after a click, so a click does not wait for the save that runs: the
+  // item says so in its own line and keeps its place and focus, and the next click works.
+  $("#saveAsAction").setAttribute("aria-disabled", String(!!state.saving));
+  $("#saveAsNote").textContent = state.saving ? "· Saving…" : "(.md)";
   if (state.saving && !state.autoSaving) { s.dataset.state = "saving"; s.textContent = "Saving…"; s.removeAttribute("aria-label"); s.title = ""; }
   else if (state.saveError) { s.dataset.state = "error"; s.textContent = "Not saved"; s.title = state.saveError; s.removeAttribute("aria-label"); }
   else if (dirty) { s.dataset.state = "dirty"; s.textContent = ""; s.setAttribute("aria-label", "Unsaved changes"); s.title = "Unsaved changes"; s.setAttribute("role", "img"); }
@@ -3373,7 +3374,7 @@ $("#emptySample").addEventListener("click", openSample);
 $("#allowSave").addEventListener("click", () => saving.allow());
 $("#exportMenu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-export]");
-  if (!b) return;
+  if (!b || b.getAttribute("aria-disabled") === "true") return; // the menu stays open
   exportFile(b.dataset.export);
   $("#exportMenu").hidePopover();
 });

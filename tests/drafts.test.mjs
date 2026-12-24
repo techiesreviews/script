@@ -830,3 +830,20 @@ test("a save that fails after its video was opened again keeps the open asks of 
   assert.equal(two.text(), "# V\n\nThe words.\n");
   assert.equal(two.state.asks.map((a) => a.id).join(), "a1");
 });
+
+test("a file made for a new Studio script between its check and its write is not written over", async () => {
+  const w = browser(), one = w.tab();
+  let go;
+  await one.video("new");
+  one.type("# new\n\nMine.\n");
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  w.files.set("new:script", "# Theirs\n");
+  go();
+  await settle();
+  assert.match(one.banner(), /^The file changed on disk/);
+  assert.equal(w.files.get("new:script"), "# Theirs\n");
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+});

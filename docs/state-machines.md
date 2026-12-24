@@ -85,7 +85,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | saving | write fails | not saved | none | `public/saving.js` save |
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
-| no file | Save as | saving | no save runs: Export's "Markdown file" can't be chosen meanwhile and says "Saving…" | `public/saving.js` saveAs, `public/app.js` renderSaveState |
+| no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
 | no file | first save into the browser | saving | none | `public/saving.js` saveInBrowser |
 
 ## Unsaved-words draft (Restore or Discard)
