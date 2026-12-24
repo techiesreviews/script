@@ -728,6 +728,15 @@ async function runStudioVideo() {
   await two.eval(`localStorage.setItem("smoke:studio", JSON.stringify({ v: "# Video\\n\\nAnother app's line.\\n" })); true`);
   await two.typeAtEnd(" My own words.");
   await two.until(`document.querySelector("#banner").textContent.startsWith("The file changed")`, "the changed-on-disk line", 6000);
+  // With the browser's storage full, those words are only on screen: no other script takes their place.
+  await two.eval(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("script-editor:tabDraft:")) localStorage.removeItem(k);
+    let n = 0; for (let size = 1 << 20; size;) { try { localStorage.setItem("smoke:fill" + n, "x".repeat(size)); n++; } catch { size >>= 1; } } return n; })()`);
+  await sleep(2100); // a video picked while someone types asks first
+  await two.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "w", video: { id: "w", title: "Next one" } } })); true`);
+  await two.until(`document.querySelector("#banner").textContent.includes("Couldn't open Next one")`, "the line says why the next video doesn't open");
+  check(await two.eval(`document.querySelector("#script").textContent.includes("My own words.") && document.querySelectorAll("#banner button").length === 2`),
+    "Storage full: the script with unsaved words stays open, and its question keeps its two answers", await banner(two));
+  await two.eval(`for (const k of Object.keys(localStorage)) if (k.startsWith("smoke:fill")) localStorage.removeItem(k); true`);
   await clickBanner(two, "Open that version");
   await two.until(`document.querySelector("#script").textContent.includes("Another app's line.")`, "that version opens");
   check(/^Unsaved changes from/.test(await banner(two)), "Studio video: Open that version offers your own words", await banner(two));
