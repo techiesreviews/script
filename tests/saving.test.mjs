@@ -1562,3 +1562,60 @@ test("saving: a refused save of a script the person already left keeps its words
   assert.equal(events.some((e) => e[0] === "conflict"), false);
   assert.deepEqual(files.log, []);
 });
+
+/* ---------- TOOLS-655: saving never blocks or drops your text ---------- */
+
+test("saving: a script opened, changed and left while another one gets its browser file still reaches its own file (SCRIPT-EDITOR-9)", async () => {
+  const s = setup({ handle: null });
+  const make = s.ports.browser.create, b = { name: "b.md" }, c = { name: "c.md" };
+  let go;
+  s.files.outside("b.md", "# B\n");
+  s.files.outside("c.md", "# C\n");
+  s.ports.browser.create = async (...a) => { await new Promise((r) => { go = r; }); return make(...a); };
+  s.open(null, "# A\n");
+  s.ed.text = "# A\n\nNew.\n";
+  const run = s.saving.save();
+  await until(() => go);
+  s.open(b, "# B\n");
+  s.ed.text = "# B\n\nTyped.\n";
+  s.saving.save();
+  s.open(c, "# C\n");
+  go();
+  await run;
+  await until(() => !s.script.saving);
+  assert.equal(s.files.disk.get("from-title.md").text, "# A\n\nNew.\n");
+  assert.equal(s.files.disk.get("b.md").text, "# B\n\nTyped.\n");
+  assert.equal(s.files.disk.get("c.md").text, "# C\n");
+  assert.equal(s.script.handle, c);
+});
+
+test("saving: a save asked for twice while the script gets its browser file is not made again as another file", async () => {
+  const s = setup({ handle: null }), made = [];
+  const make = s.ports.browser.create;
+  let go;
+  s.ports.browser.create = async (...a) => { made.push(a[0]); await new Promise((r) => { go = r; }); return make(...a); };
+  s.open(null, "# A\n");
+  s.ed.text = "# A\n\nNew.\n";
+  const run = s.saving.save();
+  await until(() => go);
+  s.saving.save();
+  go();
+  await run;
+  await until(() => !s.script.saving);
+  assert.deepEqual(made, ["from-title.md"]);
+});
+
+test("app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)", () => {
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8"), page = new Map();
+  const $ = (sel) => page.get(sel) ?? page.set(sel, { dataset: {}, setAttribute() {}, removeAttribute() {} }).get(sel);
+  const at = app.indexOf("\nfunction renderSaveState(") + 1, state = { handle: { name: "a.md" }, inBrowser: true, saving: false, autoSaving: false };
+  const render = new Function("$", "state", "isDirty", `${app.slice(at, app.indexOf("\n}\n", at) + 2)}; return renderSaveState;`)($, state, () => true);
+  for (const saving of [true, false]) {
+    Object.assign(state, { saving, autoSaving: saving });
+    render();
+    assert.equal($("#saveAsAction").disabled, saving);
+    assert.equal($("#saveAsNote").hidden, !saving);
+  }
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="saveAsAction"[^\n]*id="saveAsNote" hidden>Saving…</);
+});

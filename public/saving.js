@@ -288,7 +288,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
 
   const request = (force, auto) => ({
     handle: script.handle, name: script.name, text: editor.text(), browser: script.inBrowser,
-    savedText: script.savedText, force, auto, extras: editor.extras?.(), since: drafts.step(),
+    savedText: script.savedText, force, auto, extras: editor.extras?.(), since: drafts.step(), draft: editor.draft?.(),
   });
   // A script the person left could not be written: its words are kept under its own key, so reopening it offers
   // "Unsaved changes from …" (drafts.js failed). `since`: when the save was asked for, a step of the drafts.
@@ -303,6 +303,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   async function diskConflict(handle, req) {
     if (req.force) return null;
     const f = await files.file(handle);
+    if (f.unchanged) return null; // a new Studio script whose file was never there (studio-helper.js `absent`)
     return (await sameWords(await f.text(), req.savedText)) ? null : { at: f.lastModified };
   }
   // Write a left script's snapshot straight to its own file, with auto-save rules: no permission prompt, and the
@@ -349,7 +350,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     const { handle, savedText, inBrowser } = script;
     const text = editor.text();
     const extras = editor.extras?.(); // taken with the text: another script may be open by the time it is written
-    const since = drafts.step();
+    const since = drafts.step(), draft = editor.draft?.(); // its open asks and flags, for when it can't be written
     let written = null;
     script.saving = true;
     script.autoSaving = auto;
@@ -387,7 +388,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         if (e?.status === 409) { script.conflict = true; on.conflict(clock.now()); } else script.saveError = e?.message || "Could not save.";
       }
     });
-    if (!written && handle !== script.handle) keepDraft({ handle, since }, text);
+    if (!written && handle !== script.handle) keepDraft({ handle, since, draft }, text);
     if (written && handle !== script.handle) wroteLeft(written);
     queue = SaveQueue.settleQueue(queue, written);
     return drain(false);
@@ -508,7 +509,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // Ctrl/Cmd+S on a script without a file (the demo, or a file opened where files can't be saved): into the browser.
   async function saveInBrowser() {
     if (!editor.ready() || script.saving) return;
-    const doc = editor.doc(), text = editor.text(), from = script.name;
+    const doc = editor.doc(), text = editor.text(), from = script.name, mine = opened;
     script.saving = true;
     script.saveError = "";
     on.status();
@@ -522,7 +523,8 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     } catch (e) {
       if (editor.doc() === doc) script.saveError = e?.message || "Could not save.";
     }
-    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); } // as after Save as
+    if (mine !== opened) return drain(true); // as after Save as: another script opened, and its saves wait
+    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
     script.saving = false;
     settleIdle();
     queue = SaveQueue.emptyQueue();

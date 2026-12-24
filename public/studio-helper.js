@@ -61,11 +61,14 @@ export function createStudioHelper({
     return videos.find((v) => v.id === id) || null;
   }
 
+  // `absent`: the video had no script when it opened here, and no file was seen or written since. Only then is a file
+  // that is still missing no change: one that was there and is gone was deleted by someone (saving.js diskConflict).
   // `version`: which text this handle last read or wrote, as the helper named it. A save sends it along, so the helper
   // refuses it (409) when another page or agent wrote in between. An older helper names none and refuses nothing.
-  function makeHandle(videoId, { title = "", role = "script", name = "script.md", version = "" } = {}) {
+  function makeHandle(videoId, { title = "", role = "script", name = "script.md", version = "", absent = false } = {}) {
     return {
       helper: true,
+      absent,
       videoId,
       role,
       name,
@@ -74,9 +77,11 @@ export function createStudioHelper({
       async getFile() {
         const res = await client.readRole(videoId, role);
         this.version = versionIn(res);
+        if (res) this.absent = false;
         const text = typeof res?.text === "string" ? res.text : "";
         return {
           lastModified: Date.now(),
+          unchanged: this.absent, // nothing there yet, as when the script opened
           async text() { return text; },
         };
       },
@@ -121,6 +126,7 @@ export function createStudioHelper({
     try {
       const res = await client.writeRole(handle.videoId, handle.role || "script", text, { base: handle.version });
       handle.version = res?.version || "";
+      handle.absent = false;
     } catch (e) {
       // The person now chooses. Keeping their own version replaces the words that are there at this moment.
       // When that read fails too, the version is forgotten, so "Save mine" is not refused a second time.
@@ -152,7 +158,7 @@ export function createStudioHelper({
       if (!createIfMissing) return { action: "missing", videoId };
       const title = meta.title || meta.name || videoId;
       const initial = `# ${title}\n\n`;
-      const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none" });
+      const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none", absent: true });
       activeVideoId = videoId;
       loadScript(initial, { handle, name: handle.name, modified: 0, fresh: true, video: meta });
       return { action: "created", videoId };
