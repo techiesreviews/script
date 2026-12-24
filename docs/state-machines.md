@@ -66,7 +66,8 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - While conflict is true nothing overwrites the file without a choice.
 - Words that cannot be written are kept as a draft that is offered again (next section).
 - The changed-on-disk question stays until it is answered: another line keeps its buttons, or shows it again when that line ends. It goes after a good save, and with its script.
-- A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself.
+- A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself. One that appeared with exactly the starter text holds nothing to lose: the save goes through with the version just read, and is refused when a word was added since.
+- A save into a Studio file always names the last version that was really read. When the read after a refusal fails, "Save mine" is refused too and the question comes again.
 - When a save ends, every request that came in meanwhile still runs for its own script, also after a first save into the browser.
 
 **Moves**
@@ -79,6 +80,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | saving | write done | saved | text unchanged meanwhile | `public/saving.js` save |
 | saving | file holds other words | changed on disk | not forced | `public/saving.js` save |
 | saved (new Studio script) | first save | saving | the file was never seen and is still missing | `public/saving.js` diskConflict, `public/studio-helper.js` getFile |
+| changed on disk | Save mine, but the file was not read since the refusal | changed on disk | the helper refuses the old version | `public/studio-helper.js` writeHandle |
 | changed on disk | another line shows, or ends | changed on disk | the question or its buttons are on screen | `public/app.js` quietLine, hideBanner, askConflict |
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
