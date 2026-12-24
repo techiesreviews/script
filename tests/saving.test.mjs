@@ -1509,3 +1509,20 @@ test("saving: app.js makes, renames and discards browser scripts only through th
   assert.match(app, /copies\.discard\(/);
   assert.match(app, /copies\.afterMove\(was\.name, words\)/);
 });
+
+test("saving: a save the Studio helper refuses asks the person which version to keep, and Save mine then writes", async () => {
+  const { files, script, ed, saving, events, ports } = setup();
+  const write = ports.files.write;
+  let refuse = true;
+  ports.files.write = async (...args) => { if (refuse) throw Object.assign(new Error("changed"), { status: 409 }); return write(...args); };
+  ed.text = "# A\n\nMine.\n";
+  await saving.save({ auto: true });
+  assert.equal(script.conflict, true);
+  assert.equal(script.saveError, "");
+  assert.ok(events.some((e) => e[0] === "conflict"));
+  assert.deepEqual(files.log, []);
+  refuse = false;
+  await saving.saveMine();
+  assert.equal(script.conflict, false);
+  assert.deepEqual(files.log, [["a.md", ed.text]]);
+});

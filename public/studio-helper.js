@@ -52,19 +52,26 @@ export function createStudioHelper({
   let loads = 0; // the newest loadVideo; an older one that answers later opens nothing
   const recognising = new Map(); // what recognise() is looking for in a file right now
 
+  // A missing file has a version too: "none", so a save never lands on one that appeared meanwhile.
+  const versionIn = (res) => (res ? res.version || "" : "none");
+
   function videoById(id) {
     return videos.find((v) => v.id === id) || null;
   }
 
-  function makeHandle(videoId, { title = "", role = "script", name = "script.md" } = {}) {
+  // `version`: which text this handle last read or wrote, as the helper named it. A save sends it along, so the helper
+  // refuses it (409) when another page or agent wrote in between. An older helper names none and refuses nothing.
+  function makeHandle(videoId, { title = "", role = "script", name = "script.md", version = "" } = {}) {
     return {
       helper: true,
       videoId,
       role,
       name,
       title: title || videoId,
+      version,
       async getFile() {
         const res = await client.readRole(videoId, role);
+        this.version = versionIn(res);
         const text = typeof res?.text === "string" ? res.text : "";
         return {
           lastModified: Date.now(),
@@ -79,10 +86,11 @@ export function createStudioHelper({
   async function syncRole(videoId, role, next) {
     const key = `${videoId}:${role}`;
     try {
-      const current = (await client.readRole(videoId, role))?.text || "";
+      const read = await client.readRole(videoId, role);
+      const current = read?.text || "";
       const own = current === recognising.get(key); // still what the script gave on opening
       if (current && !own && (await fingerprint(current)) !== written.get(key)) return;
-      if (current !== next) await client.writeRole(videoId, role, next);
+      if (current !== next) await client.writeRole(videoId, role, next, { base: versionIn(read) });
       written.set(key, await fingerprint(next));
     } catch { /* optional */ }
   }
@@ -108,7 +116,14 @@ export function createStudioHelper({
   async function writeHandle(handle, text, { doc = null, brollMd = null } = {}) {
     // saving.js takes the extras at the same moment as the text, so they are this script's own, also when another
     // script is open by now.
-    await client.writeRole(handle.videoId, handle.role || "script", text);
+    try {
+      const res = await client.writeRole(handle.videoId, handle.role || "script", text, { base: handle.version });
+      handle.version = res?.version || "";
+    } catch (e) {
+      // The person now chooses. Keeping their own version replaces the words that are there at this moment.
+      if (e?.status === 409) await handle.getFile();
+      throw e;
+    }
     if ((handle.role || "script") === "script") {
       const cues = doc && exportPrompter(doc);
       if (cues) await syncRole(handle.videoId, "prompter", cues);
@@ -131,12 +146,12 @@ export function createStudioHelper({
       if (!createIfMissing) return { action: "missing", videoId };
       const title = meta.title || meta.name || videoId;
       const initial = `# ${title}\n\n`;
-      const handle = makeHandle(videoId, { title, role: "script", name: "script.md" });
+      const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none" });
       activeVideoId = videoId;
       loadScript(initial, { handle, name: handle.name, modified: 0, fresh: true, video: meta });
       return { action: "created", videoId };
     }
-    const handle = makeHandle(videoId, { title: meta.title || meta.name || videoId, role: "script", name: "script.md" });
+    const handle = makeHandle(videoId, { title: meta.title || meta.name || videoId, role: "script", name: "script.md", version: versionIn(res) });
     activeVideoId = videoId;
     loadScript(res.text, { handle, name: handle.name, modified: Date.now(), fresh: false, video: meta });
     return { action: "loaded", videoId };
