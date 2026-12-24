@@ -51,7 +51,7 @@ A link to the editor with a script's words after `#new=`; opening it makes a new
 _Avoid_: import link, share link (that is Share to edit)
 
 **Safety-net copy**:
-Words the editor keeps in the browser while a save is pending or has failed, so nothing typed is lost; they come back as Unsaved changes.
+Words the editor keeps in the browser while a save is pending or has failed, so nothing typed is lost; they come back as Unsaved changes. Each tab keeps its own.
 _Avoid_: backup, autosave
 
 **Script's own key**:
