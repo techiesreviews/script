@@ -129,7 +129,11 @@ async function openTab(browserContextId, width, height) {
     script: () => page.eval(`document.querySelector("#script").textContent`),
     errors: () => page.eval(`window.__errors`),
     // The renderer dies: nothing runs on the way out.
-    crash: async () => { page.send("Page.crash").catch(() => {}); await sleep(500); await send("Target.closeTarget", { targetId }); },
+    crash: async () => {
+      page.send("Page.crash").catch(() => {}); // safe to drop: a crashed tab never answers
+      await sleep(500);
+      await send("Target.closeTarget", { targetId });
+    },
   };
   await page.send("Page.enable");
   await page.send("Runtime.enable");
