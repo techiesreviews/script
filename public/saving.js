@@ -386,7 +386,9 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
         }
       } catch (e) {
         // A script the person already left keeps its local draft; its problem must not show on the new one.
-        if (handle === script.handle) script.saveError = e?.message || "Could not save.";
+        if (handle !== script.handle) return;
+        // The Studio helper refuses a save when the file changed after the check above.
+        if (e?.status === 409) { script.conflict = true; on.conflict(clock.now()); } else script.saveError = e?.message || "Could not save.";
       }
     });
     if (!written && handle !== script.handle) keepDraft(keyOf({ handle }), text);
