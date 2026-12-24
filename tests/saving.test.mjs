@@ -78,7 +78,7 @@ function setup({ text = "# A\n\nOne.\n", handle = { name: "a.md" } } = {}) {
 test("saving: the interface is small, and app.js reaches saving only through it", () => {
   const { saving } = setup();
   assert.deepEqual(Object.keys(saving).sort(), ["allow", "drafts", "flush", "idle", "open", "queued", "save", "saveAs", "saveLeft", "saveMine", "schedule", "stop"]);
-  assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "drop", "get", "keep", "left", "movable", "move", "offer", "saved", "set", "take", "wrote"]);
+  assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "discarded", "drop", "failed", "get", "keep", "movable", "move", "offer", "ready", "restore", "saved", "set", "step", "stored", "take", "wrote"]);
   assert.equal(AUTOSAVE_MS, 1500);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /save-queue\.js|(Q|SaveQueue)\.(queueSave|settleQueue|splitQueue|changedOnDisk)/, "the save queue is the module's own");

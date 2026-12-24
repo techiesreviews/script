@@ -4,7 +4,7 @@
 // Versions before this one kept one copy per script, without a tab (`draft:<key>`): still found, offered and moved.
 
 export const draftKey = (key) => `draft:${key}`;
-const TAB = "tabDraft:"; // tabDraft:<tab>:<script key>; a tab's id has no ":" in it
+const TAB = "tabDraft:"; // tabDraft:<tab>:<script key>; a tab's id has no ":" or "-" in it
 const tabKey = (tab, key) => `${TAB}${tab}:${key}`;
 const parts = (id) => {
   if (!id.startsWith(TAB)) return { tab: "", key: id.slice(draftKey("").length) };
@@ -21,14 +21,26 @@ const parts = (id) => {
  * - gone(tab) → whether that tab is closed; when it can't be told, false: its copies then stay
  */
 export function createDrafts({ store, tab = "", gone = async () => false }) {
-  const mine = (key) => (tab ? tabKey(tab, key) : draftKey(key));
+  // Where this tab writes: its own place for a script, or the numbered one after it (`<tab>-<n>`) once the words there
+  // were set aside. A number is used once, and setting aside writes nothing, so a full storage can't refuse it.
+  const places = new Map(), writers = new Map(); // script key -> where this tab writes; who (a file handle) wrote there
+  let count = 0;
+  const fresh = () => `${tab}-${++count}`;
+  const mine = (key) => (tab ? tabKey(places.get(key) ?? tab, key) : draftKey(key));
+  const setAside = (key) => { if (tab) places.set(key, fresh()); };
+  const owner = (id) => parts(id).tab.split("-")[0]; // the tab a copy is of, "" for an old copy without one
   const taken = new Map(); // place -> the copy (JSON) this tab took over: it goes once this tab's own copy is kept
   const refused = new Map(); // place -> words discarded here that an open tab still has: not offered here again
   const holds = (id, raw) => JSON.stringify(store.get(id)) === raw;
   const closed = async (id) => {
-    const t = parts(id).tab;
+    const t = owner(id);
     return !t || t === tab || gone(t).catch(() => false);
   };
+  // What happened last to a script's words here, counted: a save asked for before that may not bring older words back.
+  let steps = 0;
+  const step = () => ++steps;
+  const settled = new Map(), dropped = new Map(); // script key -> its last keep; script key and words -> their last discard
+  const discarded = (key, text, since) => (dropped.get(`${key}\n${text}`) ?? 0) > since;
   // Deletes a copy unless its tab is open or it changed meanwhile. An old copy without a tab goes at once.
   async function clear(id, raw) {
     if (parts(id).tab && !(await closed(id))) return false;
@@ -39,18 +51,13 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   const get = (key) => store.get(mine(key));
   const set = (key, draft) => store.set(mine(key), draft);
   const del = (key) => store.del(mine(key));
-  // A second place of this tab's, for words of a script it left while the same script is open again (a Studio video
-  // picked anew): kept beside the open one's copy, and offered and let go like a closed tab's.
-  const left = {
-    get: (key) => store.get(tabKey(`${tab}-left`, key)),
-    set: (key, draft) => store.set(tabKey(`${tab}-left`, key), draft),
-  };
   // Every copy kept for a script, newest first. `own`: this tab's own, when the caller has it at hand (storage may
   // have refused it).
   function all(key, own = null) {
     const ids = new Set([draftKey(key), ...(store.keys?.(TAB) ?? []).filter((id) => parts(id).key === key)]);
     ids.delete(mine(key));
-    return [{ id: mine(key), draft: own ?? get(key) }, ...[...ids].map((id) => ({ id, draft: store.get(id) }))]
+    const kept = get(key);
+    return [{ id: mine(key), draft: own ?? kept, stored: !own || kept?.text === own.text }, ...[...ids].map((id) => ({ id, draft: store.get(id), stored: true }))]
       .filter((c) => c.draft).map((c) => ({ ...c, raw: JSON.stringify(c.draft) })).sort((a, b) => (b.draft.at || 0) - (a.draft.at || 0));
   }
   const differs = (c, words) => c.draft.text != null && c.draft.text !== words;
@@ -60,29 +67,64 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   const saved = (key, words, own) => all(key, own).filter((c) => !differs(c, words));
   // This tab goes on with another tab's copy, which goes once this tab's own is kept (`keep`).
   function take(copy) {
-    if (parts(copy.id).tab !== tab || !tab) taken.set(copy.id, copy.raw);
+    const { key } = parts(copy.id);
+    if (copy.id === mine(key)) writers.delete(key); else taken.set(copy.id, copy.raw);
   }
-  // This tab's copy of a script as it is now (null: nothing to keep). What it took over then goes; a copy whose tab is
-  // still open is tried again the next time.
-  function keep(key, draft) {
+  // The person chose this copy. Other words this tab kept itself were not on offer yet: they stay, set aside.
+  function restore(copy) {
+    const { key } = parts(copy.id), own = get(key);
+    if (copy.id !== mine(key) && own?.text != null && own.text !== copy.draft.text) setAside(key);
+    take(copy);
+  }
+  // This tab's copy of a script as it is now (null: nothing to keep); false when the storage refused its words. What it
+  // took over then goes; a copy whose tab is still open is tried again the next time. `by`: the handle the script is
+  // open under. Words another handle of the same script left here are not this one's to replace.
+  function keep(key, draft, by) {
+    const own = get(key);
+    if (own?.text != null && writers.has(key) && writers.get(key) !== by && own.text !== draft?.text) {
+      if (!draft) return true;
+      setAside(key);
+    }
     if (!draft) del(key);
-    else if (set(key, draft) === false) return;
+    else if (set(key, draft) === false) return draft.text == null;
+    writers.set(key, by);
+    settled.set(key, step());
     for (const [id, raw] of taken) {
       if (id === mine(key)) taken.delete(id);
       else if (parts(id).key === key) clear(id, raw).then((done) => { if (done && taken.get(id) === raw) taken.delete(id); });
     }
+    return true;
   }
-  // The person discarded this copy. One of a tab that is still open is that tab's to keep.
+  // The person discarded this copy, and with it the saves of its words asked for before. One of another tab that is
+  // still open is that tab's to keep.
   function discard(copy) {
-    if (parts(copy.id).tab === tab) return void store.del(copy.id);
+    dropped.set(`${parts(copy.id).key}\n${copy.draft.text}`, step());
+    if (tab && owner(copy.id) === tab) return void store.del(copy.id);
     refused.set(copy.id, copy.draft.text);
     clear(copy.id, copy.raw);
   }
+  const ours = (key, text) => all(key).filter((c) => (c.id === mine(key) || (tab && owner(c.id) === tab)) && c.draft.text === text);
   // A script the person left reached its file with these words: they are never offered again.
   function wrote(key, text) {
+    for (const { id, draft } of ours(key, text)) {
+      if (draft.asks?.length || draft.broll) store.set(id, { ...draft, text: null }); else store.del(id);
+    }
+  }
+  // Words of a script this tab left could not be written; `since` is the step they were asked to be saved at. Discarded
+  // since, or replaced by newer words of the same script, they stay away. Otherwise they are stamped `at` and offered
+  // when it opens again. `open`: the same script is open under another handle (a Studio video picked anew). Then, and
+  // where another handle's words are kept, these go beside them, each handle's at one place of its own.
+  const besides = new WeakMap();
+  function failed(key, by, { text, at, since, open = false }) {
+    if (discarded(key, text, since)) return;
+    if (tab && (open || (writers.has(key) && writers.get(key) !== by))) {
+      if (ours(key, text).length) return;
+      if (!besides.has(by)) besides.set(by, fresh());
+      return void store.set(tabKey(besides.get(by), key), { text, at, asks: [] });
+    }
+    if ((settled.get(key) ?? 0) > since) return;
     const own = get(key);
-    if (own?.text !== text) return;
-    if (own.asks?.length || own.broll) set(key, { ...own, text: null }); else del(key);
+    set(key, { text, at, asks: own?.asks ?? [], ...(own?.broll ? { broll: own.broll } : {}) });
   }
   // Everything kept for a script that is gone (deleted, or its file written over), but for the copies of open tabs.
   function drop(key) {
@@ -92,18 +134,33 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   // This tab's copy goes to the script's new key; false when it could not be kept there (it then stays). `clear`: the
   // old key goes away (a rename), so the copies of closed tabs go along.
   function move(from, to, { clear: every = false } = {}) {
-    const own = get(from);
+    const own = get(from), there = placeFor(mine(from), to);
     if (own != null) {
-      if (set(to, own) === false) return false;
+      if (store.set(there, own) === false) return false;
       del(from);
-    }
+      if (tab) places.set(to, places.get(from) ?? tab);
+      writers.set(to, writers.get(from));
+    } else if (every) store.del(there); // written by `ready`, and let go of since
     if (every) for (const c of all(from)) carry(c, to);
     return true;
   }
+  const placeFor = (id, to) => (parts(id).tab ? tabKey(parts(id).tab, to) : draftKey(to));
+  // Before a rename: every copy that goes along, written under the new key as well. Gives the undo for a rename that
+  // does not come; null when the storage refuses one: the script then keeps its name, so its words are still found.
+  async function ready(from, to) {
+    const made = [], undo = () => { for (const [id, raw] of made) if (holds(id, raw)) store.del(id); };
+    for (const c of all(from)) {
+      const place = placeFor(c.id, to);
+      if (!(await closed(c.id)) || store.get(place) != null) continue;
+      if (store.set(place, c.draft) === false) { undo(); return null; }
+      made.push([place, c.raw]);
+    }
+    return undo;
+  }
   async function carry({ id, draft, raw }, to) {
-    const { tab: t } = parts(id), place = t ? tabKey(t, to) : draftKey(to);
-    if (t && !(await closed(id))) return;
-    if (!holds(id, raw) || store.get(place) != null || store.set(place, draft) === false) return;
+    const place = placeFor(id, to);
+    if (!(await closed(id)) || !holds(id, raw)) return;
+    if (!holds(place, raw) && (store.get(place) != null || store.set(place, draft) === false)) return;
     store.del(id);
     if (taken.delete(id)) taken.set(place, raw);
   }
@@ -114,5 +171,7 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
     for (const { id } of all(from)) if (parts(id).tab && (await closed(id))) out.push({ from: id, to: tabKey(parts(id).tab, to) });
     return out;
   }
-  return { get, set, del, left, all, offer, saved, take, keep, discard, wrote, drop, move, movable };
+  // Whether a copy on offer is in storage; one a full storage refused is tried again.
+  const stored = (copy) => (copy.stored ||= store.set(copy.id, copy.draft) !== false);
+  return { get, set, del, step, discarded, all, offer, saved, stored, take, restore, keep, discard, wrote, failed, drop, move, ready, movable };
 }

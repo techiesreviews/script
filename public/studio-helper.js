@@ -30,9 +30,10 @@ export function writtenStore(storage, prefix = "") {
 }
 
 /**
- * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter, written })
+ * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, mayLeave, showSwitchBanner, exportPrompter, written })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
+ * `mayLeave(title)`: whether the script open now may make way for the video `title` (its words are safe).
  * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
  * the app gives local storage, so it outlives a reload.
  */
@@ -42,6 +43,7 @@ export function createStudioHelper({
   isDirty,
   isActivelyTyping = () => false,
   loadScript,
+  mayLeave = async () => true,
   showSwitchBanner = () => {},
   exportPrompter = () => "",
   written = new Map(),
@@ -142,6 +144,9 @@ export function createStudioHelper({
     } catch {
       return { action: "error", videoId };
     }
+    if (load !== loads) return { action: "skip", reason: "newer-pick", videoId };
+    // The script open now stays when its words can be neither saved nor kept (the app says so).
+    if (!(await mayLeave(meta.title || meta.name || videoId))) return { action: "skip", reason: "unsaved", videoId };
     if (load !== loads) return { action: "skip", reason: "newer-pick", videoId };
     if (res == null || typeof res.text !== "string") {
       if (!createIfMissing) return { action: "missing", videoId };

@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 635819 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 25 files, 642634 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -361,6 +361,17 @@
 ✔ app: each tab has an id of its own and holds it, and local storage can list the drafts
 ✔ a late answer that can't be written keeps the typed words of the same video opened again, and is offered itself
 ✔ Discard with another tab's words next: the open asks of the discarded copy come along, whatever the next choice is
+✔ Restore of another tab's newer words keeps the words this tab left itself, and offers them next
+✔ words set aside in a tab that is still open are not another tab's to delete
+✔ a script whose words can be neither saved nor kept stays open, and the line on screen says so
+✔ with the browser's storage full, a script that can be saved is saved before another one opens; one that can't stays
+✔ words on offer that the full storage could not take stay until the person chooses
+✔ a title that changes while the browser's storage is full leaves the script under the name its unsaved words are kept by
+✔ a rename the browser refuses leaves no copies of the words under the new name
+✔ words discarded while their save still ran do not come back when that save fails, nor reach the file
+✔ a running save that fails after Discard brings nothing back; the same words typed again are kept
+✔ an older save that fails never takes the place of newer words kept since
+✔ a background script's answer never replaces what was typed in the same video opened again and left
 ✔ every old button is a typed command that makes the same ask
 ✔ anything else is an ask with the words as typed; nothing typed does nothing
 ✔ guests keep what they could do: asks and Suggest B-roll go through, adding a shot is the host's
@@ -496,7 +507,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 635819 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 25 files, 642634 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -870,9 +881,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 868
+ℹ tests 879
 ℹ suites 0
-ℹ pass 868
+ℹ pass 879
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

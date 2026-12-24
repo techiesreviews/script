@@ -288,16 +288,16 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
 
   const request = (force, auto) => ({
     handle: script.handle, name: script.name, text: editor.text(), browser: script.inBrowser,
-    savedText: script.savedText, force, auto, extras: editor.extras?.(),
+    savedText: script.savedText, force, auto, extras: editor.extras?.(), since: drafts.step(),
   });
-  // A script the person left could not be written: its draft (under its own key) is stamped now, so reopening it
-  // offers "Unsaved changes from …". Open again meanwhile, that script keeps its own draft, and these words go beside it.
+  // A script the person left could not be written: its words are kept under its own key, so reopening it offers
+  // "Unsaved changes from …" (drafts.js failed). `since`: when the save was asked for, a step of the drafts.
   function keepDraft(req, text) {
-    const k = keyOf(req), again = tab && script.handle && req.handle !== script.handle && k === keys.of(script.handle, script.name);
-    if (again && drafts.get(k)?.text === text) return;
-    const place = again ? drafts.left : drafts, draft = place.get(k);
-    place.set(k, { text, at: clock.now(), asks: draft?.asks ?? [], ...(draft?.broll ? { broll: draft.broll } : {}) });
+    const k = keyOf(req), open = !!script.handle && req.handle !== script.handle && k === keys.of(script.handle, script.name);
+    drafts.failed(k, req.handle, { text, at: clock.now(), since: req.since, open });
   }
+  // The person discarded these words after this save was asked for: they go to no file any more.
+  const discarded = (req, text) => drafts.discarded(keyOf(req), text, req.since);
   // The changed-on-disk check: the file holds other words than this tab last wrote into it or read from it
   // (`savedText`). Gives { at: the file's time, to show }, else null. The file's time decides nothing.
   async function diskConflict(handle, req) {
@@ -311,7 +311,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     return held(snap.browser, snap.handle, async () => {
       try {
         if (await files.permitted(snap.handle, false)) {
-          if (!(await diskConflict(snap.handle, snap))) {
+          if (!(await diskConflict(snap.handle, snap)) && !discarded(snap, snap.text)) {
             return { handle: snap.handle, text: snap.text, modified: await files.write(snap.handle, snap.text, snap.extras) };
           }
         }
@@ -349,6 +349,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     const { handle, savedText, inBrowser } = script;
     const text = editor.text();
     const extras = editor.extras?.(); // taken with the text: another script may be open by the time it is written
+    const since = drafts.step();
     let written = null;
     script.saving = true;
     script.autoSaving = auto;
@@ -366,7 +367,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
           if (conflict && handle === script.handle) {
             script.conflict = true;
             on.conflict(conflict.at);
-          } else if (!conflict) {
+          } else if (!conflict && !discarded({ handle, since }, text)) {
             // Written to the file it was made for, even if another script was opened meanwhile.
             written = { handle, text, modified: await files.write(handle, text, extras) };
             if (handle === script.handle) {
@@ -386,7 +387,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         if (e?.status === 409) { script.conflict = true; on.conflict(clock.now()); } else script.saveError = e?.message || "Could not save.";
       }
     });
-    if (!written && handle !== script.handle) keepDraft({ handle }, text);
+    if (!written && handle !== script.handle) keepDraft({ handle, since }, text);
     if (written && handle !== script.handle) wroteLeft(written);
     queue = SaveQueue.settleQueue(queue, written);
     return drain(false);
@@ -409,7 +410,8 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // its own file with the auto-save rules. While a save runs, they wait in the queue like any script left behind, after
   // an older write of the same file, and are compared with what that write left. Gives { handle, text, modified }, or
   // null when the words were kept as a draft instead. `script` is never touched.
-  function saveLeft(snap) {
+  function saveLeft(left) {
+    const snap = { ...left, since: drafts.step() };
     if (!script.saving) {
       directLeft++;
       return writeLeft(snap).then(wroteLeft).finally(() => { directLeft--; settleIdle(); });
