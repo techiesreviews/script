@@ -560,8 +560,8 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .menu--export { inline-size: min(16rem, calc(100vw - 1.5rem)); }
 .menu__group + .menu__group { margin-block-start: 0.3rem; padding-block-start: 0.3rem; border-block-start: 1px solid var(--line); }
 .menu__head { padding: 0.3rem 0.5rem 0.15rem; color: var(--faint); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em; }
-.menu-action:disabled { color: var(--faint); cursor: default; }
-.menu-action:disabled:active { background: transparent; }
+.menu-action:is(:disabled, [aria-disabled="true"]) { color: var(--faint); cursor: default; }
+.menu-action:is(:disabled, [aria-disabled="true"]):active { background: transparent; }
 .menu-action__note { display: block; color: var(--muted); font-size: 0.75rem; font-weight: 400; }
 /* A note inside the orange primary action (Export all) takes its dark text, at rest, hovered and pressed. */
 .menu-action--primary .menu-action__note { color: inherit; }

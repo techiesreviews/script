@@ -365,13 +365,16 @@ async function runMoveToFile() {
   // While an auto-save runs, the item can't be chosen and says why; the next click after it works.
   await page.eval(`window.__slow["move-me.md"] = 2500; true`);
   await page.typeAtEnd(" More.");
-  await page.until(`window.__writing > 0`, "the auto-save runs");
   await page.click("#exportBtn");
-  await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu during a save");
-  check(await page.eval(`document.querySelector("#saveAsAction").disabled && document.querySelector("#saveAsNote").checkVisibility() && document.querySelector("#saveAsNote").textContent === "Saving…"`),
-    "Save as: during an auto-save the Markdown file item waits and says Saving…");
+  await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu before the save");
+  const below = `document.querySelector('[data-export="broll"]').getBoundingClientRect().top`, was = await page.eval(`document.querySelector("#saveAsAction").focus(); ${below}`);
+  await page.until(`window.__writing > 0`, "the auto-save runs");
+  await page.click(`[data-export="markdown"]`);
+  check(await page.eval(`document.querySelector("#saveAsAction").textContent === "Markdown file · Saving…" && document.querySelector("#exportMenu").matches(":popover-open") && !window.__saveAsked`),
+    "Save as: during an auto-save the Markdown file item says Saving… and a click leaves the menu open");
+  check(await page.eval(`${below} === ${was} && document.activeElement.id === "saveAsAction"`), "Save as: the menu does not move, and the item keeps its focus");
   await page.eval(`delete window.__slow["move-me.md"]; true`);
-  await page.until(`!document.querySelector("#saveAsAction").disabled && document.querySelector("#saveAsNote").hidden`, "the item is back after the save");
+  await page.until(`document.querySelector("#saveAsAction").textContent === "Markdown file (.md)"`, "the item is back after the save");
   await page.click(`[data-export="markdown"]`);
   await page.until(`document.querySelector("#saveAsAction").hidden`, "the script is a file now");
   check(await page.eval(`window.__saveAsked`) === "move-me.md", "Save as: the picker suggests the script's name", await page.eval(`window.__saveAsked`));
@@ -761,7 +764,7 @@ async function runStudioVideo() {
   await two.until(`document.querySelector("#script").textContent.includes("My own words.")`, "Restore brings your own words back");
   await two.settled("your own words are saved");
   // A video without a script yet: its first save makes the file (TOOLS-655).
-  await sleep(2100);
+  await sleep(2100); // a video picked while someone types asks first
   await pick("n", "New one");
   await two.until(`document.querySelector("#script").textContent.includes("New one")`, "the new video's script");
   await two.eval(`(() => { const el = document.querySelector("#script .block"); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
