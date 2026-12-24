@@ -1509,3 +1509,37 @@ test("saving: app.js makes, renames and discards browser scripts only through th
   assert.match(app, /copies\.discard\(/);
   assert.match(app, /copies\.afterMove\(was\.name, words\)/);
 });
+
+test("saving: a save the Studio helper refuses asks the person which version to keep, and Save mine then writes", async () => {
+  const { files, script, ed, saving, events, ports } = setup();
+  const write = ports.files.write;
+  let refuse = true;
+  ports.files.write = async (...args) => { if (refuse) throw Object.assign(new Error("changed"), { status: 409 }); return write(...args); };
+  ed.text = "# A\n\nMine.\n";
+  await saving.save({ auto: true });
+  assert.equal(script.conflict, true);
+  assert.equal(script.saveError, "");
+  assert.ok(events.some((e) => e[0] === "conflict"));
+  assert.deepEqual(files.log, []);
+  refuse = false;
+  await saving.saveMine();
+  assert.equal(script.conflict, false);
+  assert.deepEqual(files.log, [["a.md", ed.text]]);
+});
+
+test("saving: a refused save of a script the person already left keeps its words as a draft and does not touch the open one", async () => {
+  const { files, script, ed, saving, events, ports, open, store } = setup();
+  const left = script.handle;
+  let refuse;
+  ports.files.write = () => new Promise((done, fail) => { refuse = () => fail(Object.assign(new Error("changed"), { status: 409 })); });
+  ed.text = "# A\n\nMine.\n";
+  const save = saving.save({ auto: true });
+  await until(() => refuse);
+  open(null, "# B\n");
+  refuse();
+  await save;
+  assert.equal(store.get(`draft:${left.name}`).text, "# A\n\nMine.\n");
+  assert.notEqual(script.conflict, true);
+  assert.equal(events.some((e) => e[0] === "conflict"), false);
+  assert.deepEqual(files.log, []);
+});

@@ -564,3 +564,88 @@ test("index.html enables optional Studio Helper on techies-suite element", () =>
   const html = read("../public/index.html");
   assert.match(html, /<techies-suite\b[^>]*\bapp="script"[^>]*\bplacement="header"[^>]*\benable-helper\b[^>]*><\/techies-suite>/);
 });
+
+// A helper that names versions, as the Studio Helper does: a save from an old one is refused with 409.
+function versionedClient(files) {
+  let n = 0;
+  const put = (key, text) => files.set(key, { text, version: `v${++n}` });
+  for (const [key, text] of Object.entries(files.start)) put(key, text);
+  return {
+    put,
+    async readRole(id, role) { return files.get(`${id}:${role}`) || null; },
+    async writeRole(id, role, text, { base = "" } = {}) {
+      const key = `${id}:${role}`;
+      if (base && base !== (files.get(key)?.version || "none")) throw Object.assign(new Error("changed"), { status: 409 });
+      put(key, text);
+      return { ok: true, version: files.get(key).version };
+    },
+  };
+}
+const textIn = async (handle) => (await handle.getFile()).text();
+
+test("studio helper: a save is refused when another page wrote after this one looked, and the person can then keep theirs", async () => {
+  const files = Object.assign(new Map(), { start: { "v:script": "first" } });
+  const client = versionedClient(files);
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript() {} });
+  const handle = helper.makeHandle("v");
+  assert.equal(await textIn(handle), "first");
+  await helper.writeHandle(handle, "mine");
+  await helper.writeHandle(handle, "mine, longer"); // its own last save is no conflict
+  await textIn(handle);
+  client.put("v:script", "theirs");
+  await assert.rejects(helper.writeHandle(handle, "mine again"), { status: 409 });
+  assert.equal(files.get("v:script").text, "theirs");
+  await helper.writeHandle(handle, "mine again"); // "Save mine"
+  assert.equal(files.get("v:script").text, "mine again");
+});
+
+test("studio helper: a refusal stays a refusal when the file cannot be read again, and Save mine then works", async () => {
+  const files = Object.assign(new Map(), { start: { "v:script": "first" } });
+  const client = versionedClient(files);
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript() {} });
+  const handle = helper.makeHandle("v");
+  await textIn(handle);
+  client.put("v:script", "theirs");
+  client.readRole = async () => { throw new Error("gone"); };
+  await assert.rejects(helper.writeHandle(handle, "mine"), { status: 409 });
+  assert.equal(files.get("v:script").text, "theirs");
+  await helper.writeHandle(handle, "mine"); // "Save mine"
+  assert.equal(files.get("v:script").text, "mine");
+});
+
+test("studio helper: a prompter file that changes between the look and the save keeps the other words", async () => {
+  const files = Object.assign(new Map(), { start: { "v:script": "first" } });
+  const client = versionedClient(files);
+  const read = client.readRole;
+  client.readRole = async (id, role) => {
+    const seen = await read(id, role);
+    if (role === "prompter") client.put("v:prompter", "by hand");
+    return seen;
+  };
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript() {}, exportPrompter: () => "cues" });
+  await helper.writeHandle(helper.makeHandle("v"), "second", { doc: {} });
+  assert.equal(files.get("v:script").text, "second");
+  assert.equal(files.get("v:prompter").text, "by hand");
+});
+
+test("studio helper: a new script never lands on one that appeared after the look", async () => {
+  const files = Object.assign(new Map(), { start: {} });
+  const client = versionedClient(files);
+  let handle;
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript(text, opts) { handle = opts.handle; } });
+  assert.equal((await helper.loadVideo("v", null, { createIfMissing: true })).action, "created");
+  client.put("v:script", "theirs");
+  await assert.rejects(helper.writeHandle(handle, "mine"), { status: 409 });
+  assert.equal(files.get("v:script").text, "theirs");
+});
+
+test("the vendored helper client sends the version it is given, and tells a refusal by its status", async () => {
+  const asked = [];
+  let status = 200;
+  const client = createHelperClient({ baseUrl: "http://helper", fetchImpl: async (url) => { asked.push(url); return new Response("{}", { status }); } });
+  await client.writeRole("v", "script", "x", { base: "v1" });
+  await client.writeRole("v", "script", "x");
+  assert.deepEqual(asked, ["http://helper/api/videos/v/role/script?base=v1", "http://helper/api/videos/v/role/script"]);
+  status = 409;
+  await assert.rejects(client.writeRole("v", "script", "x", { base: "v1" }), { status: 409 });
+});
