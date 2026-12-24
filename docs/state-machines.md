@@ -17,12 +17,12 @@ Keep this file up to date: a change that adds, removes or guards a move also cha
 | Opening scripts | implicit | medium | Makes sure that of several scripts asked for, the last one ends up open. |
 | Scripts kept aside while the agent works | implicit | medium | Remembers a script you left while your agent was still answering in it, so the answer lands in the right script. |
 | Agent asks and suggestion marks | implicit | medium | Follows one request to the agent: waiting, taken, answered, put into the text with a mark, then kept or undone. |
-| Scripts saved in the browser | explicit | medium | Names, renames and deletes scripts kept in the browser, with a lock so two tabs do not write one file at once. |
 | B-roll list | implicit | medium | Loads, shows and saves the list of extra shots that belongs to a script. |
-| Agent link (page side) | implicit | low | Shows whether your AI agent can reach this page. |
-| Relay pairing (server side) | explicit | low | The server's record of which page and which agent belong together. |
+| Scripts saved in the browser | explicit | medium | Names, renames and deletes scripts kept in the browser, with a lock so two tabs do not write one file at once. |
 | Shared script room | explicit | medium | Keeps one script in step between a host and guests, also after a dropped connection. |
+| Agent link (page side) | implicit | low | Shows whether your AI agent can reach this page. |
 | Undo history across text and B-roll | implicit | low | Lets Undo step back through text and B-roll moves in the right order. |
+| Relay pairing (server side) | explicit | low | The server's record of which page and which agent belong together. |
 | Agent asks to open another script | explicit | low | Decides whether a script the agent wants to open may replace yours, or must wait for your click. |
 
 ## Saving a script
@@ -75,7 +75,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | saving | another save is asked for | saving with one waiting | same script | `public/saving.js` save |
 | saving | write done | saved | text unchanged meanwhile | `public/saving.js` save |
 | saving | file holds other words | changed on disk | not forced | `public/saving.js` save |
-| changed on disk | Keep mine | saving | none | `public/saving.js` saveMine |
+| changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
@@ -122,12 +122,13 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | --- | --- | --- | --- | --- | --- |
 | none | typing pauses, page hides, script left or save done while dirty | words kept | no pending choice, not a guest | `public/app.js` persistDraft | "a tab that saves or hides never deletes or replaces another tab's unsaved words" |
 | none | a late answer in a background script | words kept | not the key of the open script | `public/app.js` persistKept | "a late answer in a Studio script kept aside…", "a late answer never replaces the copy of the same video…" |
+| words kept | a save of a script left behind fails while the same script is open again | words kept, beside the open one's copy | the open copy does not hold them already | `public/saving.js` keepDraft | "a late answer that can't be written keeps the typed words of the same video…" |
 | words kept | script read from its file | offered | words differ from the file, not discarded in this tab; newest first | `public/app.js` offerDraft | "a Studio video's unsaved words are offered back…", "a Studio video left with unsaved words…", "words kept by an older version of the editor…" |
 | words kept | Open that version | offered | the words on screen are handed over, also when storage is full | `public/app.js` loadText | "'Open that version' offers your own words of a Studio video" |
 | words kept or asks only | script read, and its file holds the words | taken over | none | `public/app.js` adoptCopies | "open asks of a closed tab come back once…" |
 | words kept | script left, and its save lands | asks only, or none | the same words | `public/drafts.js` wrote | "words that reached their file after the script was left…" |
 | offered | Restore | taken over (this tab's own copy: words kept) | none | `public/app.js` restoreDraft | "a Studio video's unsaved words are offered back…" |
-| offered | Discard, its tab is closed | none | the next differing copy is then offered | `public/app.js` discardDraft | "Discard is final for the words of a closed tab…" |
+| offered | Discard, its tab is closed | none | its open asks come along; the next differing copy is then offered | `public/app.js` discardDraft | "Discard is final for the words of a closed tab…" |
 | offered | Discard, its tab is open or can't be asked | words kept | not offered again in this tab | `public/drafts.js` discard | "Discard in one tab leaves the words of a tab that is still open…", "a copy that can't be told to be from a closed tab…" |
 | offered | page hides, or another script opens | words kept | no choice was made | `public/app.js` persistDraft | "a Studio video's unsaved words are offered back…" |
 | words kept | this tab's script is clean at the next hide or save | none | own copy only | `public/drafts.js` keep | "a tab that saves or hides never deletes…" |

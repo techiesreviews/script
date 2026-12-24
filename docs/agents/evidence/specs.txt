@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 634978 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 25 files, 635775 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -359,6 +359,8 @@
 ✔ a renamed script takes the copies of closed tabs along; an open tab's copy stays where that tab writes it
 ✔ a copy that can't be told to be from a closed tab stays, and is still offered
 ✔ app: each tab has an id of its own and holds it, and local storage can list the drafts
+✔ a late answer that can't be written keeps the typed words of the same video opened again, and is offered itself
+✔ Discard with another tab's words next: the open asks of the discarded copy come along, whatever the next choice is
 ✔ every old button is a typed command that makes the same ask
 ✔ anything else is an ask with the words as typed; nothing typed does nothing
 ✔ guests keep what they could do: asks and Suggest B-roll go through, adding a shot is the host's
@@ -494,7 +496,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 634978 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 25 files, 635775 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -600,6 +602,7 @@
 ✔ saving: a script the person left that cannot be written keeps its text as a draft stamped by the clock
 ✔ saving: Save as to another file of the same name gives it this script's keys under its own key; the old key's draft goes
 ✔ saving: Save as onto a file that has its key already keeps that key; the draft kept for what the file held before goes
+✔ saving: Save as of a browser script takes a crashed tab's draft along to the file; an open tab's stays (TOOLS-654)
 ✔ saving: Save as onto the script's own file, left before its key is kept: the draft kept for it as it was left stays
 ✔ saving: Save as onto another file, left before its key is kept: only the draft kept for what that file held before goes
 ✔ saving: Save as of a browser script, left before the file's key is kept: its own draft and its browser copy stay (R7-17)
@@ -867,9 +870,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 865
+ℹ tests 868
 ℹ suites 0
-ℹ pass 865
+ℹ pass 868
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

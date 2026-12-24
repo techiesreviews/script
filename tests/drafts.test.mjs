@@ -325,3 +325,36 @@ test("app: each tab has an id of its own and holds it, and local storage can lis
   assert.match(APP, /\n  keys\(prefix\) \{/);
   assert.doesNotMatch(APP, /scriptKeys\.keyOf\((?!handle, name\))/, "every draft and B-roll key of a script goes through keyFor");
 });
+
+test("a late answer that can't be written keeps the typed words of the same video opened again, and is offered itself", async () => {
+  const w = browser({ "v:script": "# V\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nTyped here.\n");
+  const kept = { handle: one.helper.makeHandle("v"), name: "script.md", doc: Doc.parse("# V\n\nThe answer.\n"), savedText: "# V\n", asks: [] };
+  w.off = true;
+  await one.saving.saveLeft({ handle: kept.handle, name: kept.name, text: Doc.serialize(kept.doc), browser: false, savedText: kept.savedText });
+  one.box.persistKept(kept);
+  assert.deepEqual(w.words(), ["# V\n\nThe answer.\n", "# V\n\nTyped here.\n"]);
+  one.type("# V\n"); // typed away again: nothing of its own to keep
+  one.hide();
+  assert.deepEqual(w.words(), ["# V\n\nThe answer.\n"]);
+  one.crash();
+  const two = w.tab();
+  await two.video("v");
+  await two.click("Restore");
+  assert.equal(two.text(), "# V\n\nThe answer.\n");
+});
+
+test("Discard with another tab's words next: the open asks of the discarded copy come along, whatever the next choice is", async () => {
+  for (const next of ["Discard", "Restore"]) {
+    const w = browser({ f: "# F\n\nSome words here.\n" });
+    const ask = { id: "q", scope: "selection", action: "simpler", status: "waiting", blockId: "gone", quote: "words", start: 5, end: 10 };
+    w.local.set("tabDraft:x:file:f", JSON.stringify({ text: "# F\n\nSome words here. New.\n", at: 9, asks: [ask] }));
+    w.local.set("tabDraft:y:file:f", JSON.stringify({ text: "# F\n\nSome words here. Old.\n", at: 8, asks: [] }));
+    const one = w.tab();
+    await one.open(one.file("f"));
+    await one.click("Discard");
+    await one.click(next);
+    assert.equal(one.state.asks.map((a) => a.id).join(), "q", next);
+  }
+});
