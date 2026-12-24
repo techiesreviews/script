@@ -2,6 +2,7 @@
 // Conflict checks compare savedText fingerprints, never file times: another tab may write before the time is read.
 // fileModified is display metadata (the draft's day and prompter link).
 import * as SaveQueue from "./save-queue.js";
+import { createDrafts, draftKey } from "./drafts.js";
 
 // About 1.5 s after the last change, to the opened file only. Ctrl/Cmd+S and page hide save at once.
 export const AUTOSAVE_MS = 1500;
@@ -235,7 +236,7 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
 }
 
 /**
- * createSaving({ script, editor, files, browser, drafts, clock, on })
+ * createSaving({ script, editor, files, browser, drafts, tab, gone, clock, on })
  * The caller keeps the open script's draft before it calls open() for another script.
  * - script: the open record; saving owns handle, name, inBrowser, blank, savedText, savedAt, fileModified, saving,
  *   autoSaving, saveError, needsPermission and conflict. No DOM; files and the clock are supplied below.
@@ -246,7 +247,8 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
  *   held(name, fn) → fn's result: runs a save into a script in the browser with its name held, alone among the saves
  *   into that script in every tab (createLeftCopies saving; optional) }
  * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified } }
- * - drafts: local storage { get(key), set(key, value), del(key) }
+ * - drafts: local storage { get(key), set(key, value), del(key), keys(prefix) }; tab, gone: whose draft is whose
+ *   (drafts.js createDrafts)
  * - keys: { of(handle, name) → the key a script's draft goes by (a file's own id, else its name), adopt(handle) → the
  *   key of a file just saved into (Save as; may be a promise) } (TOOLS-361; optional: without it drafts go by name)
  * - clock: { now(), later(fn, ms) → id, cancel(id) }
@@ -255,8 +257,8 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
  *   this tab last wrote or read it; left({ handle, text, modified }) — a script the person left was written (optional) }
  */
 const BY_NAME = { of: (handle, name) => name, adopt: (handle) => handle.name };
-export const draftKey = (key) => `draft:${key}`; // where a script's draft is kept, by the script's own key
-export function createSaving({ script, editor, files, browser, drafts: store, keys = BY_NAME, clock, on }) {
+export { draftKey };
+export function createSaving({ script, editor, files, browser, drafts: store, tab, gone, keys = BY_NAME, clock, on }) {
   let queue = SaveQueue.emptyQueue();
   let timer = 0;
   let opened = 0; // counts open(): a Save as that lands after another script opened must leave that script alone
@@ -271,19 +273,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
   // The key a waiting request's draft goes by: its file's own (a file's id; a script in the browser by its name now);
   // the script's name for a request without a file.
   const keyOf = (req) => keys.of(req.handle, req.handle?.name ?? req.name);
-  const drafts = {
-    get: (name) => store.get(draftKey(name)),
-    set: (name, draft) => store.set(draftKey(name), draft),
-    del: (name) => store.del(draftKey(name)),
-    // Gives false when the draft could not be written under `to` (storage full): then it stays under `from`.
-    move(from, to) {
-      const draft = store.get(draftKey(from));
-      if (draft == null) return true;
-      if (store.set(draftKey(to), draft) === false) return false;
-      store.del(draftKey(from));
-      return true;
-    },
-  };
+  const drafts = createDrafts({ store, tab, gone });
 
   function stop() { clock.cancel(timer); timer = 0; }
   function schedule() {
@@ -338,7 +328,10 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
   };
   const idle = () => (script.saving || directLeft ? new Promise((done) => idleWaits.push(done)) : Promise.resolve());
   // A left script's words reached its file: the app keeps what that file now holds (`left` is optional).
-  const wroteLeft = (written) => { if (written) on.left?.(written); return written; };
+  const wroteLeft = (written) => {
+    if (written) { drafts.wrote(keyOf(written), written.text); on.left?.(written); }
+    return written;
+  };
 
   async function save({ force = false, auto = false } = {}) {
     if (!editor.ready()) return;
@@ -471,7 +464,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
             drafts.del(from);
             // A file picked again keeps its key (TOOLS-361): the draft kept for what it held before goes, so none of
             // that script's asks or words come back. Its own key only, never a name another script may go by.
-            if (to !== handle.name) drafts.del(to);
+            if (to !== handle.name) drafts.drop(to);
             on.renamed(from, to, { clear: !!was });
           }
           script.name = handle.name;
@@ -484,7 +477,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ke
           // picked file held before goes, unless that file is the script open now, or this script's own file (Save as
           // onto itself): the draft under its key is the one kept as the person left it, with its asks, marks and
           // "Check" flags, for the words just written.
-          if (to !== handle.name && to !== own && to !== keys.of(script.handle, script.name)) drafts.del(to);
+          if (to !== handle.name && to !== own && to !== keys.of(script.handle, script.name)) drafts.drop(to);
           on.placed(handle, {});
         }
       } else {
