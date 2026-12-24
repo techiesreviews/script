@@ -135,15 +135,18 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   // old key goes away (a rename), so the copies of closed tabs go along.
   function move(from, to, { clear: every = false } = {}) {
     const own = get(from), there = placeFor(mine(from), to);
-    if (own != null) {
-      if (store.set(there, own) === false) return false;
-      del(from);
-      if (tab) places.set(to, places.get(from) ?? tab);
-      writers.set(to, writers.get(from));
-    } else if (every) store.del(there); // written by `ready`, and let go of since
-    if (every) for (const c of all(from)) carry(c, to);
-    return true;
+    // Written by `ready`, and let go of since.
+    if (own == null && holds(there, readied.get(there))) store.del(there);
+    const done = own == null || store.set(there, own) !== false;
+    if (own != null && done) del(from);
+    // Also without a copy of its own now: words set aside go along, and stay apart from where this tab writes.
+    if (tab && places.has(from)) places.set(to, places.get(from));
+    else if (own != null) places.delete(to);
+    for (const m of [writers, settled]) if (m.has(from)) m.set(to, m.get(from));
+    if (every) for (const c of all(from)) if (c.id !== mine(from)) carry(c, to);
+    return done;
   }
+  const readied = new Map(); // place -> the copy (JSON) `ready` wrote there last
   const placeFor = (id, to) => (parts(id).tab ? tabKey(parts(id).tab, to) : draftKey(to));
   // Before a rename: every copy that goes along, written under the new key as well. Gives the undo for a rename that
   // does not come; null when the storage refuses one: the script then keeps its name, so its words are still found.
@@ -154,6 +157,7 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
       if (!(await closed(c.id)) || store.get(place) != null) continue;
       if (store.set(place, c.draft) === false) { undo(); return null; }
       made.push([place, c.raw]);
+      readied.set(place, c.raw);
     }
     return undo;
   }

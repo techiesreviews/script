@@ -148,6 +148,7 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | taken over | this tab keeps its own copy | none | its tab is closed and it did not change | `public/drafts.js` keep | "open asks of a closed tab come back once…" |
 | words kept | script renamed, or moved out of the browser | words kept, under the new key | own copy and closed tabs' copies | `public/drafts.js` move | "a renamed script takes the copies of closed tabs along…" |
 | words kept | the title changes and the storage has no room | words kept, the script keeps its name | none | `public/drafts.js` ready, `public/app.js` followTitle | "a title that changes while the browser's storage is full…", "a rename the browser refuses…" |
+| set aside | script renamed | set aside, under the new key | this tab goes on writing at its own number | `public/drafts.js` move | "words set aside go along when the script takes its title's name…" |
 
 ## Opening scripts
 
