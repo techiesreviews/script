@@ -5,7 +5,8 @@ import { parse, serialize, exportPrompter } from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { videoFolder, writeFolder, openVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
 import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT, resolvePaths } from "../public/suite/video-folder.js";
-import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
+import { createSaving } from "../public/saving.js";
+import { createStudioHelper, writtenStore, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const SCRIPT = read("../public/samples/demo-good-script.md");
@@ -280,6 +281,265 @@ test("studio helper: loads script on helperready, avoids clobbering active typin
   const r4 = await helper.onHelperReady({ videos: [{ id: "vid-1", title: "Video One" }], activeId: "vid-1" });
   assert.equal(r4.action, "skip");
   assert.equal(r4.reason, "editor-busy");
+});
+
+// A Studio Helper folder in memory; `kept` stands in for the browser's local storage, so a second helper is a reload.
+function helperFolder(files = {}) {
+  const roles = new Map(Object.entries(files)), kept = new Map(), loaded = [];
+  const client = {
+    readRole: async (id, role) => (roles.has(`${id}:${role}`) ? { text: roles.get(`${id}:${role}`) } : null),
+    writeRole: async (id, role, text) => { roles.set(`${id}:${role}`, text); },
+  };
+  let open = null;
+  const tab = () => createStudioHelper({
+    client,
+    getState: () => ({ doc: open && {}, handle: open, guest: false, hasRoomLink: false }),
+    isDirty: () => false,
+    loadScript: (text, { handle }) => { open = handle; loaded.push(handle.videoId); },
+    exportPrompter: (doc) => doc.cues,
+    written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) },
+  });
+  return { roles, client, loaded, tab, open: (handle) => { open = handle; } };
+}
+
+test("studio helper: a b-roll.md or prompter.md someone else wrote survives every script save", async () => {
+  const f = helperFolder({ "v:brollMd": "# Notes by hand\n", "v:prompter": "Cues by hand" });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  for (const n of [1, 2]) await helper.writeHandle(handle, `Script ${n}`, { doc: { cues: `Cues ${n}` }, brollMd: `# List ${n}\n` });
+  assert.equal(f.roles.get("v:script"), "Script 2");
+  assert.equal(f.roles.get("v:brollMd"), "# Notes by hand\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues by hand");
+});
+
+test("studio helper: a file someone else wrote stays theirs, also when it equals what a save would write", async () => {
+  const f = helperFolder({ "v:brollMd": "# List 2\n", "v:prompter": "Cues 2" });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  for (const n of [2, 3]) await helper.writeHandle(handle, `Script ${n}`, { doc: { cues: `Cues ${n}` }, brollMd: `# List ${n}\n` });
+  assert.equal(f.roles.get("v:script"), "Script 3");
+  assert.equal(f.roles.get("v:brollMd"), "# List 2\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues 2");
+});
+
+test("studio helper: its own b-roll.md and prompter.md keep updating, also after a reload, until someone edits them", async () => {
+  const f = helperFolder();
+  let helper = f.tab();
+  const handle = helper.makeHandle("v");
+  f.open(handle);
+  const save = (n) => helper.writeHandle(handle, `Script ${n}`, { doc: { cues: `Cues ${n}` }, brollMd: `# List ${n}\n` });
+  await save(1);
+  await save(2);
+  assert.equal(f.roles.get("v:brollMd"), "# List 2\n");
+  helper = f.tab();
+  await save(3);
+  assert.equal(f.roles.get("v:brollMd"), "# List 3\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues 3");
+  f.roles.set("v:brollMd", "# List 3, edited by hand\n");
+  await save(4);
+  assert.equal(f.roles.get("v:brollMd"), "# List 3, edited by hand\n");
+  assert.equal(f.roles.get("v:prompter"), "Cues 4");
+});
+
+test("studio helper: a b-roll.md that can't be read is left alone, and the script still saves", async () => {
+  const f = helperFolder({ "v:brollMd": "# Notes by hand\n" });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  f.client.readRole = async () => { throw new Error("HTTP 500"); };
+  await helper.writeHandle(handle, "Script", { brollMd: "# List\n" });
+  assert.equal(f.roles.get("v:script"), "Script");
+  assert.equal(f.roles.get("v:brollMd"), "# Notes by hand\n");
+});
+
+// The real saving module over a helper folder, as app.js wires it. The script's file is read only after `letGo()`.
+function savingInFolder() {
+  const f = helperFolder({ "a:script": "A0", "b:script": "B0" });
+  const helper = f.tab(), read = f.client.readRole;
+  let letGo;
+  const held = new Promise((r) => { letGo = r; });
+  f.client.readRole = async (id, role) => { if (id === "a" && role === "script") await held; return read(id, role); };
+  const script = { handle: null, name: "", savedText: "" }, ed = { n: "" };
+  const saving = createSaving({
+    script,
+    editor: {
+      ready: () => true, doc: () => ed, text: () => ed.n, dirty: () => ed.n !== script.savedText, paused: () => false,
+      extras: () => ({ doc: { cues: `Cues ${ed.n}` }, brollMd: `# List ${ed.n}\n` }),
+    },
+    files: { write: (h, text, extras) => helper.writeHandle(h, text, extras), file: (h) => h.getFile(), permitted: async () => true, pickSave: null, download() {} },
+    browser: null,
+    drafts: { get: () => null, set: () => true, del() {} },
+    clock: { now: () => 1, later: () => 0, cancel() {} },
+    on: Object.fromEntries(["status", "conflict", "written", "done", "renamed", "placed", "left"].map((k) => [k, () => {}])),
+  });
+  const open = (id) => {
+    ed.n = f.roles.get(`${id}:script`);
+    f.open(helper.makeHandle(id));
+    saving.open({ handle: helper.makeHandle(id), name: `${id}.md`, savedText: ed.n, modified: 1 });
+  };
+  return { f, helper, saving, ed, open, letGo };
+}
+const until = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 0)); assert.ok(ok(), "settled"); };
+
+for (const queued of [false, true]) {
+  test(`studio helper: leaving a video while its save is ${queued ? "waiting behind another" : "on its way"} gives its own files its last change`, async () => {
+    const { f, saving, ed, open, letGo } = savingInFolder();
+    open("a");
+    ed.n = "A1";
+    saving.flush();
+    if (queued) { ed.n = "A2"; saving.flush(); }
+    open("b");
+    letGo();
+    const last = queued ? "A2" : "A1";
+    await until(() => f.roles.get("a:script") === last && f.roles.get("a:brollMd") === `# List ${last}\n`);
+    assert.equal(f.roles.get("a:prompter"), `Cues ${last}`);
+    assert.equal(f.roles.get("b:script"), "B0");
+    assert.equal(f.roles.has("b:prompter"), false);
+    assert.equal(f.roles.has("b:brollMd"), false);
+  });
+}
+
+test("studio helper: a script saved without cues or a list writes only the script", async () => {
+  const f = helperFolder(), helper = f.tab();
+  f.open(helper.makeHandle("b"));
+  await helper.writeHandle(helper.makeHandle("a"), "Script A");
+  assert.deepEqual([...f.roles], [["a:script", "Script A"]]);
+});
+
+test("studio helper: with two quick picks the last one opens, whichever answers first", async () => {
+  const f = helperFolder({ "a:script": "A", "b:script": "B" });
+  const helper = f.tab(), read = f.client.readRole;
+  let answerA;
+  f.client.readRole = async (id, role) => { if (id === "a") await new Promise((r) => { answerA = r; }); return read(id, role); };
+  const a = helper.onVideoSelect({ id: "a" });
+  await helper.onVideoSelect({ id: "b" });
+  answerA();
+  assert.equal((await a).action, "skip");
+  assert.deepEqual(f.loaded, ["b"]);
+  assert.equal(helper.activeVideoId(), "b");
+});
+
+test("studio helper: a pick that waits in the switch banner also stops an older pick", async () => {
+  const f = helperFolder({ "a:script": "A", "b:script": "B" }), read = f.client.readRole;
+  let typing = false, answerA;
+  const loaded = [];
+  const helper = createStudioHelper({
+    client: f.client, getState: () => ({ doc: null, handle: null }), isDirty: () => false,
+    isActivelyTyping: () => typing, loadScript: (text) => loaded.push(text),
+  });
+  f.client.readRole = async (id, role) => { if (id === "a") await new Promise((r) => { answerA = r; }); return read(id, role); };
+  const a = helper.onVideoSelect({ id: "a" });
+  typing = true;
+  assert.equal((await helper.onVideoSelect({ id: "b" })).action, "prompted");
+  answerA();
+  assert.equal((await a).action, "skip");
+  assert.deepEqual(loaded, []);
+});
+
+test("studio helper: picking the open video again stops an older pick still on its way", async () => {
+  const f = helperFolder({ "a:script": "A", "b:script": "B" });
+  const helper = f.tab(), read = f.client.readRole;
+  await helper.onVideoSelect({ id: "a" });
+  let answerB;
+  f.client.readRole = async (id, role) => { if (id === "b") await new Promise((r) => { answerB = r; }); return read(id, role); };
+  const b = helper.onVideoSelect({ id: "b" });
+  assert.equal((await helper.onVideoSelect({ id: "a" })).reason, "same-video");
+  answerB();
+  assert.equal((await b).action, "skip");
+  assert.deepEqual(f.loaded, ["a"]);
+});
+
+test("studio helper: its own files from before it kept a record are recognised on opening, hand-changed ones are not", async () => {
+  const before = { "v:prompter": "Cues 1", "v:brollMd": B.exportBroll([{ id: "B1", kind: "broll", what: "Desk", over: "Hi" }], {}, { title: "V" }) };
+  for (const edited of [false, true]) {
+    const f = helperFolder(edited ? { "v:prompter": "Cues 1, by hand", "v:brollMd": before["v:brollMd"].replace("Desk", "Desk by hand") } : before);
+    const start = { ...Object.fromEntries(f.roles) };
+    const helper = f.tab(), handle = helper.makeHandle("v");
+    f.open(handle);
+    await helper.recognise(handle, { doc: { cues: "Cues 1" }, brollMd: before["v:brollMd"] });
+    await helper.writeHandle(handle, "Script 2", { doc: { cues: "Cues 2" }, brollMd: "# List 2\n" });
+    assert.equal(f.roles.get("v:prompter"), edited ? start["v:prompter"] : "Cues 2");
+    assert.equal(f.roles.get("v:brollMd"), edited ? start["v:brollMd"] : "# List 2\n");
+  }
+});
+
+// A known limit: such a file can't be told from one changed by hand, so it stays until someone deletes it.
+test("studio helper: an old b-roll.md from before the list's last change is left as it is, and a deleted one is written anew", async () => {
+  const list = (what) => B.exportBroll([{ id: "B1", kind: "broll", what, over: "Hi" }], {}, { title: "V" });
+  const f = helperFolder({ "v:brollMd": list("Desk") });
+  const helper = f.tab(), handle = helper.makeHandle("v");
+  f.open(handle);
+  await helper.recognise(handle, { brollMd: list("Desk at night") });
+  await helper.writeHandle(handle, "Script 2", { brollMd: list("Desk at dawn") });
+  assert.equal(f.roles.get("v:brollMd"), list("Desk"));
+  f.roles.delete("v:brollMd");
+  await helper.writeHandle(handle, "Script 3", { brollMd: list("Desk at dawn") });
+  assert.equal(f.roles.get("v:brollMd"), list("Desk at dawn"));
+});
+
+test("studio helper: a save that finishes while an old file is being recognised keeps its own record", async () => {
+  const f = helperFolder({ "v:prompter": "Cues 1" });
+  const helper = f.tab(), handle = helper.makeHandle("v"), read = f.client.readRole;
+  f.open(handle);
+  let answer;
+  f.client.readRole = async (id, role) => {
+    f.client.readRole = read;
+    const old = await read(id, role);
+    await new Promise((done) => { answer = done; });
+    return old;
+  };
+  const recognising = helper.recognise(handle, { doc: { cues: "Cues 1" } });
+  while (!answer) await Promise.resolve();
+  f.roles.delete("v:prompter");
+  await helper.writeHandle(handle, "Script 2", { doc: { cues: "Cues 2" } });
+  answer();
+  await recognising;
+  await helper.writeHandle(handle, "Script 3", { doc: { cues: "Cues 3" } });
+  assert.equal(f.roles.get("v:prompter"), "Cues 3");
+});
+
+test("studio helper: a save while an old file is still being recognised writes the new text", async () => {
+  const f = helperFolder({ "v:prompter": "Cues 1", "v:brollMd": "# List 1\n" });
+  const helper = f.tab(), handle = helper.makeHandle("v"), read = f.client.readRole;
+  f.open(handle);
+  let answer;
+  f.client.readRole = async (id, role) => {
+    f.client.readRole = read;
+    const old = await read(id, role);
+    await new Promise((done) => { answer = done; });
+    return old;
+  };
+  const recognising = helper.recognise(handle, { doc: { cues: "Cues 1" }, brollMd: "# List 1\n" });
+  while (!answer) await Promise.resolve();
+  await helper.writeHandle(handle, "Script 2", { doc: { cues: "Cues 2" }, brollMd: "# List 2\n" });
+  assert.equal(f.roles.get("v:prompter"), "Cues 2");
+  assert.equal(f.roles.get("v:brollMd"), "# List 2\n");
+  answer();
+  await recognising;
+  f.roles.set("v:prompter", "Cues 1"); // put back by hand: no longer this editor's own
+  await helper.writeHandle(handle, "Script 3", { doc: { cues: "Cues 3" }, brollMd: "# List 3\n" });
+  assert.equal(f.roles.get("v:prompter"), "Cues 1");
+  assert.equal(f.roles.get("v:brollMd"), "# List 3\n");
+});
+
+test("studio helper: what it wrote outlives a reload, and a blocked storage still remembers in this tab", () => {
+  const kept = new Map(), storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  writtenStore(() => storage, "p:").set("v:brollMd", "abc");
+  assert.equal(writtenStore(() => storage, "p:").get("v:brollMd"), "abc");
+  const blocked = writtenStore(() => { throw new Error("blocked"); });
+  assert.equal(blocked.get("v:brollMd"), undefined);
+  blocked.set("v:brollMd", "abc");
+  assert.equal(blocked.get("v:brollMd"), "abc");
+  const full = writtenStore(() => ({ getItem: () => "old", setItem: () => { throw new Error("full"); } }));
+  assert.equal(full.get("v:brollMd"), "old");
+  full.set("v:brollMd", "new");
+  assert.equal(full.get("v:brollMd"), "new");
+  let refuse = true;
+  const again = writtenStore(() => ({ getItem: storage.getItem, setItem: (k, v) => { if (refuse) throw new Error("full"); kept.set(k, v); } }), "q:");
+  again.set("k", "a");
+  refuse = false;
+  again.set("k", "b");
+  kept.set("q:k", "c");
+  assert.equal(again.get("k"), "c");
 });
 
 test("studio helper fallback: offline helper probe fails silently and read errors do not throw", async () => {

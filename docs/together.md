@@ -65,7 +65,7 @@ The host transforms a guest's batch against every version after its `base`, appl
 
 **Nothing a guest types is lost.** A guest sends only while the room is live; otherwise its changes stay unsent. `client` (random, kept across reconnects) and `seq` let the host skip a batch it already has and tell the guest, as `seen`, the last one it applied. After a lost connection, or when the host is back, the guest says hello with its last confirmed `v`: it gets the versions it missed, then sends its batch in flight again (unless `seen` covers it) and then the rest. A snapshot (old base or a clash) rebases the guest's unsent changes onto it; only changes that clash with the host's on the same block give way. While a resync is open the guest's hello asks for a snapshot. A batch the host will not take (not valid for the document) comes back as a snapshot with `refused: seq`, and one too large for the room as `{ type: "refused", seq }` (an oversized frame that doesn't start as above is dropped with no reply): the guest drops that batch, keeps what it typed after it, and never sends it again.
 
-**Undo.** Each tab tracks everyone's last text change (typing with pauses under 1.5 s is one change). While it is untouched, that person's name tag shows Undo, which undoes only that change. Ctrl/Cmd+Z in a room undoes only your own text, Enter and Backspace joins; the whole-document undo stack is cleared when sharing starts and ends. A change the host's tab makes for someone else, the agent's answer that went straight in (step F) or its Undo, goes out with `room.localAs("agent")` under `by: "agent"`, so nobody's own Ctrl/Cmd+Z or name tag takes it back; its Undo is the app's, on the agent's name tag.
+**Undo.** Each tab tracks everyone's last text change (typing with pauses under 1.5 s is one change). While it is untouched, that person's name tag shows Undo, which undoes only that change. Ctrl/Cmd+Z in a room undoes only your own text, Enter, Backspace joins and edits across paragraphs (TOOLS-478: one step each, with the B-roll shots back on their paragraphs); the whole-document undo stack is cleared when sharing starts and ends. A change the host's tab makes for someone else, the agent's answer that went straight in (step F) or its Undo, goes out with `room.localAs("agent")` under `by: "agent"`, so nobody's own Ctrl/Cmd+Z or name tag takes it back; its Undo is the app's, on the agent's name tag.
 
 ## The adapter API
 
@@ -85,6 +85,7 @@ adapter = {
 on = { status(s), people(list), carets(), message(msg), changed(), joined(pid) }
 status: connecting | live | away | ended | refused | full
 room.local()  room.localAs(by)  room.caret(c)  room.undoMine()  room.undoFor(pid)  room.canUndo(pid)  room.stop()
+// undoMine() returns the step it took back (or null), with what the editor kept on it
 room.peopleList()  room.caretList()  room.send(msg)  room.sendAll(msg)  room.sendTo(pid, msg)   // the last two: host
 ```
 

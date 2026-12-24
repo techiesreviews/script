@@ -2,6 +2,7 @@
 // Connects only when <techies-suite enable-helper> reports the local daemon (127.0.0.1:47830).
 // When absent, every call is a silent no-op and the editor keeps its browser/OPFS/picker behavior.
 import { createHelperClient } from "./suite/video-folder.js";
+import { fingerprint } from "./saving.js";
 
 export const isHelperHandle = (handle) => Boolean(handle && handle.helper === true && typeof handle.videoId === "string");
 
@@ -10,9 +11,30 @@ export const sameHelperHandle = (a, b) => isHelperHandle(a) && isHelperHandle(b)
 export const helperKeyOf = (handle) => `helper:${handle.videoId}:${handle.role || "script"}`;
 
 /**
- * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter })
+ * What the editor wrote last to each optional file, as { get(key), set(key, fingerprint) }. `storage` returns the
+ * browser's local storage, so it outlives a reload; when that is full or blocked, this tab still remembers.
+ */
+export function writtenStore(storage, prefix = "") {
+  const here = new Map();
+  const unsaved = new Set(); // keys the storage refused: what it still holds for them is old
+  return {
+    get(key) {
+      if (unsaved.has(key)) return here.get(key);
+      try { return storage().getItem(prefix + key) ?? here.get(key); } catch { return here.get(key); }
+    },
+    set(key, value) {
+      here.set(key, value);
+      try { storage().setItem(prefix + key, value); unsaved.delete(key); } catch { unsaved.add(key); }
+    },
+  };
+}
+
+/**
+ * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter, written })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
+ * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
+ * the app gives local storage, so it outlives a reload.
  */
 export function createStudioHelper({
   client = createHelperClient(),
@@ -22,11 +44,13 @@ export function createStudioHelper({
   loadScript,
   showSwitchBanner = () => {},
   exportPrompter = () => "",
+  written = new Map(),
 } = {}) {
   let connected = false;
   let videos = [];
   let activeVideoId = "";
-  const syncedPrompter = new Map(); // videoId -> last prompter text written by this tab
+  let loads = 0; // the newest loadVideo; an older one that answers later opens nothing
+  const recognising = new Map(); // what recognise() is looking for in a file right now
 
   function videoById(id) {
     return videos.find((v) => v.id === id) || null;
@@ -50,51 +74,59 @@ export function createStudioHelper({
     };
   }
 
-  async function syncPrompterRole(videoId, doc) {
-    if (!doc) return false;
-    const nextPrompter = exportPrompter(doc);
-    if (!nextPrompter) return false;
+  // prompter.md and b-roll.md are also written by hand and by agents. Write one only when it is missing, empty or
+  // still what this editor wrote last. A failure never blocks the script's own save.
+  async function syncRole(videoId, role, next) {
+    const key = `${videoId}:${role}`;
     try {
-      const existing = await client.readRole(videoId, "prompter");
-      const currentText = typeof existing?.text === "string" ? existing.text : null;
-      const lastWritten = syncedPrompter.get(videoId);
-      // Write prompter.md when it does not exist yet or still matches what this editor wrote;
-      // leave hand-edited cue files intact.
-      if (currentText == null || currentText === "" || currentText === lastWritten) {
-        if (currentText !== nextPrompter) {
-          await client.writeRole(videoId, "prompter", nextPrompter);
-        }
-        syncedPrompter.set(videoId, nextPrompter);
-        return true;
-      }
-    } catch {
-      // Optional sync failure never blocks the primary script save.
-    }
-    return false;
+      const current = (await client.readRole(videoId, role))?.text || "";
+      const own = current === recognising.get(key); // still what the script gave on opening
+      if (current && !own && (await fingerprint(current)) !== written.get(key)) return;
+      if (current !== next) await client.writeRole(videoId, role, next);
+      written.set(key, await fingerprint(next));
+    } catch { /* optional */ }
   }
 
-  async function writeHandle(handle, text, { doc = null, brollMd = null, brollJson = null } = {}) {
+  // Files from before the editor kept that record: one that still holds exactly what this script gives, before anything
+  // in it changed, is the editor's own (also when someone else wrote the same words). One that is older than the list
+  // can't be told from one changed by hand, so it stays; delete it and the next save writes it anew.
+  // Call it when a script opens and when its B-roll list is ready.
+  async function recognise(handle, { doc = null, brollMd = null } = {}) {
+    const key = (role) => `${handle.videoId}:${role}`;
+    const files = Object.entries({ prompter: doc && exportPrompter(doc), brollMd }).filter(([role, text]) => text && !written.get(key(role)));
+    for (const [role, text] of files) recognising.set(key(role), text); // a save can come before the reads below
+    for (const [role, text] of files) {
+      try {
+        const same = (await client.readRole(handle.videoId, role))?.text === text;
+        const print = same && await fingerprint(text);
+        if (print && !written.get(key(role))) written.set(key(role), print); // a save while this read was on its way knows better
+      } catch { /* optional */ }
+      if (recognising.get(key(role)) === text) recognising.delete(key(role));
+    }
+  }
+
+  async function writeHandle(handle, text, { doc = null, brollMd = null } = {}) {
+    // saving.js takes the extras at the same moment as the text, so they are this script's own, also when another
+    // script is open by now.
     await client.writeRole(handle.videoId, handle.role || "script", text);
     if ((handle.role || "script") === "script") {
-      if (doc) await syncPrompterRole(handle.videoId, doc);
-      if (typeof brollMd === "string") {
-        try { await client.writeRole(handle.videoId, "brollMd", brollMd); } catch { /* optional */ }
-      }
-      if (brollJson != null) {
-        try { await client.writeRole(handle.videoId, "brollJson", brollJson); } catch { /* optional */ }
-      }
+      const cues = doc && exportPrompter(doc);
+      if (cues) await syncRole(handle.videoId, "prompter", cues);
+      if (typeof brollMd === "string") await syncRole(handle.videoId, "brollMd", brollMd);
     }
     return Date.now();
   }
 
   async function loadVideo(videoId, videoMeta = null, { createIfMissing = false } = {}) {
     const meta = videoMeta || videoById(videoId) || { id: videoId, title: videoId };
+    const load = ++loads;
     let res = null;
     try {
       res = await client.readRole(videoId, "script");
     } catch {
       return { action: "error", videoId };
     }
+    if (load !== loads) return { action: "skip", reason: "newer-pick", videoId };
     if (res == null || typeof res.text !== "string") {
       if (!createIfMissing) return { action: "missing", videoId };
       const title = meta.title || meta.name || videoId;
@@ -136,9 +168,11 @@ export function createStudioHelper({
     const st = getState();
     if (st.guest) return { action: "skip", reason: "guest" };
     if (isHelperHandle(st.handle) && st.handle.videoId === id) {
+      loads++; // back to the open video is the newest pick too
       return { action: "skip", reason: "same-video" };
     }
     if (isActivelyTyping() || (st.doc && isDirty() && !st.handle)) {
+      loads++; // this pick is the newest: an older one still on its way opens nothing
       showSwitchBanner(meta, () => loadVideo(id, meta, { createIfMissing: true }));
       return { action: "prompted", videoId: id };
     }
@@ -150,6 +184,7 @@ export function createStudioHelper({
     isConnected: () => connected,
     activeVideoId: () => activeVideoId,
     makeHandle,
+    recognise,
     writeHandle,
     loadVideo,
     onHelperReady,

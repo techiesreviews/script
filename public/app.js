@@ -14,7 +14,7 @@ import { resolveTyped, suggestions, rememberAsk, findWords, plainOffset, barSpot
 import * as Aside from "./aside.js";
 import { createScriptKeys, createHandOver, createInUse } from "./script-keys.js";
 import { createHandleStore } from "./handle-store.js";
-import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf } from "./studio-helper.js";
+import { createStudioHelper, writtenStore, isHelperHandle, helperKeyOf } from "./studio-helper.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -964,7 +964,12 @@ function restore(snap, to) {
   changed();
 }
 function undo() {
-  if (together?.active) { hideBar(); return void together.undo(); }
+  if (together?.active) {
+    hideBar();
+    const step = together.undo();
+    if (step?.shots) brollApi?.placeShots(step.shots);
+    return;
+  }
   historyStep(true);
 }
 function redo() {
@@ -1366,10 +1371,10 @@ scriptEl.addEventListener("paste", (e) => {
 // its words; cut, delete, typing, Enter and paste replace it in one Undo step; shots on the paragraphs it takes out go
 // to the joined one.
 const canHighlight = () => !!window.CSS?.highlights && typeof Highlight === "function";
-// In a shared script the selection stays inside one paragraph, as before (Lex, 2026-11-26, TOOLS-477): the room's
-// Undo is each person's own and records only one-block changes, so an edit across paragraphs could not be taken back.
-// From the moment Share is pressed (`sharing`: the host's room may still be waiting for its part) or a guest joins.
-const spanShared = () => !!(together?.active || together?.sharing);
+// It works in a shared script too (TOOLS-478): the room's Undo takes such an edit back as one step of that person's own.
+// Only while the room is still starting there is no selection across paragraphs: the Undo steps from before end when it
+// is there, so an edit made in between could not be taken back.
+const spanWaits = () => !!together?.sharing && !together.active;
 let spanDrag = null, spanPoint = null, spanScroll = 0;
 const COMPOSE_GROUP_MS = 60000;
 // The notes folded away at the top are never part of it, even from a drag that starts on the title.
@@ -1385,14 +1390,14 @@ function setSpan(next) {
 }
 // The span, if the blocks it covers are as they were.
 function liveSpan() {
-  if (span && (!state.doc || spanShared() || spanSees(span) !== spanSaw)) { setSpan(null); spanDragStop(); }
+  if (span && (!state.doc || spanWaits() || spanSees(span) !== spanSaw)) { setSpan(null); spanDragStop(); }
   return span;
 }
 // Drawn again after every render (the blocks' text nodes are new) and kept to the script as it is now.
 function paintSpan() {
   if (!canHighlight()) return;
   if (span && state.doc) {
-    const now = !spanShared() && spanSees(span) === spanSaw && spanAt(span.from, span.to);
+    const now = !spanWaits() && spanSees(span) === spanSaw && spanAt(span.from, span.to);
     // A drag still held stops too, with its scrolling: its next move would draw a span from old offsets (TOOLS-483).
     if (!now) { span = spanSaw = null; scriptEl.removeAttribute("data-span"); spanDragStop(); }
     else if (now !== span) { span = now; spanSaw = spanSees(now); }
@@ -1462,7 +1467,7 @@ document.addEventListener("pointerdown", (e) => {
   }
   if (span) setSpan(null);
   spanDrag = null;
-  if (e.pointerType !== "mouse" || e.shiftKey || !canHighlight() || spanShared() || !state.doc || state.pendingDraft || state.locked) return;
+  if (e.pointerType !== "mouse" || e.shiftKey || !canHighlight() || spanWaits() || !state.doc || state.pendingDraft || state.locked) return;
   const el = blockOf(e.target);
   if (!el || el.closest("details:not([open])")) return;
   const anchor = spotAt(e.clientX, e.clientY);
@@ -1508,8 +1513,8 @@ function applySpan(text, { split = false } = {}) {
   state.preCaret = { ...was.from };
   checkpoint("span", first);
   state.preCaret = null;
-  // Never in a shared script (spanShared): the step is this tab's own Undo.
-  const step = state.undo.at(-1);
+  // In a shared script checkpoint makes no step: the room keeps its own (roomStep, below).
+  const step = together?.active ? null : state.undo.at(-1), roomStep = together?.lastStep();
   if (step) Object.assign(step, { span: was, otherSpan: null });
   // Open asks and "Sounds like me" marks in the span's first and last block go with their words, by their offsets
   // (replaceSpan's `follow`): before the span in its first block, after it in its last. They are never searched for by
@@ -1542,6 +1547,7 @@ function applySpan(text, { split = false } = {}) {
   const back = shots.length ? brollApi?.followSpan(shots) : null;
   if (step && back) step.shots = back;
   changed();
+  if (back && together?.active && together.lastStep() !== roomStep) together.lastStep().shots = back;
   return r.caret;
 }
 function spanCaret(end) {
@@ -2672,6 +2678,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   goToPlace(kept, place);
   renderKept();
   loadBroll();
+  recogniseHelperFiles();
   together?.local();
   offerAsks(); // a waiting agent hears of asks left waiting in the script just left (or in this one)
 }
@@ -3041,6 +3048,7 @@ function helperSaveExtras() {
   const brollMd = brollStatus() === "ok" ? brollApi?.exports?.()?.[0]?.text ?? null : null;
   return { doc, brollMd };
 }
+const helperWritten = writtenStore(() => localStorage, `${LS}helperWrote:`);
 const studioHelper = createStudioHelper({
   getState: () => ({ doc: state.doc, handle: state.handle, guest: state.guest, hasRoomLink: !!roomLink }),
   isDirty,
@@ -3053,15 +3061,26 @@ const studioHelper = createStudioHelper({
     showBanner(`Unsaved edits in ${state.name}`, [[`Open ${title}`, () => { hideBanner(); proceed(); }], ["Stay here", hideBanner]]);
   },
   exportPrompter: (doc) => Doc.exportPrompter(doc),
+  written: helperWritten,
 });
+// Once when a video's script opens (its cues), and once more when its B-roll list is ready.
+// A script kept aside is compared as it is in memory, on purpose: if its draft moved on, its files stay as they are.
+let recognised = "";
+function recogniseHelperFiles() {
+  if (!state.doc || state.guest || !isHelperHandle(state.handle)) return;
+  const now = `${opens}:${brollStatus() === "ok"}`;
+  if (now === recognised) return;
+  recognised = now;
+  studioHelper.recognise(state.handle, helperSaveExtras());
+}
 
 // Saving lives in saving.js (TOOLS-308): it gets the file system, local storage and the clock, and writes the save
 // fields of `state`; what the person sees follows through `on`.
 const saving = createSaving({
   script: state,
-  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), dirty: () => isDirty(), paused: () => !!commandNow() },
+  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), dirty: () => isDirty(), paused: () => !!commandNow() },
   files: {
-    write: (handle, text) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, helperSaveExtras()) : writeHandle(handle, text)),
+    write: (handle, text, extras) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, extras) : writeHandle(handle, text)),
     file: (handle) => handle.getFile(),
     permitted: (handle, ask) => (isHelperHandle(handle) ? true : permitted(handle, ask)),
     get pickSave() { return "showSaveFilePicker" in window ? (name) => window.showSaveFilePicker({ suggestedName: name, types: FILE_TYPES }) : null; },
@@ -3809,6 +3828,7 @@ function brollChanged() {
   for (const b of $$('#exportMenu [data-export="broll"], #exportMenu [data-export="storyboard"]')) b.disabled = !ok;
   for (const n of $$('#exportMenu [data-note="broll"]')) n.hidden = ok;
   renderFolderNote(); // a note about the list follows it: it clears once the list is ready
+  if (ok) recogniseHelperFiles();
 }
 function renderBroll() {
   if (brollApi) return brollApi.render();
@@ -4358,10 +4378,24 @@ function handleCall(call, ws = agent.ws) {
 
 /* ---------- The agent opens a script or puts in its whole text (step H, Lex 2026-10-29) ---------- */
 const NO_SCRIPT = "No script is open in the editor. Open one with open_script (list_scripts gives the person's recent scripts), or ask the person to open one.";
-function busyChoice() {
-  if (askingToOpen) return `The editor is waiting for the person to answer whether to open ${askingToOpen}. Try again after they answer.`;
-  if (state.pendingDraft) return "The editor is waiting for the person to choose Restore or Discard for unsaved changes. Ask them to choose first.";
-  if (state.conflict) return "The script's file changed on disk and the editor is waiting for the person to choose a version. Ask them to choose first.";
+// Everything that stops another script from opening now, each one that holds: an agent's open waits for the person's
+// Open or Not now (asking), the script is shared, Restore or Discard waits (draft), the file changed on disk and waits
+// for a choice (conflict), or a script with no file has unsaved changes. Each caller picks them in its own order and
+// says them in its own words: the agent's open_script, the agent's Open button and the new-script link.
+function openBlockers() {
+  const open = !!state.doc;
+  return {
+    asking: !!askingToOpen,
+    sharing: !!together?.sharing,
+    draft: open && !!state.pendingDraft,
+    conflict: open && !!state.conflict,
+    unsaved: open && !state.handle && isDirty(),
+  };
+}
+function busyChoice(blockers = openBlockers()) {
+  if (blockers.asking) return `The editor is waiting for the person to answer whether to open ${askingToOpen}. Try again after they answer.`;
+  if (blockers.draft) return "The editor is waiting for the person to choose Restore or Discard for unsaved changes. Ask them to choose first.";
+  if (blockers.conflict) return "The script's file changed on disk and the editor is waiting for the person to choose a version. Ask them to choose first.";
   return "";
 }
 function scriptProblem(markdown) {
@@ -4377,12 +4411,13 @@ async function scriptList() {
   return { open: state.doc ? state.name : null, recent };
 }
 async function openScript(args, by) {
-  if (askingToOpen) return { error: busyChoice() };
-  if (together?.sharing) return { error: "The person is sharing this script with others; opening another one would end that. Ask them to stop sharing first." };
-  const busy = state.doc ? busyChoice() : "";
+  const blockers = openBlockers();
+  if (blockers.asking) return { error: busyChoice(blockers) };
+  if (blockers.sharing) return { error: "The person is sharing this script with others; opening another one would end that. Ask them to stop sharing first." };
+  const busy = busyChoice(blockers);
   if (busy) return { error: busy };
   // A script without a file can't be saved on the way out: leaving it would leave it only as a hidden draft.
-  if (state.doc && !state.handle && isDirty()) return { error: `The script open now (${state.name}) is not saved yet. Ask the person to save it first (Ctrl/Cmd+S).` };
+  if (blockers.unsaved) return { error: `The script open now (${state.name}) is not saved yet. Ask the person to save it first (Ctrl/Cmd+S).` };
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
     if (problem) return { error: problem };
@@ -4441,8 +4476,9 @@ async function openScript(args, by) {
     if (choice) return;
     choice = "open";
     // Things may have changed since the line showed up (sharing, a choice, unsaved text without a file), or the
-    // browser's prompt may be refused: then nothing opens and the line goes, as with Not now.
-    const allowed = () => line === lineSeq && !together?.sharing && !(state.doc && (state.pendingDraft || state.conflict || (!state.handle && isDirty())));
+    // browser's prompt may be refused: then nothing opens and the line goes, as with Not now. Its own question is this
+    // line, so only the other blockers count.
+    const allowed = () => line === lineSeq && Object.entries(openBlockers()).every(([name, holds]) => name === "asking" || !holds);
     const ok = allowed() && (await permitted(r.handle, true));
     if (choice !== "open") return;
     if (!(ok && allowed())) return notNow();
@@ -4844,8 +4880,9 @@ together = createTogether({
   guestEnded,
   joinFailed,
   // Undo steps from before sharing would bring back old text over other people's work.
-  sharing: () => { state.undo = []; state.redo = []; state.lastStep = null; },
-  // Also runs inside the Share click: a span drawn before sharing goes off the screen there (paintSpan, spanShared).
+  // A selection across paragraphs drawn before sharing ends with them.
+  sharing: () => { state.undo = []; state.redo = []; state.lastStep = null; setSpan(null); spanDragStop(); },
+  // Also runs inside the Share click: a span drawn before sharing goes off the screen there (paintSpan, spanWaits).
   renderTop: () => { renderTop(); paintSpan(); },
   renderDots: () => { if (state.doc) renderTocDots(); },
   asks: () => state.asks,
@@ -4920,11 +4957,14 @@ function openNewLink() {
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
   // The file-changed answer can still be owed with no question on screen ("Open that version" found no file, so saving
   // can't read it either); opening another script is the step that clears it.
-  const failed = () => say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
-    : state.doc && state.conflict ? "The file changed on disk: open another script, then send it again."
-    : state.doc && state.pendingDraft ? "Choose Restore or Discard first, then send it again."
-    : together?.sharing ? "Stop sharing first, then send it again."
-    : state.doc && !state.handle && isDirty() ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+  const failed = () => {
+    const blockers = openBlockers();
+    say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
+      : blockers.conflict ? "The file changed on disk: open another script, then send it again."
+      : blockers.draft ? "Choose Restore or Discard first, then send it again."
+      : blockers.sharing ? "Stop sharing first, then send it again."
+      : blockers.unsaved ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+  };
   openScript({ markdown: link.markdown }).then((r) => {
     if (r.error) failed();
     else if (r.kept) say(r.kept.listed ? `${r.kept.name} is in your recent scripts` : `${r.kept.name} is saved in this browser, but your recent scripts couldn't list it`,
