@@ -129,9 +129,9 @@ export function createStudioHelper({
       handle.absent = false;
     } catch (e) {
       // The person now chooses. Keeping their own version replaces the words that are there at this moment.
-      // When that read fails, the last version really read stays: "Save mine" is then refused and asked again, and never
-      // goes out without a version, over words nobody saw.
-      if (e?.status === 409) await handle.getFile().catch(() => {});
+      // When that read fails, "Save mine" is refused and asked again: it never goes out without a version, over words
+      // nobody saw.
+      if (e?.status === 409) await handle.getFile().catch(() => {}); // safe to drop: the last version read stays
       throw e;
     }
     if ((handle.role || "script") === "script") {
