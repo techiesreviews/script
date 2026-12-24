@@ -613,3 +613,25 @@ test("studio helper: a prompter file that changes between the look and the save 
   assert.equal(files.get("v:script").text, "second");
   assert.equal(files.get("v:prompter").text, "by hand");
 });
+
+test("studio helper: a new script never lands on one that appeared after the look", async () => {
+  const files = Object.assign(new Map(), { start: {} });
+  const client = versionedClient(files);
+  let handle;
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript(text, opts) { handle = opts.handle; } });
+  assert.equal((await helper.loadVideo("v", null, { createIfMissing: true })).action, "created");
+  client.put("v:script", "theirs");
+  await assert.rejects(helper.writeHandle(handle, "mine"), { status: 409 });
+  assert.equal(files.get("v:script").text, "theirs");
+});
+
+test("the vendored helper client sends the version it is given, and tells a refusal by its status", async () => {
+  const asked = [];
+  let status = 200;
+  const client = createHelperClient({ baseUrl: "http://helper", fetchImpl: async (url) => { asked.push(url); return new Response("{}", { status }); } });
+  await client.writeRole("v", "script", "x", { base: "v1" });
+  await client.writeRole("v", "script", "x");
+  assert.deepEqual(asked, ["http://helper/api/videos/v/role/script?base=v1", "http://helper/api/videos/v/role/script"]);
+  status = 409;
+  await assert.rejects(client.writeRole("v", "script", "x", { base: "v1" }), { status: 409 });
+});
