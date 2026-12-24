@@ -317,7 +317,7 @@ async function runEdges() {
   await page.until(`!(${row(B)})`, "B's row is gone", 8000);
   await sleep(600);
   check(await page.eval(`document.querySelector("#aiDot").hidden`), "the dot goes with the deleted script");
-  check(await page.eval(`localStorage.getItem("script-editor:draft:" + ${JSON.stringify(B)}) === null`), "no draft comes back under the deleted script's name");
+  check((await draftOf(page, B)) === null, "no draft comes back under the deleted script's name");
   check((await readScript(page, B)) === null, "the deleted script's file is gone");
   const r4 = await mcp("tools/call", { name: "wait_for_asks", arguments: { waitSeconds: 0 } });
   check(!toolText(r4).includes(B), "the agent gets no ask of the deleted script", toolText(r4));
@@ -398,7 +398,7 @@ async function runSlash(width, height) {
   check(!r?.result?.isError, "the answer lands in B", toolText(r));
   await page.until(fileHas(B, SHORT), "B's file holds the change");
   check(await fileLacks(page, B, " /on"), "the agent's answer does not bring /on into B's file");
-  check(await page.eval(`localStorage.getItem("script-editor:draft:" + ${JSON.stringify(B)}) === null || !localStorage.getItem("script-editor:draft:" + ${JSON.stringify(B)}).includes(" /on")`), "B's draft has no /on");
+  check(!(await draftOf(page, B))?.includes(" /on"), "B's draft has no /on");
   await openFromMenu(page, B);
   await page.until(`!!document.querySelector("#script .agent-change")`, "B opens at the change");
   const reopened = await page.eval(lineText("Bread note four"));
@@ -483,7 +483,7 @@ async function runSameName() {
   await page.until(`document.querySelector("#script")?.textContent.includes("What if the best part")`, "the second script.md (walk) opens");
   // The bread script went to the background: it leaves no copy under the shared name, so the walk script reads none.
   await sleep(500);
-  const leftCopy = await page.eval(`localStorage.getItem("script-editor:draft:script.md")`);
+  const leftCopy = await draftOf(page, "script.md");
   check(!leftCopy || (!leftCopy.includes("Then you cover") && !leftCopy.includes("Good bread")), "the bread script.md leaves no copy under the shared name as it goes to the background", leftCopy);
   check(!(await page.eval(`!!document.querySelector("#script .ask") || !document.querySelector("#banner").hidden`)), "the walk script.md takes none of the bread script's asks or words");
   const rs = await mcp("tools/call", { name: "answer_ask", arguments: { askId: shared?.id, kind: "replace", text: "a short line" } });
@@ -510,7 +510,8 @@ async function runSameName() {
   await page.until(`document.querySelector("#fileName").textContent !== "script.md"`, "a third script opens");
   await sleep(1000);
   const walkDraft = await draftOf(page, W);
-  check(!!walkDraft && walkDraft.includes("Walk extra.") && !walkDraft.includes("Cover the bowl") && !walkDraft.includes("Good bread"), "after leaving for a third script, the walk script's own draft is still its own", walkDraft);
+  check((await readDisk(page, "b/script.md"))?.includes("Walk extra."), "after leaving for a third script, the walk script's words are in its file");
+  check(!walkDraft?.includes("Cover the bowl") && !walkDraft?.includes("Good bread"), "and its own draft is still its own", walkDraft);
   await openOther(page, "script.md", 1); // the bread script.md (the walk one is the most recent)
   await page.until(`!document.querySelector("#banner").hidden && document.querySelector("#banner").textContent.startsWith("Unsaved changes from")`, "the bread script.md offers its own words as Unsaved changes");
   await page.eval(`[...document.querySelectorAll("#banner button")].find((b) => b.textContent === "Restore").click(); true`);
@@ -656,7 +657,7 @@ async function runDeleteKeptSameName() {
   await page.eval(`(${del}).querySelector(".scripts__delete").click(); true`);
   await page.until(`!(${del})`, "the browser script.md is gone from the list", 8000);
   await sleep(800);
-  check((await draftOf(page, F)) === draft, "the kept file script.md keeps its draft");
+  check((await page.eval(`localStorage.getItem(${JSON.stringify(`script-editor:draft:${F}`)})`)) === draft, "the kept file script.md keeps its draft");
   check((await page.eval(`localStorage.getItem(${JSON.stringify(`script-editor:brollList:${F}`)})`)) === JSON.stringify("kept list"), "the kept file script.md keeps its saved B-roll list (local)");
   check((await idbGet(page, `broll:${F}`)) === JSON.stringify({ name: "b-roll.md" }), "the kept file script.md keeps its B-roll link", await idbGet(page, `broll:${F}`));
   check((await idbGet(page, `brollList:${F}`)) === JSON.stringify("the B-roll list"), "the kept file script.md keeps its saved B-roll list", await idbGet(page, `brollList:${F}`));
@@ -668,7 +669,8 @@ async function runDeleteKeptSameName() {
 /* ---------- TOOLS-361: each script's own key, not its file name ---------- */
 // The key a file on the "disk" goes by: its id in IndexedDB `fileIds`, found with isSameEntry.
 const keyOfDisk = (page, path) => page.eval(`(async () => { const [dir, name] = ${JSON.stringify(path)}.split("/"); const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); const h = await (await disk.getDirectoryHandle(dir)).getFileHandle(name); const list = await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const q = r.result.transaction("handles").objectStore("handles").get("fileIds"); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }; r.onerror = () => res([]); }); for (const e of list) if (await e.handle.isSameEntry(h)) return "file:" + e.id; return null; })()`);
-const draftOf = (page, key) => page.eval(`localStorage.getItem(${JSON.stringify(`script-editor:draft:${key}`)})`);
+// The newest draft kept for a script: each tab keeps its own (drafts.js), and older versions kept one for all tabs.
+const draftOf = (page, key) => page.eval(`((key) => Object.entries(localStorage).filter(([k]) => k === "script-editor:draft:" + key || k.startsWith("script-editor:tabDraft:") && k.split(":").slice(3).join(":") === key).map(([, v]) => v).sort((a, b) => JSON.parse(b).at - JSON.parse(a).at)[0] ?? null)(${JSON.stringify(key)})`);
 const shotLabels = (page) => page.eval(`[...document.querySelectorAll("#script .shot-frame__jump")].map((b) => b.getAttribute("aria-label"))`);
 const md = (s) => `# ${s.title}\n\n${s.lines.join("\n\n")}\n`;
 const listFor = (rows) => `# B-roll\n\n| # | What to show | Over (A-roll line) | How to make it |\n| --- | --- | --- | --- |\n${rows.map(([id, what, over]) => `| ${id} | ${what} | "${over}" | Photo |`).join("\n")}\n`;
