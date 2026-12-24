@@ -692,3 +692,20 @@ test("a late answer kept beside the same video opened again keeps the open asks 
   assert.equal(two.text(), "# V\n\nThe answer.\n");
   assert.equal(two.state.asks.map((a) => a.id).join(), "a1");
 });
+
+test("a script the person opens while an agent's new one is made is not told that the new one couldn't open", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab(), { box } = one;
+  let made;
+  await one.open(one.file("f"));
+  box.browserSaving = true;
+  box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: one.script(name), modified: 1 }; };
+  const opening = box.openScript({ markdown: "# Agent\n" });
+  await settle();
+  box.loadText("# Demo\n", { name: "demo.md" });
+  Object.assign(w, { full: true, off: true });
+  one.type("# Demo\n\nTyped here.\n");
+  made();
+  assert.match((await opening).result, /not opened: another script opened meanwhile/);
+  assert.equal(one.banner(), "");
+  assert.equal(one.text(), "# Demo\n\nTyped here.\n");
+});
