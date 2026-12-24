@@ -51,14 +51,14 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   const get = (key) => store.get(mine(key));
   const set = (key, draft) => store.set(mine(key), draft);
   const del = (key) => store.del(mine(key));
-  // Every copy kept for a script, newest first. `own`: this tab's own, when the caller has it at hand (storage may
-  // have refused it).
+  // Every copy kept for a script, newest first. `own`: this tab's own, when the caller has it at hand. One the storage
+  // refused comes before them all: it is the only copy of its words, in memory until it is on offer.
   function all(key, own = null) {
     const ids = new Set([draftKey(key), ...(store.keys?.(TAB) ?? []).filter((id) => parts(id).key === key)]);
     ids.delete(mine(key));
     const kept = get(key);
     return [{ id: mine(key), draft: own ?? kept, stored: !own || kept?.text === own.text }, ...[...ids].map((id) => ({ id, draft: store.get(id), stored: true }))]
-      .filter((c) => c.draft).map((c) => ({ ...c, raw: JSON.stringify(c.draft) })).sort((a, b) => (b.draft.at || 0) - (a.draft.at || 0));
+      .filter((c) => c.draft).map((c) => ({ ...c, raw: JSON.stringify(c.draft) })).sort((a, b) => a.stored - b.stored || (b.draft.at || 0) - (a.draft.at || 0));
   }
   const differs = (c, words) => c.draft.text != null && c.draft.text !== words;
   // The newest copy whose words the file (`words`) does not hold. Its time decides nothing: a Studio file has none.
@@ -113,14 +113,15 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   // Words of a script this tab left could not be written; `since` is the step they were asked to be saved at. Discarded
   // since, or replaced by newer words of the same script, they stay away. Otherwise they are stamped `at` and offered
   // when it opens again. `open`: the same script is open under another handle (a Studio video picked anew). Then, and
-  // where another handle's words are kept, these go beside them, each handle's at one place of its own.
+  // where another handle's words are kept, these go beside them, each handle's at one place of its own, with the asks
+  // and flags of `draft`.
   const besides = new WeakMap();
-  function failed(key, by, { text, at, since, open = false }) {
+  function failed(key, by, { text, at, since, open = false, draft = null }) {
     if (discarded(key, text, since)) return;
     if (tab && (open || (writers.has(key) && writers.get(key) !== by))) {
       if (ours(key, text).length) return;
       if (!besides.has(by)) besides.set(by, fresh());
-      return void store.set(tabKey(besides.get(by), key), { text, at, asks: [] });
+      return void store.set(tabKey(besides.get(by), key), { text, at, asks: draft?.asks ?? [], ...(draft?.broll ? { broll: draft.broll } : {}) });
     }
     if ((settled.get(key) ?? 0) > since) return;
     const own = get(key);

@@ -294,7 +294,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // "Unsaved changes from …" (drafts.js failed). `since`: when the save was asked for, a step of the drafts.
   function keepDraft(req, text) {
     const k = keyOf(req), open = !!script.handle && req.handle !== script.handle && k === keys.of(script.handle, script.name);
-    drafts.failed(k, req.handle, { text, at: clock.now(), since: req.since, open });
+    drafts.failed(k, req.handle, { text, at: clock.now(), since: req.since, open, draft: req.draft });
   }
   // The person discarded these words after this save was asked for: they go to no file any more.
   const discarded = (req, text) => drafts.discarded(keyOf(req), text, req.since);
@@ -409,7 +409,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // A script the person left changed while it waited (their agent's answer landed in it, TOOLS-358): its words go to
   // its own file with the auto-save rules. While a save runs, they wait in the queue like any script left behind, after
   // an older write of the same file, and are compared with what that write left. Gives { handle, text, modified }, or
-  // null when the words were kept as a draft instead. `script` is never touched.
+  // null when the words were kept as a draft instead; `draft`: its asks and flags then go along. `script` is never touched.
   function saveLeft(left) {
     const snap = { ...left, since: drafts.step() };
     if (!script.saving) {

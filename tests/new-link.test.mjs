@@ -258,7 +258,7 @@ test("new script from words: a script the person opened meanwhile is never repla
   const branch = body.slice(body.indexOf("if (args.markdown != null) {"));
   assert.match(branch, /const was = openedNow\(\);/);
   const waits = branch.indexOf("await createBrowserScript(");
-  const keep = branch.indexOf("if (made && openedNow() !== was) {");
+  const keep = branch.indexOf("if (made && (!safe || openedNow() !== was)) {");
   const refuse = branch.indexOf("if (openedNow() !== was) return { error:");
   const loads = [branch.indexOf("loadText(args.markdown, { name, handle: made.handle"), branch.indexOf("loadText(args.markdown, { name });")];
   assert.ok(waits > 0 && keep > waits && refuse > keep, "checked after the waits: a browser copy is kept, an unsaved one refused");

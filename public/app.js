@@ -2641,6 +2641,13 @@ async function wordsKept(next) {
   }
   return false;
 }
+// Another script takes the open one's place, checked right here: nothing can be typed between the check and the change.
+// False: the open one stays (wordsKept says why).
+async function replaceScript(next, text, how) {
+  if (!(await wordsKept(next))) return false;
+  loadText(text, how);
+  return true;
+}
 
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
 // `draft`: this tab's own draft of it, handed over (a script kept aside whose file changed), instead of the one stored.
@@ -2882,7 +2889,7 @@ function saveKept(s) {
     .then(() => {
       persistKept(s);
       const text = Doc.serialize(s.doc);
-      return s.gone || text === s.savedText ? null : saving.saveLeft({ handle: s.handle, name: s.name, text, browser: s.browser, savedText: s.savedText });
+      return s.gone || text === s.savedText ? null : saving.saveLeft({ handle: s.handle, name: s.name, text, browser: s.browser, savedText: s.savedText, draft: keptDraft(s) });
     })
     .then((w) => {
       // What the file holds now, also for a script taken off the list meanwhile (on.left no longer finds it there).
@@ -3092,7 +3099,7 @@ $("#fileInput").addEventListener("change", async (e) => {
   if (!file) return;
   try {
     const text = await file.text();
-    if (await wordsKept(file.name)) loadText(text, { name: file.name, modified: file.lastModified });
+    await replaceScript(file.name, text, { name: file.name, modified: file.lastModified });
   }
   catch { openProblem(file.name); }
 });
@@ -3293,8 +3300,7 @@ async function openSample() {
   try {
     const res = await fetch(SAMPLE.url, { cache: "no-store" });
     if (!res.ok) throw new Error(res.statusText);
-    const text = await res.text();
-    if (await wordsKept("the demo script")) loadText(text, { name: SAMPLE.name });
+    await replaceScript("the demo script", await res.text(), { name: SAMPLE.name });
   } catch { openProblem("the demo script"); }
 }
 async function newScript() {
@@ -3314,11 +3320,15 @@ async function newScript() {
     try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { openProblem("a new script"); return; }
     try { made = await createBrowserScript(name, text); } catch { made = null; }
   }
+  // Words typed here while the file was made count too; the empty file goes when they have to stay.
+  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }))) {
+    if (made) copies.discard(made.handle.name, text).catch(() => {}); // left there, it is an empty script in the switcher
+    return;
+  }
   if (made) {
-    loadText(text, { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true });
     state.blank = text;
     remember(made.handle, true).catch(() => {});
-  } else loadText("", { name, fresh: true });
+  }
   state.doc = doc;
   state.hint = hint;
   state.savedText = text;
@@ -4500,14 +4510,16 @@ async function openScript(args, by) {
     // Saved in the browser at once (step J), where the browser can.
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
-    if (made && openedNow() !== was) {
+    const safe = await wordsKept("the new script"); // also words typed here while the file was made
+    if (made && (!safe || openedNow() !== was)) {
       // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
       const listed = await remember(made.handle, true).then(() => true, () => false);
       const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
       // `kept` is for the new-script link's own line and its Open button; the relay passes only result and error to the agent.
-      return { result: `Saved as ${name} in the person's browser, not opened: another script opened meanwhile. ${where}`, kept: { name, listed, handle: made.handle } };
+      return { result: `Saved as ${name} in the person's browser, not opened: ${openedNow() !== was ? "another script opened meanwhile." : notKept()} ${where}`, kept: { name, listed, handle: made.handle } };
     }
     if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
+    if (!safe) return { error: notKept() };
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});
