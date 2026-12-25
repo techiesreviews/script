@@ -37,7 +37,8 @@ export function writtenStore(storage, prefix = "") {
  * number 0, as nobody picked it.
  * `loadScript(handle, { mine, starter })` reads and opens it, and gives false when it did not; `mine`: that number;
  * `starter`: the words a video without a script opens with.
- * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
+ * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files, and
+ * under "<key>:next" of what it is writing (that answer can get lost);
  * the app gives local storage, so it outlives a reload.
  * `onPrompter(handle, ok)`: after a script's save, whether its prompter file could be kept up to date.
  */
@@ -56,7 +57,7 @@ export function createStudioHelper({
   let connected = false;
   let videos = [];
   let activeVideoId = "";
-  const recognising = new Map(); // words that are the editor's own when a file holds them: what recognise() looks for right now, or a write under way
+  const recognising = new Map(); // what recognise() is looking for in a file right now
 
   // A missing file has a version too: "none", so a save never lands on one that appeared meanwhile.
   const versionIn = (res) => (res ? res.version || "" : "none");
@@ -102,15 +103,12 @@ export function createStudioHelper({
       const read = await client.readRole(videoId, role);
       const current = read?.text || "";
       const print = await fingerprint(current);
-      if (current && current !== recognising.get(key) && print !== written.get(key)) return true;
-      if (current !== next) {
-        // Ours, and so is `next` from here on: the answer to a write that did land can get lost.
-        if (current) written.set(key, print);
-        recognising.set(key, next);
-        await client.writeRole(videoId, role, next, { base: versionIn(read) });
-      }
+      if (current && current !== recognising.get(key) && print !== written.get(key) && print !== written.get(`${key}:next`)) return true;
+      // Ours, and so is `next` from here on: the answer to a write that did land can get lost.
+      if (current) written.set(key, print);
+      written.set(`${key}:next`, await fingerprint(next));
+      if (current !== next) await client.writeRole(videoId, role, next, { base: versionIn(read) });
       written.set(key, await fingerprint(next));
-      recognising.delete(key);
       return true;
     } catch (e) { return e?.status === 409; }
   }

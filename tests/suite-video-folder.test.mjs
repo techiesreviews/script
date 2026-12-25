@@ -493,6 +493,20 @@ test("studio helper: a prompter file written while the answer got lost is still 
   assert.deepEqual([f.roles.get("v:prompter"), f.said], ["Cues X", [true, false, true]]);
 });
 
+test("studio helper: a prompter file written while the answer got lost is still the editor's own after a reload (TOOLS-657)", async () => {
+  const f = prompterFolder({ "v:prompter": "Cues V" }), handle = f.helper.makeHandle("v");
+  await f.helper.recognise(handle, { doc: { cues: "Cues V" } });
+  f.lose = true;
+  await f.helper.writeHandle(handle, "Script W", { doc: { cues: "Cues W" } });
+  f.lose = false;
+  const again = f.tab(); // the reload
+  await again.writeHandle(handle, "Script X", { doc: { cues: "Cues X" } });
+  assert.equal(f.roles.get("v:prompter"), "Cues X");
+  f.roles.set("v:prompter", "Cues W"); // put back by hand: no longer this editor's own
+  await again.writeHandle(handle, "Script Y", { doc: { cues: "Cues Y" } });
+  assert.equal(f.roles.get("v:prompter"), "Cues W");
+});
+
 test("studio helper: its own files from before it kept a record are recognised on opening, hand-changed ones are not", async () => {
   const before = { "v:prompter": "Cues 1", "v:brollMd": B.exportBroll([{ id: "B1", kind: "broll", what: "Desk", over: "Hi" }], {}, { title: "V" }) };
   for (const edited of [false, true]) {
