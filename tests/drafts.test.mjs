@@ -66,7 +66,7 @@ function makeTab(w) {
     passedHere: new Set(), seenMarks: new Set(), lastCaret: null, lookFor: null, menuSlash: null, changeBase: null,
     isOpen: (a) => Doc.OPEN_STATUSES.includes(a.status), isBrollAnswer: () => false, byId: (x) => Doc.blockById(state.doc, x),
     settleVoice: nothing, markBase: nothing, reanchorAll: nothing, checkpoint: nothing, changed: () => box.persistDraft(), getCaret: () => null,
-    openQueue: Promise.resolve(), asked: 0, making: 0, prompterMissed: new Set(), slash: {}, brollStatus: () => "none", deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && (a.helper || b.helper ? sameHelperHandle(a, b) : a.id === b.id && a.name === b.name)),
+    openQueue: Promise.resolve(), askedSeq: 0, making: 0, prompterMissed: new Set(), slash: {}, brollStatus: () => "none", deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && (a.helper || b.helper ? sameHelperHandle(a, b) : a.id === b.id && a.name === b.name)),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
     openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", openedNow: () => box.opens, selectTitle: nothing, renderSaveState: nothing,
     nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], brollKey: String, listKey: String, store,
@@ -1092,6 +1092,15 @@ test("a demo that arrives late leaves the script the person opened meanwhile alo
     await arrive(ok);
     assert.deepEqual([t.text(), t.banner()], ["# F\n", ""], ok ? "it stays open" : "and hears nothing of a demo that failed");
   }
+});
+
+test("a video the Studio opens by itself does not cancel the demo the person clicked", async () => {
+  const w = browser(VIDEOS), t = w.tab(), arrive = slowDemo(t);
+  t.box.openSample();
+  await t.helper.onHelperReady({ activeId: "v", videos: [{ id: "v" }] });
+  await settle();
+  await arrive();
+  assert.deepEqual([t.text(), t.banner()], ["# Demo\n", ""]);
 });
 
 test("a demo asked for after a slow file still opens, and one asked for before it does not", async () => {
