@@ -63,7 +63,8 @@ export function tabLocks() {
 // hangs in one tab leaves the others usable ("Not saved", their words kept, and the next save tries again). That error
 // is marked `late`, and the request is taken back, so none piles up behind a tab that hangs.
 export const LOCK_WAIT_MS = 10_000;
-export function alone(locks, name, fn, wait = LOCK_WAIT_MS) {
+// `mode`: "shared" to run beside other holders of a shared lock. The lock is asked for at once, before any wait.
+export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") {
   return new Promise((resolve, reject) => {
     let step = "waiting";
     const asked = new AbortController();
@@ -73,7 +74,7 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS) {
       asked.abort();
     }, wait);
     const run = async () => { step = "running"; clearTimeout(late); return fn(); };
-    Promise.resolve().then(() => locks.request(name, { signal: asked.signal }, () => (step === "waiting" ? run() : null)))
+    new Promise((done) => done(locks.request(name, { mode, signal: asked.signal }, () => (step === "waiting" ? run() : null))))
       .then(resolve, (e) => (step === "waiting" ? run().then(resolve, reject) : reject(e)));
   });
 }
@@ -88,14 +89,14 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS) {
 //
 // Three kinds of lock keep the tabs from losing each other's words:
 // - one for all cleanups, so one cleanup checks, deletes and frees a name before another (or another tab) looks at it;
-// - one per script name, held shared by every tab that has that script open (`open`) and by every save into it
-//   (`saving`). A script is deleted only under that lock held alone, taken only when it is free at once: one open in a
-//   tab, or being saved into, is skipped, and a save that comes during a delete waits for it;
+// - one per script name, held shared by every tab that has that script open or kept aside (`open`) and by every save
+//   into it (`saving`). A script is deleted only under that lock held alone, taken only when it is free at once: one in
+//   use in a tab, or being saved into, is skipped, and a save that comes during a delete waits for it;
 // - one per script name for writing, held alone by each save, from its look at the file to the end of its write: two
 //   tabs' saves into one script run one after the other, so the second sees the first's words before it writes. A new
 //   script (`create`) and a script taking another name (`rename`) write under that name's lock too.
 export const LEFT_COPIES_KEY = "movedCopies"; // where the names of the copies left behind are kept (app.js browserHas reads it too)
-export function createLeftCopies({ store, dir, locks = tabLocks(), write = writeHandle }) {
+export function createLeftCopies({ store, dir, locks = tabLocks(), write = writeHandle, wait = LOCK_WAIT_MS }) {
   const KEY = LEFT_COPIES_KEY, PRINTS = "movedCopyPrints"; // the names, and each copy's fingerprint as the tab that moved it knew it
   const names = () => { const v = store.get(KEY); return Array.isArray(v) ? v : []; };
   const prints = () => { const v = store.get(PRINTS); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
@@ -130,30 +131,26 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     return { handle, name: handle.name, at, browser: true };
   };
 
-  // The browser script this tab has open (null: none, or a file on the computer). Its name is held until another
-  // script opens, the script moves or is renamed, or the tab closes. The promise ends once the name held before is
-  // let go, so a cleanup that follows can take it.
-  let mine = null;
-  function open(name) {
-    if (mine?.name === name) return Promise.resolve();
-    const was = mine;
-    mine = null;
-    was?.leave();
-    if (name != null) {
+  // The browser scripts this tab has in use: the open one and those kept aside (a name, a list of names, or null for
+  // none). A name is held until a later call leaves it out, or the tab closes. The promise ends once the names left
+  // out are let go, so a cleanup that follows can take them.
+  const mine = new Map(); // name -> { leave, left }
+  function open(names) {
+    const want = new Set([names].flat().filter((n) => n != null)), left = [];
+    for (const [name, h] of [...mine]) if (!want.has(name)) { mine.delete(name); h.leave(); left.push(h.left); }
+    for (const name of want) {
+      if (mine.has(name)) continue;
       let leave;
       const until = new Promise((r) => { leave = r; });
-      mine = { name, leave, left: locks.request(key(name), { mode: "shared" }, () => until).catch(() => {}) };
+      mine.set(name, { leave, left: locks.request(key(name), { mode: "shared" }, () => until).catch(() => {}) });
     }
-    return was ? was.left : Promise.resolve();
+    return Promise.all(left).then(() => {});
   }
   // A save into the script `name` (fn: its look at the file, then its write) runs with the name held (asked for before
   // any wait, so a script that is left right after still has it) and alone among the saves into that script, in every
-  // tab. Where the locks can't be asked for, the save runs all the same, once.
-  async function saving(name, fn) {
-    let ran = false;
-    const run = () => { ran = true; return fn(); };
-    try { return await locks.request(key(name), { mode: "shared" }, () => locks.request(writing(name), run)); } catch (e) { if (ran) throw e; return run(); }
-  }
+  // tab. Where the locks can't be asked for, the save runs all the same, once. A tab suspended halfway its own save or
+  // delete is waited for as long as `alone` does, then this save ends as not saved.
+  const saving = (name, fn) => alone(locks, key(name), () => alone(locks, writing(name), fn, wait), wait, "shared");
   // A new script, never over another one (getFileHandle with create would open it): the look and the write are one
   // save, so of two tabs that take the same free name at once one makes the script and the other is told.
   const create = (name, text) => saving(name, async () => {
@@ -309,18 +306,18 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // A save into a script in the browser runs with its name held from its first step to the end of its write, alone
   // among the saves into that script in every tab: the cleanup of a left-behind browser copy never deletes one that
   // words are on their way into, and no other tab's save lands between this save's look at the file and its write. A
-  // save into a file on the computer runs alone among the tabs too, by the file's own key; other programs know no such
-  // lock, and the changed-on-disk check is the guard there.
+  // save into a file on the computer runs alone among the tabs too; other programs know no such lock, and the
+  // changed-on-disk check is the guard there.
   // The name is the file's own, read as the hold is asked for: a save that waited may be for a script that took
   // another name since (its title changed), and the other tabs know the file by the name it has now.
   // `fn` is told whether the file may be written. For a file on the computer that is asked first (`ask`): the browser's
   // question may stay open for long, and no other tab waits for its answer.
-  const heldFile = (key, fn) => (files.heldFile ? files.heldFile(key, fn) : fn());
+  const heldFile = (handle, fn) => (files.heldFile ? files.heldFile(handle, fn) : fn());
   async function held(browser, handle, ask, fn) {
     const step = async () => fn(await files.permitted(handle, ask));
     if (browser) return files.held ? files.held(handle.name, step) : step();
     if (!(await files.permitted(handle, ask))) return fn(false);
-    return heldFile(keys.of(handle, handle.name), () => fn(true));
+    return heldFile(handle, () => fn(true));
   }
   // The key a waiting request's draft goes by: its file's own (a file's id; a script in the browser by its name now);
   // the script's name for a request without a file.
@@ -361,14 +358,16 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // Write a left script's snapshot straight to its own file, with auto-save rules: no permission prompt, and the
   // changed-on-disk check. `script` is never touched.
   async function writeLeft(snap) {
+    let lost = false;
     try {
       const written = await held(snap.browser, snap.handle, false, async (may) => {
         if (!may || (await diskConflict(snap.handle, snap)) || discarded(snap, snap.text)) return null;
         return { handle: snap.handle, text: snap.text, modified: await files.write(snap.handle, snap.text, snap.extras) };
       });
       if (written) return written;
-    } catch { /* kept as a draft below */ }
+    } catch (e) { if (e?.name === "NotFoundError") lost = true; /* kept as a draft below */ }
     keepDraft(snap, snap.text);
+    if (lost) on.leftGone?.(snap.handle); // renamed or deleted elsewhere: a draft under its old name shows in no list
     return null;
   }
   // No save runs: everything asked for so far has been written or kept as a draft (TOOLS-358: a delete waits for it).
@@ -520,7 +519,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         script.saving = true;
         on.status();
         // Never between another tab's look at that file and its write.
-        const modified = await heldFile(keys.shared ? await keys.shared(handle) : keys.of(handle, handle.name), () => files.write(handle, text));
+        const modified = await heldFile(handle, () => files.write(handle, text));
         const to = await keys.adopt(handle); // the file's own key, once it is kept (TOOLS-361)
         if (mine === opened) {
           const words = script.savedText; // the browser copy as this tab last wrote or read it

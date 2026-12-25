@@ -689,24 +689,28 @@ export function createBroll(host) {
   // A shot as it shows here, to see whether the list still has that one: an id alone may be another shot's by now.
   const sameShot = (a, b) => a.kind === b.kind && a.what === b.what && (a.how || "") === (b.how || "");
   const asShown = (id) => ({ id, ...shotById(id), pic: broll.sketches[id] || "" });
-  function checkShots(md, shots, { sketch, goneOk }) {
+  function checkShots(md, shots, { sketch, whole, goneOk }) {
     if (!shots.length) return;
     const now = Broll.parseBroll(md);
     for (const was of shots) {
       const s = now.shots.find((x) => x.id === was.id);
       if (!s) { if (goneOk) continue; throw elsewhere(`${was.id} was removed elsewhere`, md); }
-      if (!sameShot(s, was) || (sketch && (now.sketches[was.id] || "") !== was.pic)) throw elsewhere(`${was.id} was changed elsewhere`, md);
+      const same = sameShot(s, was) && (!whole || (s.over || "") === (was.over || "")) && (!(sketch || whole) || (now.sketches[was.id] || "") === was.pic);
+      if (!same) throw elsewhere(`${was.id} was changed elsewhere`, md);
     }
   }
   // Every change of the list: one at a time in this tab (brollWrites), and alone among the tabs from reading the list
   // again to the end of its write, so what another tab added stays. `mutate` runs once, on the list as it is then.
   // - shots: the shots it is about (ids, or asShown from before): the list must still have them as they were here;
-  //   sketch: their sketch too; goneOk: one that is gone is fine. - pics: pictures the change brings.
+  //   sketch: their sketch too; whole: their sketch and their place too, for a change that removes or replaces them;
+  //   goneOk: one that is gone is fine. - pics: pictures the change brings.
   // `token`: the list's token as the change was made. If the person opened another script or list meanwhile, it stops
   // before it writes anything of theirs. Where the list lives is read when its turn comes: a "Save as…" or a rename of
   // the same list before it is followed.
-  async function writeList(mutate, { token, shots = [], sketch = false, goneOk = false, pics = [] }) {
-    const link = broll.link, were = shots.map((s) => (typeof s === "string" ? asShown(s) : s));
+  async function writeList(mutate, { token, shots = [], sketch = false, whole = false, goneOk = false, pics = [] }) {
+    // The place as the list had it when this tab last showed it: a shot whose paragraph went shows elsewhere meanwhile.
+    const listed = whole ? Broll.parseBroll(broll.text).shots : [], placed = (id) => listed.find((s) => s.id === id)?.over;
+    const link = broll.link, were = shots.map((s) => (typeof s === "string" ? asShown(s) : s)).map((s) => (whole ? { ...s, over: placed(s.id) } : s));
     const still = () => { if (!link || token !== broll.token || broll.link !== link) throw new Error("The B-roll list changed."); };
     still();
     // Before the lock: the browser's question and the pictures may take long.
@@ -714,7 +718,7 @@ export function createBroll(host) {
     const lighter = await lighterPictures(broll.text, pics);
     const changedList = (now) => {
       still();
-      checkShots(now, were, { sketch, goneOk });
+      checkShots(now, were, { sketch, whole, goneOk });
       return lighterList(mutate(now), lighter);
     };
     if (link.handle) return fileHeld(link.handle, async () => {
@@ -935,7 +939,7 @@ export function createBroll(host) {
     sc.busy = true;
     renderShotCard();
     try {
-      await changeList((md) => Broll.removeShot(md, id), { shots: [{ ...sc.was, pic: broll.sketches[id] || "" }], sketch: true, goneOk: true, card: true });
+      await changeList((md) => Broll.removeShot(md, id), { shots: [{ ...sc.was, pic: broll.sketches[id] || "" }], whole: true, goneOk: true, card: true });
       dropSketchOf(id);
       delete broll.problem[id];
       if (broll.lit === id) broll.lit = null;
@@ -1570,7 +1574,7 @@ export function createBroll(host) {
         gone = about.filter((id) => !now.some((s) => s.id === id));
         report = Broll.applyBrollChangesReport(md, changes);
         return report.markdown;
-      }, { shots: about, goneOk: true, pics: changes.map((c) => c.sketch) });
+      }, { shots: about, whole: true, goneOk: true, pics: changes.map((c) => c.sketch) });
       if (gone.length) quietLine(`Not saved: ${gone.join(", ")} ${gone.length > 1 ? "were" : "was"} removed elsewhere`, ["Storyboard", () => setView("board")]);
       items.forEach((x, i) => { x.c.state = report?.applied[i] ? "kept" : "undone"; });
       for (const ask of new Set(items.map((x) => x.ask))) settleSuggestions(ask);
