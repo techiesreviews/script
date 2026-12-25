@@ -86,7 +86,7 @@ test("left-behind copies: app.js gives them the browser's Web Locks (a stand-in 
   const app = src("public/app.js");
   const call = app.match(/createLeftCopies\(\{[^\n]*\}\)/)?.[0] ?? "";
   assert.match(call, /locks: navigator\.locks \?\? tabLocks\(\)/, "the real lock manager, or one tab's stand-in: never no lock");
-  assert.match(app, /const holdOpen = \(\) => copies\.open\(state\.inBrowser && state\.handle \? state\.name : null\);/);
+  assert.match(app, /const holdOpen = \(\) => copies\.open\(\[\.\.\.\(state\.inBrowser && state\.handle \? \[state\.name\] : \[\]\), \.\.\.asides\.filter\(\(s\) => s\.browser\)\.map\(\(s\) => s\.handle\.name\)\]\);/);
   const body = (name) => app.slice(app.indexOf(name), app.indexOf("\n}\n", app.indexOf(name)));
   assert.match(body("function loadText("), /saving\.open\([^\n]*\n\s*const freed = holdOpen\(\);/, "a script that opens is held (or the last one let go) at once");
   assert.match(body("async function followTitle("), /state\.name = name; holdOpen\(\); renderTop\(\);/, "a renamed script is held under its new name");

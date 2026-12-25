@@ -1202,9 +1202,46 @@ async function runOpenCancelled() {
   await fb.page.close();
 }
 
+// A browser script left while the agent works in it can't be deleted from another tab; when its file goes anyway, the
+// agent's answer is offered from memory, with a copy (TOOLS-656).
+async function runAsideTwoTabs() {
+  console.log("--- a script kept aside, and another tab that deletes it (1280 px)");
+  const { page, mcp, A, B } = await start(1280, 800);
+  const ask = await askShorter(page, mcp, "Then you cover");
+  await openFromMenu(page, A);
+  // The second tab stays without an agent: the first one keeps it.
+  await page.eval(`localStorage.removeItem("script-editor:agent"); true`);
+  const other = await openTab(1280, 800, "", page.context);
+  await other.send("Page.navigate", { url: `${BASE}/` });
+  await other.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the second tab");
+  await other.steady("#emptyNew");
+  await other.click("#emptyNew");
+  await other.until(`!document.querySelector("#layout").hidden`, "a new script in the second tab");
+  await menuOpen(other);
+  const x = `(${row(B)}).querySelector(".scripts__remove, .scripts__delete")`;
+  await other.eval(`${x}.focus(); ${x}.click(); ${x}.click(); true`);
+  check(await other.until(`${x}.textContent === "In use elsewhere"`, "the button's answer"), "delete is refused while the agent works in the script in the first tab");
+  check((await readScript(page, B)) !== null, "the script is still there");
+  await other.eval(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts"); await d.removeEntry(${JSON.stringify(B)}); return true; })()`);
+  await page.send("Page.bringToFront");
+  await mcp("tools/call", { name: "answer_ask", arguments: { askId: ask?.id, kind: "replace", text: SHORT } });
+  const line = `document.querySelector("#banner").textContent`;
+  check(await page.until(`${line}.startsWith(${JSON.stringify(`${B} is gone: it was renamed or deleted elsewhere`)})`, "the line that says so"), "the line says its file is gone", await page.eval(line));
+  await page.eval(`[...document.querySelectorAll("#banner button")].find((b) => b.textContent === "Open it").click(); true`);
+  await page.until(isOpen(B), "it opens from memory");
+  check((await page.eval(`document.querySelector("#script").textContent`)).includes(SHORT), "with the agent's words");
+  await page.eval(`[...document.querySelectorAll("#banner button")].find((b) => b.textContent === "Save a copy").click(); true`);
+  await page.until(`document.querySelector("#banner").hidden && document.querySelector("#saveState").dataset.state === ""`, "the copy is saved");
+  const name = await page.eval(`document.querySelector("#fileName").textContent`);
+  check((await readScript(page, name))?.includes(SHORT), "Save a copy puts them in a file", name);
+  for (const p of [page, other]) { const errs = await p.errors(); check(!errs.length, "no page error or CSP violation", errs.join(" | ")); }
+  await other.closeTab();
+  await page.close();
+}
+
 // SMOKE_ONLY=slash (or desktop, phone, edges, focus, samename, removed, board, deletekept, boardcaret, opencancel,
 // ownkeys, migrate, deletefirst, reloadheld, migratefull, migratelist, movedcopy, migratedraft, copiesread, samekey,
-// twotabs, handrace, handinuse)
+// twotabs, handrace, handinuse, asidetwotabs)
 // runs one part.
 const only = process.env.SMOKE_ONLY || "";
 try {
@@ -1233,6 +1270,7 @@ try {
   if (!only || only === "twotabs") await runTwoTabs();
   if (!only || only === "handrace") await runHandRace();
   if (!only || only === "handinuse") await runHandInUse();
+  if (!only || only === "asidetwotabs") await runAsideTwoTabs();
 } catch (e) {
   check(false, "the check ran to the end", e.stack || e.message);
 }

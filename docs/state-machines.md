@@ -63,8 +63,8 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 **Must always hold**
 
 - Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
-- Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's own id (its name while it has none), taken after the browser's question about permission. Other programs know no such lock: the check for other words before each write guards against them.
-- No lock blocks saving for good: a tab that waits 10 seconds for a file on the computer or a B-roll list stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
+- Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's plain name, which every tab knows also when a file's id can't be looked up (a Studio file's lock is on its video), taken after the browser's question about permission. Two files of one name wait for each other. Other programs know no such lock: the check for other words before each write guards against them.
+- No lock blocks saving for good: a save that waits 10 seconds for one lock (a script in the browser has two) or a B-roll change that does stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
 - A file that is gone is never made again by itself.
 - Words typed after a save began are still dirty after it ends.
 - While conflict is true nothing overwrites the file without a choice.
@@ -89,7 +89,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
-| saving | another tab keeps the file's lock for 10 seconds | not saved | a file on the computer | `public/saving.js` alone; "neither a tab whose write hangs nor one waiting for permission blocks the other for good" |
+| saving | another tab keeps the script's lock for 10 seconds | not saved | none | `public/saving.js` alone; "neither a tab whose write hangs nor one waiting for permission blocks the other for good", "a tab suspended halfway a save or a delete…" |
 | saving | the file is not there | file gone | none | `public/saving.js` failed; "a script whose file is gone keeps its words…" |
 | file gone | Save a copy | saving | a browser script goes into the browser under another name, a file where the person picks | `public/saving.js` saveCopy; "a script whose file is gone keeps its words…" |
 | file gone | the next save finds the file again | saved, or changed on disk | its words are compared first | `public/saving.js` save |
@@ -228,6 +228,7 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 **Must always hold**
 
 - An answer lands in the newest copy of the words.
+- One in the browser is held against the other tabs' deletes and renames, as the open script is.
 
 **Moves**
 
@@ -236,6 +237,8 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
 | working | agent answers | done | text still fits | `public/app.js` answerKept |
 | done | opened again | not kept | through openOne only | `public/app.js` openOne |
+| done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
+| done | opened again, its file gone | not kept | it opens from memory as "file gone" | `public/app.js` openOne |
 
 ## Agent asks and suggestion marks
 
@@ -306,8 +309,9 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 **Must always hold**
 
 - A save changes only the shot it is about.
-- Reading the list again, the change and the write are one step for all tabs, under a lock: on the script's key for a list kept in the browser, on the file's id for a list in a file. Pictures are made lighter before the lock.
-- A shot that was changed or removed elsewhere is never written over, nor another shot that has its id by now: nothing is written, the list shows as it is now, and the card or one line says so.
+- Reading the list again, the change and the write are one step for all tabs, under a lock: on the script's key for a list kept in the browser, on the file's plain name for a list in a file. Pictures are made lighter before the lock.
+- A shot that was changed or removed elsewhere is never written over, nor another shot that has its id by now: nothing is written, the list shows as it is now, and the card or one line says so. A change of its words looks at its words, a kept sketch at its words and sketch, a removal or an agent's change at its words, place and sketch.
+- A rename, a link and an unlink can't be given up: after 10 seconds of waiting for a lock they are done without it, but only when the link and list they write over are still what they were. A rename then leaves the old name its list. Locks on two lists are always taken in one order.
 - A list that another tab replaced, unlinked or saved as a file is not written in the browser again.
 - A late read never replaces the list of a script opened since.
 
@@ -321,10 +325,11 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 | ready | unlink | none | none | `public/broll-app.js` unlinkBroll |
 | ready | shot changed | writing | writes go one at a time in this tab | `public/broll-app.js` brollWrites |
 | writing | list written | ready | read again and written alone among the tabs | `public/broll-app.js` writeList; "a shot added in one tab stays when the other tab adds or changes one…" |
-| writing | the shot, or its sketch, was changed or removed elsewhere | ready | none; a second press in the card is the person's choice | `public/broll-app.js` checkShots, showElsewhere; "a change never lands on a shot that was changed, removed or replaced…", "a kept sketch leaves the other tab's shots alone…" |
+| writing | the shot was changed or removed elsewhere (what counts: see above) | ready | none; a second press in the card is the person's choice | `public/broll-app.js` checkShots, showElsewhere; "a change never lands on a shot that was changed, removed or replaced…", "a kept sketch leaves the other tab's shots alone…", "a shot moved, or given a sketch, in the other tab is not removed without a word" |
 | writing | the stored link is another list by now | ready | none | `public/broll-app.js` sameList; "a list replaced or unlinked in the other tab is not written again…" |
 | none | first shot, but another tab made a list meanwhile | ready | that list opens and the shot goes into it | `public/broll-app.js` startList; "the first shot in both tabs makes one list…" |
 | ready | script renamed | ready | a list write runs wholly before or after it | `public/app.js` moveKeys; "a rename never crosses a write…" |
+| ready | a rename, link or unlink waited too long for the lock | ready | written only when what it writes over did not change meanwhile | `public/app.js` listAlone; "a step on a B-roll list that waited too long never goes over a list that changed meanwhile" |
 
 ## Scripts saved in the browser
 
@@ -342,14 +347,15 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | State | Meaning |
 | --- | --- |
 | free | no file with this name |
-| in use | a tab holds the name's lock |
+| in use | a tab holds the name's lock: the script is open there, or kept aside |
 | closed | file present, no tab holds it |
 | left behind | listed for clean-up |
 
 **Must always hold**
 
-- A clean-up never removes a script another tab has open. Neither does a delete.
-- A script another tab has open keeps its name.
+- A clean-up never removes a script another tab has open or kept aside for its agent. Neither does a delete.
+- A script another tab has open or kept aside keeps its name.
+- This holds between tabs that share Web Locks. Without them, or when a file goes some other way, the words stay in the tab that has them and it offers a copy.
 - A tab never waits for its own lock on a name: the locks are looked at (`elsewhere`), not asked for.
 - A new or renamed script never lands on a name that is taken.
 

@@ -158,7 +158,9 @@ test("optional history failure never blocks an explicit browser-script deletion"
   f.context.browserScripts = async () => [old];
   f.context.keptFor = async () => kept;
   f.context.saving = { idle: async () => {} };
-  f.context.copies = { elsewhere: async () => false, remove: async () => { deleted = true; return true; } };
+  let letGo = false; // this tab's own hold on a script kept aside: it would refuse its own delete
+  f.context.holdOpen = async () => { letGo = true; };
+  f.context.copies = { elsewhere: async () => false, remove: async () => { assert.equal(letGo, true); deleted = true; return true; } };
   f.context.nameShared = async () => false;
   f.context.dropKeys = () => { keysDropped = true; };
   f.context.entry = old;
@@ -177,7 +179,7 @@ test("a browser script another tab has open is not deleted, and nothing of it go
   // Open there already, or opened there while the delete waited for this tab's own saves.
   for (const copies of [{ elsewhere: async () => true, remove: async () => assert.fail("not tried") }, { elsewhere: async () => false, remove: async () => false }]) {
     const f = fixture([["recent", [{ name: old.name, at: 1, browser: true }]]]);
-    const kept = { handle: old.handle, browser: true, writes: Promise.resolve() }, saved = [];
+    const kept = { handle: old.handle, browser: true, writes: Promise.resolve() }, saved = [], held = [];
     f.asides.push(kept);
     f.context.saveKept = (s) => saved.push([s, s.gone]);
     f.context.browserScripts = async () => [old];
@@ -189,11 +191,13 @@ test("a browser script another tab has open is not deleted, and nothing of it go
     f.context.nameShared = async () => false;
     f.context.dropKeys = () => assert.fail("its keys went");
     f.context.copies = copies;
+    f.context.holdOpen = async () => held.push(f.asides.length);
     f.context.entry = old;
     f.run(`const deleting = [];\n${functionSource("deleteBrowserScript")}`);
     assert.equal(await f.run("deleteBrowserScript(entry)"), false);
     assert.deepEqual([f.asides[0], !!kept.gone, f.run("deleting.length")], [kept, false, 0]);
     assert.deepEqual(saved, "gone" in kept ? [[kept, false]] : [], "what the agent changed while the delete waited is saved after all");
+    assert.deepEqual(held, "gone" in kept ? [0, 1] : [], "let go for the delete, and held again");
     assert.deepEqual(await f.names(), ["browser.md"]);
   }
 });

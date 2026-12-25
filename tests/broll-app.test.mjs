@@ -395,6 +395,32 @@ test("B-roll, two tabs: the agent's change of a shot changed elsewhere waits for
   assert.deepEqual([world.ids(), gone.answer.changes[0].state, b.lines.slice(lines)], [[], "undone", []]);
 });
 
+test("B-roll, two tabs: a shot moved, or given a sketch, in the other tab is not removed without a word (TOOLS-656)", async () => {
+  // Removed from its card, after the other tab moved it.
+  let world = await brollTabs({ stored: KEPT }), b = await world.tab();
+  b.open("B1");
+  world.db.set("brollList:x.md", B.updateShot(ONE, "B1", { over: "Another line" }));
+  await b.removes();
+  assert.deepEqual([world.ids(), b.says()], [["B1"], "Not saved: B1 was changed elsewhere. Press again to go on"]);
+  await b.removes();
+  assert.deepEqual(world.ids(), [], "a second press is the person's choice");
+  // The agent's removal, and its other words, kept after the other tab kept a new sketch.
+  for (const op of ["remove", "update"]) {
+    world = await brollTabs({ stored: KEPT });
+    const a = await world.tab();
+    b = await world.tab();
+    const ask = { id: "plan", scope: "script", action: "plan", status: "answered", answer: { kind: "broll", changes: [{ state: "open", op, id: "B1", what: "Other words" }] } };
+    b.state.asks.push(ask);
+    a.ask("B1", SVG(1));
+    await a.keep("B1");
+    const keep = async () => { b.host.$("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "s-keep", s: "plan:0" } } : null) } }); for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 0)); };
+    await keep();
+    assert.deepEqual([world.ids(), Object.keys(B.parseBroll(world.list()).sketches), ask.answer.changes[0].state, b.lines], [["B1"], ["B1"], "open", ["Not saved: B1 was changed elsewhere"]]);
+    await keep();
+    assert.deepEqual([world.ids(), ask.answer.changes[0].state], [op === "remove" ? [] : ["B1"], "kept"]);
+  }
+});
+
 test("a copy of a script whose file is gone takes the whole B-roll list along, also a big one's sketches (TOOLS-656)", async () => {
   let big = ONE;
   for (const id of ["B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"]) {

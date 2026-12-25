@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 // The saving module through its own interface, with a folder in memory, a clock the test moves and local storage in a
 // Map. The browser check `scripts/smoke-saving.mjs` runs the same paths in the real editor.
 const { alone, createSaving, createLeftCopies, tabLocks, writeHandle, fingerprint, AUTOSAVE_MS } = await import("../public/saving.js");
+const { createScriptKeys } = await import("../public/script-keys.js");
+const { isHelperHandle, helperKeyOf } = await import("../public/studio-helper.js");
 
 function folder() {
   let tick = 1000;
@@ -1642,20 +1644,30 @@ function webLocks() {
 }
 const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
 
-// Tabs with one file on the computer open, each through a handle of its own; the file's id is the same in all of them.
+// The lock app.js takes for a write into a file on the computer, as it stands there.
+const appFileHeld = (locks, wait) => new Function("alone", "fileIdLocks", "isHelperHandle", "helperKeyOf",
+  `${/^const fileHeld = .*;$/m.exec(readFileSync(new URL("../public/app.js", import.meta.url), "utf8"))[0]}\nreturn fileHeld;`)((l, name, fn) => alone(l, name, fn, wait), locks, isHelperHandle, helperKeyOf);
+
+// Tabs with one file on the computer open, each through a handle of its own and with script keys of its own over one
+// store, as in the browser. `unread`: this tab can't read the ids, so it knows the file by its name only.
 // `gate`: a tab's write waits for it, after its look at the file.
 function sharedFile(text) {
-  const world = { text, modified: 1, locks: webLocks(), writes: [] };
-  world.tab = ({ wait } = {}) => {
+  const world = { text, modified: 1, locks: webLocks(), writes: [], ids: new Map(), made: 0 };
+  world.tab = async ({ wait, unread = false } = {}) => {
     const s = setup({ handle: null }), handle = { name: "a.md", path: "disk/a.md" }, locks = world.locks();
     const t = { s, handle, gate: null, ask: null };
     Object.assign(s.ports.files, {
       file: async () => ({ lastModified: world.modified, text: async () => world.text }),
       write: async (h, words) => { await t.gate; world.writes.push(words); world.text = words; return ++world.modified; },
       permitted: async () => { await t.ask; return true; },
-      heldFile: (key, fn) => alone(locks, `write-file:${key}`, fn, wait),
+      heldFile: appFileHeld(locks, wait),
     });
-    t.saving = createSaving({ ...s.ports, keys: { of: () => "file:1", adopt: async () => "file:1", shared: async () => "file:1" } });
+    const keys = createScriptKeys({
+      store: { get: async (k) => { if (unread) throw new Error("read failed"); return world.ids.get(k); }, put: async (k, v) => { world.ids.set(k, v); } },
+      sameFile: async (x, y) => x.path === y.path, lock: (fn) => locks.request("ids", fn), newId: () => `id${++world.made}`, handOver: async () => null,
+    });
+    t.key = await keys.forFile(handle);
+    t.saving = createSaving({ ...s.ports, keys: { of: keys.keyOf, adopt: keys.adopt } });
     t.saving.open({ handle, name: "a.md", savedText: world.text, modified: world.modified });
     s.ed.text = world.text;
     return t;
@@ -1664,7 +1676,7 @@ function sharedFile(text) {
 }
 
 test("saving, two tabs: a file on the computer saved in both at once keeps the first tab's words, and the second is asked (TOOLS-656)", async () => {
-  const world = sharedFile("# A\n"), a = world.tab(), b = world.tab();
+  const world = sharedFile("# A\n"), a = await world.tab(), b = await world.tab();
   let landA, landB;
   a.gate = new Promise((r) => { landA = r; });
   b.gate = new Promise((r) => { landB = r; });
@@ -1686,7 +1698,7 @@ test("saving, two tabs: a file on the computer saved in both at once keeps the f
 
 test("saving, two tabs: Save as and the save of a script just left never land between another tab's look at the file and its write (TOOLS-656)", async () => {
   for (const how of ["saveAs", "saveLeft"]) {
-    const world = sharedFile("# A\n"), a = world.tab(), b = world.tab();
+    const world = sharedFile("# A\n"), a = await world.tab(), b = await world.tab();
     let landA;
     a.gate = new Promise((r) => { landA = r; });
     a.s.ed.text = "# A\n\nTab A's words.\n";
@@ -1702,12 +1714,34 @@ test("saving, two tabs: Save as and the save of a script just left never land be
     await run;
     await until(() => !a.s.script.saving);
     if (how === "saveAs") assert.deepEqual([world.writes, world.text], [["# A\n\nTab A's words.\n", text], text], "then replaces the file, as the person chose");
-    else assert.deepEqual([world.text, b.s.store.get("draft:file:1")?.text], ["# A\n\nTab A's words.\n", text], "then finds other words, and keeps its own as a draft");
+    else assert.deepEqual([world.text, b.s.store.get(`draft:${b.key}`)?.text], ["# A\n\nTab A's words.\n", text], "then finds other words, and keeps its own as a draft");
+  }
+});
+
+test("saving, two tabs: a tab that can't read a file's id still waits for the other tab's write, for each way to write the file (TOOLS-656)", async () => {
+  for (const how of ["save", "saveAs", "saveLeft", "B-roll"]) {
+    const world = sharedFile("# A\n"), a = await world.tab(), b = await world.tab({ unread: true });
+    assert.deepEqual([a.key, b.key], ["file:id1", "a.md"], "the tabs know the file by different keys");
+    let landA, inB = false;
+    a.gate = new Promise((r) => { landA = r; });
+    a.s.ed.text = "# A\n\nTab A's words.\n";
+    a.saving.save();
+    await ticks();
+    const text = b.s.ed.text = "# A\n\nTab B's words.\n";
+    b.s.ports.files.pickSave = async () => b.handle;
+    const run = { save: () => b.saving.save(), saveAs: () => b.saving.saveAs(), saveLeft: () => b.saving.saveLeft({ handle: b.handle, name: "a.md", text, savedText: "# A\n", browser: false }),
+      "B-roll": () => b.s.ports.files.heldFile(b.handle, async () => { inB = true; }) }[how]();
+    await ticks();
+    assert.deepEqual([world.writes, inB], [[], false], `${how} waits for tab A's save`);
+    landA();
+    await run;
+    await until(() => !a.s.script.saving && !b.s.script.saving);
+    if (how === "save") assert.deepEqual([world.text, b.s.script.conflict], ["# A\n\nTab A's words.\n", true]);
   }
 });
 
 test("saving, two tabs: neither a tab whose write hangs nor one waiting for permission blocks the other for good (TOOLS-656)", async () => {
-  const world = sharedFile("# A\n"), a = world.tab(), b = world.tab({ wait: 20 });
+  const world = sharedFile("# A\n"), a = await world.tab(), b = await world.tab({ wait: 20 });
   // Tab A's browser still asks for permission: tab B saves meanwhile.
   let answer, land;
   a.ask = new Promise((r) => { answer = r; });
@@ -1756,8 +1790,46 @@ test("alone: the step runs once, also where the lock can't be asked for, and nev
 async function lockedTabs(files) {
   const { dir } = await tabs(files), locks = webLocks();
   const store = { get: () => null, set() {} };
-  return { dir, tab: (own = locks()) => createLeftCopies({ store, dir: async () => dir, locks: own }) };
+  return { dir, tab: (own = locks(), wait) => createLeftCopies({ store, dir: async () => dir, locks: own, wait }) };
 }
+
+test("saving, two tabs: a tab suspended halfway a save or a delete of a browser script does not block the other tab's save for good (TOOLS-656)", { timeout: 5000 }, async () => {
+  const files = new Map([["x.md", { text: "# X\n", lastModified: 1 }]]);
+  const { tab, dir } = await lockedTabs(files), a = tab(), b = tab(undefined, 20);
+  const s = setup({ handle: null });
+  Object.assign(s.ports.files, { held: b.saving, file: async () => ({ lastModified: 1, text: async () => files.get("x.md").text }), write: async (h, text) => { files.set("x.md", { text, lastModified: 2 }); return 2; } });
+  const saving = createSaving(s.ports);
+  saving.open({ handle: { name: "x.md" }, name: "x.md", browser: true, savedText: "# X\n", modified: 1 });
+  s.ed.text = "# X\n\nMore.\n";
+  let wake, asleep;
+  dir.removeEntry = () => asleep;
+  for (const hangs of [() => a.saving("x.md", () => asleep), () => a.remove("x.md")]) {
+    asleep = new Promise((r) => { wake = r; });
+    const other = hangs();
+    await ticks();
+    await saving.save();
+    assert.deepEqual([s.script.saving, s.script.saveError, files.get("x.md").text], [false, "Another tab is still saving this. Try again.", "# X\n"]);
+    wake();
+    await other;
+    await saving.save();
+    assert.deepEqual([s.script.saveError, files.get("x.md").text], ["", s.ed.text], "the next save goes through");
+    files.set("x.md", { text: "# X\n", lastModified: 3 });
+    saving.open({ handle: { name: "x.md" }, name: "x.md", browser: true, savedText: "# X\n", modified: 3 });
+  }
+});
+
+test("saving, two tabs: a script kept aside is held too, next to the open one, until it is let go (TOOLS-656)", async () => {
+  const files = new Map([["x.md", { text: "# X\n", lastModified: 1 }]]);
+  const { tab } = await lockedTabs(files), a = tab(), b = tab();
+  a.open(["open.md", "x.md"]);
+  await ticks(3);
+  assert.deepEqual([await b.elsewhere("x.md"), await b.elsewhere("open.md"), await b.remove("x.md")], [true, true, false]);
+  a.open(["x.md"]);
+  await ticks(3);
+  assert.deepEqual([await b.elsewhere("x.md"), await b.elsewhere("open.md")], [true, false]);
+  await a.open([]);
+  assert.equal(await b.remove("x.md"), true);
+});
 
 test("saving, two tabs: a script keeps its name while another tab has it open, and its own hold and save never stop it (TOOLS-656)", async () => {
   const files = new Map([["old.md", { text: "# New\n", lastModified: 1 }]]);

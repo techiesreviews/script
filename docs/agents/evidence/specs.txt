@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 653965 bytes; on first use: broll-app.js + broll.js, 170711 bytes
+ℹ startup: 25 files, 655891 bytes; on first use: broll-app.js + broll.js, 171232 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -47,6 +47,7 @@
 ✔ B-roll, two tabs: a change never lands on a shot that was changed, removed or replaced in the other tab, and the card says so (TOOLS-656)
 ✔ B-roll, two tabs: a kept sketch leaves the other tab's shots alone, and never goes over a newer sketch or a shot that is gone (TOOLS-656)
 ✔ B-roll, two tabs: the agent's change of a shot changed elsewhere waits for a second Keep, and one removed in this tab is not called elsewhere (TOOLS-656)
+✔ B-roll, two tabs: a shot moved, or given a sketch, in the other tab is not removed without a word (TOOLS-656)
 ✔ a copy of a script whose file is gone takes the whole B-roll list along, also a big one's sketches (TOOLS-656)
 ✔ B-roll, two tabs: a list replaced or unlinked in the other tab is not written again, and one that is a file now holds both tabs' shots (TOOLS-656)
 ✔ B-roll, two tabs: a rename never crosses a write, and a tab that hangs does not block the other for good (TOOLS-656)
@@ -398,7 +399,10 @@
 ✔ a file that appears with the starter text and gets another word between the check and the write keeps its words
 ✔ Save mine never writes over words that could not be read: it asks again once they can
 ✔ app: a script whose file is gone offers a copy, and stays open while its words have no file (TOOLS-656)
-✔ app: a step on a B-roll list that can't be given up runs once: also when it fails, and after the wait ran out (TOOLS-656)
+✔ app: a step on a B-roll list runs once, also when it fails (TOOLS-656)
+✔ app: two moves in opposite directions take the lists' locks in one order, so neither waits for the other (TOOLS-656)
+✔ app: a step on a B-roll list that waited too long never goes over a list that changed meanwhile (TOOLS-656)
+✔ app: a browser script left while its agent works stays held, and when its file is gone its words are offered from memory (TOOLS-656)
 ✔ every old button is a typed command that makes the same ask
 ✔ anything else is an ask with the words as typed; nothing typed does nothing
 ✔ guests keep what they could do: asks and Suggest B-roll go through, adding a shot is the host's
@@ -534,7 +538,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 653965 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 25 files, 655891 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -701,8 +705,11 @@
 ✔ app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)
 ✔ saving, two tabs: a file on the computer saved in both at once keeps the first tab's words, and the second is asked (TOOLS-656)
 ✔ saving, two tabs: Save as and the save of a script just left never land between another tab's look at the file and its write (TOOLS-656)
+✔ saving, two tabs: a tab that can't read a file's id still waits for the other tab's write, for each way to write the file (TOOLS-656)
 ✔ saving, two tabs: neither a tab whose write hangs nor one waiting for permission blocks the other for good (TOOLS-656)
 ✔ alone: the step runs once, also where the lock can't be asked for, and never after it gave up waiting (TOOLS-656)
+✔ saving, two tabs: a tab suspended halfway a save or a delete of a browser script does not block the other tab's save for good (TOOLS-656)
+✔ saving, two tabs: a script kept aside is held too, next to the open one, until it is let go (TOOLS-656)
 ✔ saving, two tabs: a script keeps its name while another tab has it open, and its own hold and save never stop it (TOOLS-656)
 ✔ saving, two tabs: a script open in another tab, or being saved there, is not deleted (TOOLS-656)
 ✔ saving, two tabs: a script whose file is gone keeps its words, is never made again by itself, and is saved as a copy when asked (TOOLS-656)
@@ -919,9 +926,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 917
+ℹ tests 924
 ℹ suites 0
-ℹ pass 917
+ℹ pass 924
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
