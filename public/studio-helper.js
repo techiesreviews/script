@@ -56,7 +56,7 @@ export function createStudioHelper({
   let videos = [];
   let activeVideoId = "";
   let loads = 0; // the newest loadVideo; an older one that answers later opens nothing
-  const recognising = new Map(); // what recognise() is looking for in a file right now
+  const recognising = new Map(); // words that are the editor's own when a file holds them: what recognise() looks for right now, or a write under way
 
   // A missing file has a version too: "none", so a save never lands on one that appeared meanwhile.
   const versionIn = (res) => (res ? res.version || "" : "none");
@@ -101,10 +101,16 @@ export function createStudioHelper({
     try {
       const read = await client.readRole(videoId, role);
       const current = read?.text || "";
-      const own = current === recognising.get(key); // still what the script gave on opening
-      if (current && !own && (await fingerprint(current)) !== written.get(key)) return true;
-      if (current !== next) await client.writeRole(videoId, role, next, { base: versionIn(read) });
+      const print = await fingerprint(current);
+      if (current && current !== recognising.get(key) && print !== written.get(key)) return true;
+      if (current !== next) {
+        // Ours, and so is `next` from here on: the answer to a write that did land can get lost.
+        if (current) written.set(key, print);
+        recognising.set(key, next);
+        await client.writeRole(videoId, role, next, { base: versionIn(read) });
+      }
       written.set(key, await fingerprint(next));
+      recognising.delete(key);
       return true;
     } catch (e) { return e?.status === 409; }
   }
@@ -122,7 +128,11 @@ export function createStudioHelper({
         const same = (await client.readRole(handle.videoId, role))?.text === text;
         const print = same && await fingerprint(text);
         if (print && !written.get(key(role))) written.set(key(role), print); // a save while this read was on its way knows better
-      } catch { /* optional */ }
+      } catch {
+        // Not read: the words it is expected to hold stay known, so that a later save can still tell it is the editor's own.
+        const print = await fingerprint(text);
+        if (!written.get(key(role))) written.set(key(role), print);
+      }
       if (recognising.get(key(role)) === text) recognising.delete(key(role));
     }
   }
