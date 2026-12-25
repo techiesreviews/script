@@ -830,13 +830,15 @@ let replaced = null;
 let lineSeq = 0;
 // The file a "wants to open" line asks about, until the person answers or another line takes its place.
 let askingToOpen = null;
-// Counts the scripts opened in this tab (loadText), so a wait can tell whether another script opened meanwhile.
-let opens = 0;
-// Counts the scripts asked for, so the demo or a new script that is ready late never replaces one asked for since.
+let opens = 0; // counts the scripts opened in this tab (loadText)
+// Every way to open a script takes a number at the moment the person or their agent asks, before anything is waited
+// for, and compares it right before it replaces the open script: the newest one asked for wins. Number 0 is for what
+// nobody asked for (the Studio's video as the page connects): it opens only when nothing was asked for and none is open.
 let askedSeq = 0;
+const takeNumber = () => ++askedSeq;
+const isNewest = (mine) => mine === askedSeq && (mine > 0 || !state.doc);
 let making = 0; // the number of the new script being made now, else 0
 let lastTypedAt = 0;
-const openedNow = () => opens;
 function changed() {
   lastTypedAt = Date.now();
   if (replaced && Doc.serialize(state.doc) !== replaced.text) hideBanner();
@@ -2658,9 +2660,9 @@ async function wordsKept(next) {
   return false;
 }
 // Another script takes the open one's place, checked right here: nothing can be typed between the check and the change.
-// False: the open one stays (wordsKept says why), or another script was asked for since this one (`mine`).
+// False: the open one stays (wordsKept says why), or another script was asked for since this one (`mine`, its number).
 async function replaceScript(next, text, how, mine) {
-  if (mine !== askedSeq || !(await wordsKept(next)) || mine !== askedSeq) return false;
+  if (!isNewest(mine) || !(await wordsKept(next)) || !isNewest(mine)) return false;
   loadText(text, how);
   return true;
 }
@@ -2802,13 +2804,9 @@ async function keptFor(handle) {
   for (const s of asides) if (await sameFile(s.handle, handle)) return s;
   return null;
 }
-// The place kept for this file (the switcher hands over a fresh handle for a known file): taken out of the list.
-async function takePlace(handle) {
-  for (const p of places) {
-    if (!(await sameFile(p.handle, handle))) continue;
-    places.splice(places.indexOf(p), 1);
-    return p.place;
-  }
+// The place kept for this file (the switcher hands over a fresh handle for a known file).
+async function placeFor(handle) {
+  for (const p of places) if (await sameFile(p.handle, handle)) return p;
   return null;
 }
 // Opening a script again takes it out of the scripts kept aside (and its place out of the list).
@@ -3027,81 +3025,70 @@ async function openFile() {
   permitted(handle, true);
   await openHandle(handle);
 }
-// Opens run one after the other (TOOLS-358): a script kept aside, opened from its menu row while the agent's
-// open_script opens it too, opens once, from memory; a script being deleted does not open.
-let openQueue = Promise.resolve();
 const deleting = [];
-// `starter`: the words a Studio video without a script opens with; `newest`: whether this is still the video picked last;
-// `byItself`: nobody asked for it (the Studio's video as the page connects), so it cancels nothing the person asked for.
-function openHandle(handle, { starter = null, newest = () => true, byItself = false } = {}) {
-  if (!byItself) askedSeq++;
-  const was = state.handle;
-  const run = openQueue.then(() => openOne(handle, was, starter, newest));
-  openQueue = run.catch(() => {});
-  return run;
+// What opening a script reads answers within this time, or the script could not be opened.
+const READ_WAIT_MS = 10_000;
+async function inTime(read) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error("No answer"), { late: true })), READ_WAIT_MS); });
+  try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
 }
-async function openOne(handle, was, starter, newest) {
+// Opens a script from its file, or from memory when it is kept aside. Nothing waits for an open that was overtaken: it
+// ends without a word. False: it did not open.
+// `mine`: its number (takeNumber); `starter`: the words a Studio video without a script opens with.
+async function openHandle(handle, { mine = takeNumber(), starter = null } = {}) {
   let kept = null;
+  const opening = {};
   try {
     // The switcher hands over a fresh handle object for a known file; reuse the one the save queue holds.
     for (const known of [state.handle, ...saving.queued()]) {
       if (known && known !== handle && (await sameFile(known, handle))) { handle = known; break; }
     }
-    // An open that ran first opened this file meanwhile: it is not read again (a reload of the open script still is).
-    if (state.doc && handle === state.handle && was !== state.handle) return true;
     for (const d of deleting) if (await sameFile(d, handle)) return false;
-    // A script kept aside takes no answer while it opens (and a second open of it waits for the first); its file holds
-    // the agent's last change before it is compared.
+    // A script kept aside takes no answer while it opens (a newer open of it takes over); its file holds the agent's
+    // last change before it is compared.
     kept = await keptFor(handle);
-    if (kept?.opening) return await kept.opening.promise;
     if (kept) {
       handle = kept.handle;
-      let resolve;
-      kept.opening = { promise: new Promise((r) => { resolve = r; }), resolve: (v) => resolve(v) };
-      await kept.writes;
-      await saving.idle(); // the save made when it was left too: its own write is never taken for someone else's
+      kept.opening = opening;
+      await inTime(Promise.resolve(kept.writes).then(() => saving.idle())); // the save made when it was left too: its own write is never taken for someone else's
     }
     // A script kept aside whose file is gone (renamed or deleted elsewhere) opens from memory, and offers a copy.
     let lost = false;
-    const file = await handle.getFile().catch((e) => {
+    const file = await inTime(handle.getFile()).catch((e) => {
       if (!kept || kept.gone || e?.name !== "NotFoundError") throw e;
       lost = true;
       return { lastModified: kept.fileModified, text: async () => kept.savedText };
     });
+    if (!mine && file.missing) return false; // a video without a script: nobody asked for one
     const fresh = !!file.missing && starter != null;
-    const text = fresh ? starter : await file.text();
+    const text = fresh ? starter : await inTime(file.text());
     const browser = lost ? kept.browser : await isInBrowser(handle);
     if (!browser && !isHelperHandle(handle)) await scriptKeys.forFile(handle); // its own key for its draft and B-roll (TOOLS-361)
     // It opens as it is in memory, unless its file holds other words now (another tab or program wrote it): then it is
     // read from the file like any other, and its draft has the agent's change (TOOLS-358).
     // A new Studio script that has no file yet has nothing to compare with.
     const asIs = kept && (file.unchanged || (await sameWords(text, kept.savedText)));
-    const place = kept ? kept.place : await takePlace(handle);
-    if (kept?.gone) throw new Error("deleted while it opened"); // the person deleted it meanwhile: it stays gone
+    const left = kept ?? (await placeFor(handle));
+    if (kept?.gone) return false; // the person deleted it meanwhile: it stays gone
     if (browser && deleting.some((d) => d.name === handle.name)) return false; // being deleted: it does not open
-    if (!newest() || (handle !== state.handle && !(await wordsKept(handle.title || handle.name))) || !newest()) {
-      if (kept) { kept.opening.resolve(false); delete kept.opening; }
-      return false;
-    }
-    if (kept) dropKept(handle);
+    if (!isNewest(mine) || (handle !== state.handle && !(await wordsKept(handle.title || handle.name))) || !isNewest(mine)) return false;
+    if (left) dropKept(left.handle);
     // From its file after all: its own words that could not be written come along as its draft ("Unsaved changes").
     const own = kept && !asIs ? keptDraft(kept) : null;
     if (fresh) handle.absent = true; // its first save makes the file (studio-helper.js makeHandle)
-    loadText(text, { name: handle.name, handle, fresh, modified: fresh ? 0 : asIs ? Math.max(file.lastModified, kept.fileModified || 0) : file.lastModified, browser, kept: asIs ? kept : null, place, draft: own });
+    loadText(text, { name: handle.name, handle, fresh, modified: fresh ? 0 : asIs ? Math.max(file.lastModified, kept.fileModified || 0) : file.lastModified, browser, kept: asIs ? kept : null, place: left?.place ?? null, draft: own });
     if (lost) { state.gone = true; askGone(); }
     else remember(handle, browser).catch(() => {}); // History is optional; opening the file still succeeds.
-    if (kept) { kept.opening.resolve(true); delete kept.opening; }
     return true;
   } catch {
-    if (kept?.opening) {
-      kept.opening.resolve(false);
-      delete kept.opening;
-      // Still aside, unless the person deleted it or took it off the list meanwhile.
-      if (!kept.gone && !kept.removed && kept.handle !== state.handle && !asides.includes(kept)) { asides.push(kept); holdOpen(); renderKept(); }
-    }
-    if (kept?.gone || deleting.some((d) => d.name === handle.name)) return false; // the person deleted it: nothing failed
-    openProblem(handle.title || handle.name);
+    // Still aside, unless the person deleted it or took it off the list meanwhile.
+    if (kept && !kept.gone && !kept.removed && kept.handle !== state.handle && !asides.includes(kept)) { asides.push(kept); holdOpen(); renderKept(); }
+    // Nothing to say when it was overtaken, when nobody asked for it, or when the person deleted it.
+    if (mine && isNewest(mine) && !kept?.gone && !deleting.some((d) => d.name === handle.name)) openProblem(handle.title || handle.name);
     return false;
+  } finally {
+    if (kept?.opening === opening) delete kept.opening;
   }
 }
 // A file that could not be opened: one quiet line where the person is looking.
@@ -3155,16 +3142,18 @@ function emptyNote(text, actions) {
   }
   note.hidden = false;
 }
-$("#fileInput").addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  e.target.value = "";
-  if (!file) return;
-  const mine = ++askedSeq;
+async function openField(file) {
+  const mine = takeNumber();
   try {
-    const text = await file.text();
+    const text = await inTime(file.text());
     await replaceScript(file.name, text, { name: file.name, modified: file.lastModified }, mine);
   }
-  catch { openProblem(file.name); }
+  catch { if (isNewest(mine)) openProblem(file.name); }
+}
+$("#fileInput").addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (file) openField(file);
 });
 
 function helperSaveExtras() {
@@ -3177,9 +3166,9 @@ const studioHelper = createStudioHelper({
   getState: () => ({ doc: state.doc, handle: state.handle, guest: state.guest, hasRoomLink: !!roomLink }),
   isDirty,
   isActivelyTyping: () => Date.now() - lastTypedAt < 2000,
-  mayLeave: (title) => wordsKept(title),
+  takeNumber,
   // Opened like any other script, so one kept aside for the agent is the copy that opens (SCRIPT-EDITOR-8).
-  loadScript: (text, { handle, fresh, newest, byItself }) => openHandle(handle, { starter: fresh ? text : null, newest, byItself }),
+  loadScript: openHandle,
   showSwitchBanner: (video, proceed) => {
     const title = video?.title || video?.name || video?.id || "selected video";
     showBanner(`Unsaved edits in ${state.name}`, [[`Open ${title}`, () => { hideBanner(); proceed(); }], ["Stay here", hideBanner]]);
@@ -3376,18 +3365,18 @@ async function saveToFolder() {
 }
 
 async function openSample() {
-  const mine = ++askedSeq;
+  const mine = takeNumber();
   try {
-    const res = await fetch(SAMPLE.url, { cache: "no-store" });
+    const res = await inTime(fetch(SAMPLE.url, { cache: "no-store" }));
     if (!res.ok) throw new Error(res.statusText);
-    await replaceScript("the demo script", await res.text(), { name: SAMPLE.name }, mine);
-  } catch { if (mine === askedSeq) openProblem("the demo script"); }
+    await replaceScript("the demo script", await inTime(res.text()), { name: SAMPLE.name }, mine);
+  } catch { if (isNewest(mine)) openProblem("the demo script"); }
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
-  if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) return selectTitle();
+  if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) { takeNumber(); return selectTitle(); }
   if (making && making === askedSeq) return; // a double click: that script is being made
-  const mine = making = ++askedSeq;
+  const mine = making = takeNumber();
   try { await makeScript(mine); } finally { if (making === mine) making = 0; }
 }
 async function makeScript(mine) {
@@ -3402,7 +3391,7 @@ async function makeScript(mine) {
   if (browserSaving) {
     // Unknown B-roll reservations stop the open; even an unsaved fallback would use that name's old list. Storage the
     // browser blocks as a whole keeps none, so there the check finds none (idbLinkedNames).
-    try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { openProblem("a new script"); return; }
+    try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { if (isNewest(mine)) openProblem("a new script"); return; }
     try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text)); } catch { made = null; }
   }
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
@@ -3443,17 +3432,25 @@ $("#exportMenu").addEventListener("click", (e) => {
   exportFile(b.dataset.export);
   $("#exportMenu").hidePopover();
 });
-$("#emptyReopen").addEventListener("click", async () => {
+$("#emptyReopen").addEventListener("click", reopen);
+async function reopen() {
   if (!lastHandle) return;
-  if (!(await permitted(lastHandle, true))) return openFile();
-  if (!(await openHandle(lastHandle))) {
-    // The file was moved or deleted: stop offering it.
-    $("#emptyReopen").hidden = true;
-    forget(lastHandle).catch(() => {});
-  }
-});
+  const mine = takeNumber(), handle = lastHandle;
+  if (!(await permitted(handle, true))) return isNewest(mine) ? openFile() : undefined;
+  if ((await openHandle(handle, { mine })) || !isNewest(mine)) return;
+  // The file was moved or deleted: stop offering it. One that is only slow to answer stays on offer.
+  if (await inTime(handle.getFile()).then(() => true, (e) => e.late)) return;
+  $("#emptyReopen").hidden = true;
+  forget(handle).catch(() => {});
+}
 
 /* ---------- Recent scripts: the switcher under the file name ---------- */
+async function openRecent(handle) {
+  const mine = takeNumber();
+  await permitted(handle, true);
+  if (state.doc && (await sameFile(handle, state.handle))) return false; // the agent opened it meanwhile: not read again
+  return openHandle(handle, { mine });
+}
 // Kept in IndexedDB with their file handles, newest first. Removing one only takes it off the list.
 const RECENT_MAX = 20;
 let lastHandle = null;
@@ -3807,10 +3804,8 @@ async function renderScriptList() {
     open.addEventListener("click", async () => {
       if (menuSlash && !r.current && r.handle) menuSlash.switching = true; // the "/" command stays out of the script left
       $("#scriptMenu").hidePopover();
-      if (r.current || !r.handle) return;
-      await permitted(r.handle, true);
-      if (state.doc && (await sameFile(r.handle, state.handle))) { if (menuSlash) menuSlash.switching = false; return; } // the agent opened it meanwhile: not read again
-      if (!(await openHandle(r.handle)) && menuSlash) menuSlash.switching = false; // nothing opened: back to the menu's rules
+      if (r.current || !r.handle) return void takeNumber(); // the open script is the one asked for last
+      if (!(await openRecent(r.handle)) && menuSlash) menuSlash.switching = false; // nothing opened: back to the menu's rules
     });
     li.append(open);
     if (r.handle && r.browser && !r.current) {
@@ -4622,6 +4617,7 @@ async function scriptList() {
   }
   return { open: state.doc ? state.name : null, recent };
 }
+const OVERTAKEN = "Another script opened meanwhile. Try again.";
 const notKept = () => `The words in the script open now (${state.name}) can't be saved, and the browser can't keep them. Ask the person to save it as a file first.`;
 async function openScript(args, by) {
   const blockers = openBlockers();
@@ -4634,24 +4630,23 @@ async function openScript(args, by) {
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
     if (problem) return { error: problem };
+    // The waits below leave the person time to ask for a script themselves (New script, Reopen); theirs then opens.
+    const mine = takeNumber();
     if (!(await wordsKept("the new script"))) return { error: notKept() };
-    // The waits below leave the person time to open a script themselves (New script, Reopen); theirs then stays open.
-    const was = openedNow();
     const name = Doc.scriptFileName(args.fileName, Doc.parse(args.markdown), await nameTaken());
     // Saved in the browser at once (step J), where the browser can.
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
-    const safe = openedNow() !== was || (await wordsKept("the new script")); // also words typed here while the file was made
-    if (made && (!safe || openedNow() !== was)) {
+    const safe = !isNewest(mine) || (await wordsKept("the new script")); // also words typed here while the file was made
+    if (made && (!safe || !isNewest(mine))) {
       // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
       const listed = await remember(made.handle, true).then(() => true, () => false);
       const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
       // `kept` is for the new-script link's own line and its Open button; the relay passes only result and error to the agent.
-      return { result: `Saved as ${name} in the person's browser, not opened: ${openedNow() !== was ? "another script opened meanwhile." : notKept()} ${where}`, kept: { name, listed, handle: made.handle } };
+      return { result: `Saved as ${name} in the person's browser, not opened: ${!isNewest(mine) ? "another script opened meanwhile." : notKept()} ${where}`, kept: { name, listed, handle: made.handle } };
     }
-    if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
+    if (!isNewest(mine)) return { error: OVERTAKEN };
     if (!safe) return { error: notKept() };
-    askedSeq++;
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});
@@ -4665,14 +4660,20 @@ async function openScript(args, by) {
     return { result: `Opened as ${name}, not saved yet: the person picks where to save it.` };
   }
   const name = String(args.name ?? "").trim();
+  // Until it is sure that this opens a script, it overtakes nothing: a wrong name, or one that needs the person's OK,
+  // leaves what the person asked for alone. Anything asked for since then is newer.
+  const before = askedSeq;
   const list = await recentScripts();
   const r = list.find((x) => x.name === name) || list.find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!r) return { error: `No recent script is called ${name}. list_scripts gives their names.` };
-  if (state.doc && (await sameFile(r.handle, state.handle))) return { result: `${r.name} is already open.` };
-  if (await permitted(r.handle, false)) {
-    // The person may have opened it meanwhile (a script kept aside, from its menu row): it is not read again.
-    if (state.doc && (await sameFile(r.handle, state.handle))) return { result: `${r.name} is already open.` };
-    if (await openHandle(r.handle)) return { result: `Opened ${r.name}. get_script reads it.` };
+  const may = await permitted(r.handle, false);
+  const here = !!state.doc && (await sameFile(r.handle, state.handle)); // also when the person opened it meanwhile: it is not read again
+  if (askedSeq !== before) return here ? { result: `${r.name} is already open.` } : { error: OVERTAKEN };
+  if (here || may) {
+    const mine = takeNumber();
+    if (here) return { result: `${r.name} is already open.` };
+    if (await openHandle(r.handle, { mine })) return { result: `Opened ${r.name}. get_script reads it.` };
+    if (!isNewest(mine)) return { error: OVERTAKEN };
     if (!persistDraft()) return { error: notKept() };
     return { error: `The editor couldn't open ${r.name}: it may have been moved or deleted.` };
   }
@@ -4693,10 +4694,11 @@ async function openScript(args, by) {
   const open = async () => {
     if (choice) return;
     choice = "open";
+    const mine = takeNumber();
     // Things may have changed since the line showed up (sharing, a choice, unsaved text without a file), or the
     // browser's prompt may be refused: then nothing opens and the line goes, as with Not now. Its own question is this
     // line, so only the other blockers count.
-    const allowed = () => line === lineSeq && Object.entries(openBlockers()).every(([name, holds]) => name === "asking" || !holds);
+    const allowed = () => isNewest(mine) && line === lineSeq && Object.entries(openBlockers()).every(([name, holds]) => name === "asking" || !holds);
     const ok = allowed() && (await permitted(r.handle, true));
     if (choice !== "open") return;
     if (!(ok && allowed())) return notNow();
@@ -4704,7 +4706,9 @@ async function openScript(args, by) {
     if (choice !== "open") return; // again: a Not now may have come during that await
     choice = "done";
     // The line, and with it the wait for the agent, stays until the file is open (or why it isn't shows).
-    openHandle(r.handle);
+    if ((await openHandle(r.handle, { mine })) || isNewest(mine)) return;
+    choice = null; // overtaken: this line goes, unless another one took its place
+    notNow();
   };
   if (state.doc) showBanner(text, [["Open", open], ["Not now", notNow]]);
   else emptyNote(text, [["Open", open], ["Not now", notNow]]);
@@ -4730,6 +4734,7 @@ function setScript(markdown, by) {
   // The file keeps its own line endings; compared with the text as saved (a "/" command being typed is left out).
   const text = Doc.wholeText(state.doc, markdown, saveText());
   if (text == null) return false;
+  takeNumber(); // a script still on its way does not replace the agent's text
   const before = Doc.cloneDoc(state.doc);
   putScript(Doc.parse(text), { by, before });
   showReplaced({ text: Doc.serialize(state.doc), before, step: together?.active ? null : state.undo.at(-1), by });

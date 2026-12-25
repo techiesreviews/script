@@ -30,12 +30,13 @@ export function writtenStore(storage, prefix = "") {
 }
 
 /**
- * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, mayLeave, showSwitchBanner, exportPrompter, written, onPrompter })
+ * createStudioHelper({ client, getState, isDirty, isActivelyTyping, takeNumber, loadScript, showSwitchBanner, exportPrompter, written, onPrompter })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
- * `loadScript(text, { handle, fresh, newest, … })` opens it, and gives false when it did not: `newest()` says whether it is
- * still the video picked last; `byItself`: it opens as the page connects, nobody picked it.
- * `mayLeave(title)`: whether the script open now may make way for the video `title` (its words are safe).
+ * `takeNumber()` gives a pick its number: the app opens the script asked for last. What opens as the page connects has
+ * number 0, as nobody picked it.
+ * `loadScript(handle, { mine, starter })` reads and opens it, and gives false when it did not; `mine`: that number;
+ * `starter`: the words a video without a script opens with.
  * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
  * the app gives local storage, so it outlives a reload.
  * `onPrompter(handle, ok)`: after a script's save, whether its prompter file could be kept up to date.
@@ -45,8 +46,8 @@ export function createStudioHelper({
   getState,
   isDirty,
   isActivelyTyping = () => false,
+  takeNumber = () => 1,
   loadScript,
-  mayLeave = async () => true,
   showSwitchBanner = () => {},
   exportPrompter = () => "",
   written = new Map(),
@@ -55,7 +56,6 @@ export function createStudioHelper({
   let connected = false;
   let videos = [];
   let activeVideoId = "";
-  let loads = 0; // the newest loadVideo; an older one that answers later opens nothing
   const recognising = new Map(); // words that are the editor's own when a file holds them: what recognise() looks for right now, or a write under way
 
   // A missing file has a version too: "none", so a save never lands on one that appeared meanwhile.
@@ -159,33 +159,13 @@ export function createStudioHelper({
     return Date.now();
   }
 
-  async function loadVideo(videoId, videoMeta = null, { createIfMissing = false, byItself = false } = {}) {
-    const meta = videoMeta || videoById(videoId) || { id: videoId, title: videoId };
-    const load = ++loads;
-    let res = null;
-    try {
-      res = await client.readRole(videoId, "script");
-    } catch {
-      return { action: "error", videoId };
-    }
-    const newest = () => load === loads;
-    if (!newest()) return { action: "skip", reason: "newer-pick", videoId };
-    // The script open now stays when its words can be neither saved nor kept (the app says so).
-    if (!(await mayLeave(meta.title || meta.name || videoId))) return { action: "skip", reason: "unsaved", videoId };
-    if (!newest()) return { action: "skip", reason: "newer-pick", videoId };
-    if (res == null || typeof res.text !== "string") {
-      if (!createIfMissing) return { action: "missing", videoId };
-      const title = meta.title || meta.name || videoId;
-      const initial = `# ${title}\n\n`;
-      const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none", absent: true });
-      if ((await loadScript(initial, { handle, name: handle.name, modified: 0, fresh: true, video: meta, newest, byItself })) === false) return { action: "skip", reason: "not-opened", videoId };
-      activeVideoId = videoId;
-      return { action: "created", videoId };
-    }
-    const handle = makeHandle(videoId, { title: meta.title || meta.name || videoId, role: "script", name: "script.md", version: versionIn(res) });
-    if ((await loadScript(res.text, { handle, name: handle.name, modified: Date.now(), fresh: false, video: meta, newest, byItself })) === false) return { action: "skip", reason: "not-opened", videoId };
+  async function loadVideo(videoId, videoMeta = null, { mine = takeNumber() } = {}) {
+    const meta = videoMeta || videoById(videoId) || { id: videoId };
+    const title = meta.title || meta.name || videoId;
+    const handle = makeHandle(videoId, { title });
+    if (!(await loadScript(handle, { mine, starter: mine ? `# ${title}\n\n` : null }))) return { action: "skip", reason: "not-opened", videoId };
     activeVideoId = videoId;
-    return { action: "loaded", videoId };
+    return { action: handle.absent ? "created" : "loaded", videoId };
   }
 
   async function onHelperReady(detail = {}) {
@@ -204,7 +184,7 @@ export function createStudioHelper({
       return { action: "skip", reason: "editor-busy" };
     }
     if (isActivelyTyping()) return { action: "skip", reason: "typing" };
-    return loadVideo(targetId, videoById(targetId), { createIfMissing: false, byItself: true });
+    return loadVideo(targetId, null, { mine: 0 });
   }
 
   async function onVideoSelect(detail = {}) {
@@ -213,16 +193,13 @@ export function createStudioHelper({
     const meta = detail.video || videoById(id) || { id, title: id };
     const st = getState();
     if (st.guest) return { action: "skip", reason: "guest" };
-    if (isHelperHandle(st.handle) && st.handle.videoId === id) {
-      loads++; // back to the open video is the newest pick too
-      return { action: "skip", reason: "same-video" };
-    }
+    const mine = takeNumber(); // also back to the open video, and while the person is asked first
+    if (isHelperHandle(st.handle) && st.handle.videoId === id) return { action: "skip", reason: "same-video" };
     if (isActivelyTyping() || (st.doc && isDirty() && !st.handle)) {
-      loads++; // this pick is the newest: an older one still on its way opens nothing
-      showSwitchBanner(meta, () => loadVideo(id, meta, { createIfMissing: true }));
+      showSwitchBanner(meta, () => loadVideo(id, meta));
       return { action: "prompted", videoId: id };
     }
-    return loadVideo(id, meta, { createIfMissing: true });
+    return loadVideo(id, meta, { mine });
   }
 
   return {
