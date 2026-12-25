@@ -89,3 +89,9 @@ test("queueLeft: a script left while its own save waits keeps the newest words (
   assert.equal(current, null);
   assert.deepEqual(left.map((s) => [s.handle.name, s.text]), [["a.md", "A2"]]);
 });
+
+test("queueLeft: the cues of the newest words go along with the B-roll list of the older save (TOOLS-657)", () => {
+  let q = queueSave(emptyQueue(), req(A, "A1", { extras: { doc: "cues 1", brollMd: "list 1" } }));
+  q = queueLeft(q, req(A, "A2", { extras: { doc: "cues 2" } }));
+  assert.deepEqual([q.left[0].text, q.left[0].extras], ["A2", { doc: "cues 2", brollMd: "list 1" }]);
+});

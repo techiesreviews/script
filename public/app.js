@@ -803,6 +803,7 @@ function renderSaveState() {
   $("#saveAsNote").textContent = state.saving ? "· Saving…" : "(.md)";
   if (state.saving && !state.autoSaving) { s.dataset.state = "saving"; s.textContent = "Saving…"; s.removeAttribute("aria-label"); s.title = ""; }
   else if (state.saveError) { s.dataset.state = "error"; s.textContent = "Not saved"; s.title = state.saveError; s.removeAttribute("aria-label"); }
+  else if (state.handle && prompterMissed.has(scriptKey())) { s.dataset.state = "error"; s.textContent = "Not saved"; s.title = "The prompter file could not be saved."; s.removeAttribute("aria-label"); }
   else if (dirty) { s.dataset.state = "dirty"; s.textContent = ""; s.setAttribute("aria-label", "Unsaved changes"); s.title = "Unsaved changes"; s.setAttribute("role", "img"); }
   // No "Saved" time (Lex, 2026-10-29): a saved script shows nothing here. The switcher's "Browser" tag says where it lives.
   else { s.dataset.state = ""; s.textContent = ""; s.removeAttribute("aria-label"); s.removeAttribute("role"); s.title = ""; }
@@ -2901,7 +2902,10 @@ function saveKept(s) {
     .then(() => {
       persistKept(s);
       const text = Doc.serialize(s.doc);
-      return s.gone || text === s.savedText ? null : saving.saveLeft({ handle: s.handle, name: s.name, text, browser: s.browser, savedText: s.savedText, draft: keptDraft(s) });
+      return s.gone || text === s.savedText ? null : saving.saveLeft({
+        handle: s.handle, name: s.name, text, browser: s.browser, savedText: s.savedText, draft: keptDraft(s),
+        extras: isHelperHandle(s.handle) ? { doc: Doc.cloneDoc(s.doc) } : undefined, // its prompter file gets the same words; its B-roll list is not loaded here
+      });
     })
     .then((w) => {
       // What the file holds now, also for a script taken off the list meanwhile (on.left no longer finds it there).
@@ -3176,7 +3180,18 @@ const studioHelper = createStudioHelper({
   },
   exportPrompter: (doc) => Doc.exportPrompter(doc),
   written: helperWritten,
+  onPrompter: (handle, ok) => prompterSaved(handle, ok),
 });
+// The Studio videos whose prompter file could not be written with the script's last save, by key: it may hold older
+// words. The open script says "Not saved" (renderSaveState); one the person left says it once in a line. The next save
+// of that script tries again.
+const prompterMissed = new Set();
+function prompterSaved(handle, ok) {
+  const key = helperKeyOf(handle), known = prompterMissed.has(key);
+  if (ok) prompterMissed.delete(key); else prompterMissed.add(key);
+  if (state.doc && key === scriptKey()) return renderSaveState();
+  if (!ok && !known) quietLine(`Not saved: the prompter file of ${handle.title}`, ["Open it", () => openHandle(handle)]);
+}
 // Once when a video's script opens (its cues), and once more when its B-roll list is ready.
 // A script kept aside is compared as it is in memory, on purpose: if its draft moved on, its files stay as they are.
 let recognised = "";

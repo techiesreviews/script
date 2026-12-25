@@ -30,7 +30,7 @@ export function writtenStore(storage, prefix = "") {
 }
 
 /**
- * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, mayLeave, showSwitchBanner, exportPrompter, written })
+ * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, mayLeave, showSwitchBanner, exportPrompter, written, onPrompter })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
  * `loadScript(text, { handle, fresh, newest, … })` opens it, and gives false when it did not: `newest()` says whether it is
@@ -38,6 +38,7 @@ export function writtenStore(storage, prefix = "") {
  * `mayLeave(title)`: whether the script open now may make way for the video `title` (its words are safe).
  * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
  * the app gives local storage, so it outlives a reload.
+ * `onPrompter(handle, ok)`: after a script's save, whether its prompter file could be kept up to date.
  */
 export function createStudioHelper({
   client = createHelperClient(),
@@ -49,6 +50,7 @@ export function createStudioHelper({
   showSwitchBanner = () => {},
   exportPrompter = () => "",
   written = new Map(),
+  onPrompter = () => {},
 } = {}) {
   let connected = false;
   let videos = [];
@@ -92,17 +94,19 @@ export function createStudioHelper({
   }
 
   // prompter.md and b-roll.md are also written by hand and by agents. Write one only when it is missing, empty or
-  // still what this editor wrote last. A failure never blocks the script's own save.
+  // still what this editor wrote last. A failure never blocks the script's own save. False: it could not be read or
+  // written, so it may hold older words; a file that is someone else's (also since the look at it, 409) is no failure.
   async function syncRole(videoId, role, next) {
     const key = `${videoId}:${role}`;
     try {
       const read = await client.readRole(videoId, role);
       const current = read?.text || "";
       const own = current === recognising.get(key); // still what the script gave on opening
-      if (current && !own && (await fingerprint(current)) !== written.get(key)) return;
+      if (current && !own && (await fingerprint(current)) !== written.get(key)) return true;
       if (current !== next) await client.writeRole(videoId, role, next, { base: versionIn(read) });
       written.set(key, await fingerprint(next));
-    } catch { /* optional */ }
+      return true;
+    } catch (e) { return e?.status === 409; }
   }
 
   // Files from before the editor kept that record: one that still holds exactly what this script gives, before anything
@@ -139,7 +143,7 @@ export function createStudioHelper({
     }
     if ((handle.role || "script") === "script") {
       const cues = doc && exportPrompter(doc);
-      if (cues) await syncRole(handle.videoId, "prompter", cues);
+      if (cues) onPrompter(handle, await syncRole(handle.videoId, "prompter", cues));
       if (typeof brollMd === "string") await syncRole(handle.videoId, "brollMd", brollMd);
     }
     return Date.now();

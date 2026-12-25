@@ -15,7 +15,8 @@ export const emptyQueue = () => ({ waiting: null, left: [] });
 // to hear the result (`waits`, saving.saveLeft) all hear it from the merged, newest words.
 function merge(older, newer) {
   const out = { ...newer, force: older.force || newer.force, auto: older.auto && newer.auto };
-  if (!newer.extras && older.extras) out.extras = older.extras;
+  // A script changed while it was left has cues but no B-roll list along: the list of the older save still goes.
+  if (older.extras) out.extras = { ...older.extras, ...newer.extras };
   if (older.waits || newer.waits) out.waits = [...(older.waits || []), ...(newer.waits || [])];
   return out;
 }

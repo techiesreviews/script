@@ -1610,14 +1610,21 @@ test("saving: a save asked for twice while the script gets its browser file is n
 test("app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)", () => {
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8"), page = new Map();
   const $ = (sel) => page.get(sel) ?? page.set(sel, { dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {} }).get(sel);
-  const at = app.indexOf("\nfunction renderSaveState(") + 1, state = { handle: { name: "a.md" }, inBrowser: true, saving: false, autoSaving: false };
-  const render = new Function("$", "state", "isDirty", `${app.slice(at, app.indexOf("\n}\n", at) + 2)}; return renderSaveState;`)($, state, () => true);
+  const at = app.indexOf("\nfunction renderSaveState(") + 1, state = { handle: { name: "a.md" }, inBrowser: true, saving: false, autoSaving: false }, missed = new Set();
+  const render = new Function("$", "state", "isDirty", "prompterMissed", "scriptKey", `${app.slice(at, app.indexOf("\n}\n", at) + 2)}; return renderSaveState;`)($, state, () => true, missed, () => "helper:v:script");
   for (const saving of [true, false]) {
     Object.assign(state, { saving, autoSaving: saving });
     render();
     assert.equal($("#saveAsAction").attrs["aria-disabled"], String(saving));
     assert.equal($("#saveAsNote").textContent, saving ? "· Saving…" : "(.md)");
   }
+  // A Studio script that is saved, but whose prompter file is not (TOOLS-657).
+  missed.add("helper:v:script");
+  render();
+  assert.deepEqual([$("#saveState").textContent, $("#saveState").title], ["Not saved", "The prompter file could not be saved."]);
+  missed.clear();
+  render();
+  assert.equal($("#saveState").textContent, "");
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /id="saveAsAction"[^\n]*Markdown file <span id="saveAsNote">\(\.md\)</);
   assert.match(app, /if \(!b \|\| b\.getAttribute\("aria-disabled"\) === "true"\) return;/, "a click then does nothing but leave the menu open");
