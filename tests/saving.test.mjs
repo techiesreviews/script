@@ -1732,7 +1732,7 @@ test("saving, two tabs: neither a tab whose write hangs nor one waiting for perm
   assert.deepEqual([b.s.script.conflict, b.s.script.saveError], [true, ""], "it now sees tab A's words and asks");
 });
 
-test("alone: the step runs once, also where the lock can't be asked for, and never after it gave up waiting", async () => {
+test("alone: the step runs once, also where the lock can't be asked for, and never after it gave up waiting (TOOLS-656)", async () => {
   let ran = 0;
   assert.equal(await alone({ request: async () => { throw new Error("no locks here"); } }, "x", async () => { ran++; return "done"; }), "done");
   await assert.rejects(alone(tabLocks(), "x", async () => { ran++; throw new Error("the write failed"); }), /the write failed/);
@@ -1745,6 +1745,11 @@ test("alone: the step runs once, also where the lock can't be asked for, and nev
   await ticks(3);
   assert.equal(ran, 2, "a lock that comes too late runs nothing");
   assert.equal(await alone(locks, "x", async () => "free again"), "free again");
+  // Giving up is told apart from a step that failed, and takes the request back: none piles up behind a tab that hangs.
+  let signal;
+  const hangs = { request: (name, o) => { signal = o.signal; return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason))); } };
+  await assert.rejects(alone(hangs, "x", async () => { ran++; }, 5), (e) => e.late === true);
+  assert.deepEqual([signal.aborted, ran], [true, 2]);
 });
 
 // Tabs with one scripts folder in the browser and the browser's own locks.

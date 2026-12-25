@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as Doc from "../public/doc.js";
 import * as Changes from "../public/changes.js";
-import { createSaving } from "../public/saving.js";
+import { alone, createSaving, tabLocks } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, helperKeyOf } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -920,4 +920,16 @@ test("app: a script whose file is gone offers a copy, and stays open while its w
   await t.open(t.script("b.md"));
   assert.equal(t.text(), "# B\n", "with nothing unsaved it can be left");
   assert.equal(t.state.gone, false);
+});
+
+test("app: a step on a B-roll list that can't be given up runs once: also when it fails, and after the wait ran out (TOOLS-656)", async () => {
+  const listAlone = (listHeld) => new Function("listHeld", `${source("listAlone")}\nreturn listAlone;`)(listHeld);
+  const locks = tabLocks();
+  let ran = 0;
+  const held = listAlone((name, fn) => alone(locks, name, fn, 5));
+  await assert.rejects(held("x", async () => { ran++; throw new Error("storage is full"); }), /storage is full/);
+  assert.equal(ran, 1);
+  locks.request("x", () => new Promise(() => {}));
+  assert.equal(await held("x", async () => { ran++; return "moved"; }), "moved");
+  assert.equal(ran, 2);
 });

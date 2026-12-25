@@ -3218,7 +3218,7 @@ const saving = createSaving({
       else if (handle === state.handle) { Object.assign(state, { savedText: text, fileModified: modified }); renderSaveState(); }
     },
     // A copy of a script whose file is gone: its B-roll list kept in the browser may be gone too, so the one here goes along.
-    renamed: (from, to, { clear }) => moveKeys(from, to, { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.roomShare().text : null }),
+    renamed: (from, to, { clear }) => moveKeys(from, to, { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
     placed(handle, { was = null, words, browser = false }) {
       remember(handle, browser).catch(() => {});
       // A script that moved to a file lets go of its browser copy's name first, so the cleanup can take it.
@@ -3515,7 +3515,7 @@ const fileHeld = (key, fn) => alone(fileIdLocks, `script-editor:write-file:${key
 const pickedFileHeld = async (handle, fn) => fileHeld(await scriptKeys.shared(handle), fn);
 const listHeld = (name, fn) => alone(fileIdLocks, `script-editor:broll:${name}`, fn);
 // The same for a step that can't be given up (a rename's, an unlink): one that waited too long runs all the same.
-const listAlone = (name, fn) => listHeld(name, fn).catch(fn);
+const listAlone = (name, fn) => listHeld(name, fn).catch((e) => { if (!e?.late) throw e; return fn(); });
 const keyFor = (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name));
 const scriptKey = () => keyFor(state.handle, state.name);
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
@@ -3653,7 +3653,7 @@ async function deleteBrowserScript(r) {
     // can't bring a draft back under its name after the delete.
     await saving.idle();
     if (!(await copies.remove(r.handle.name))) { // opened in another tab just now
-      if (kept) { kept.gone = false; asides.push(kept); renderKept(); }
+      if (kept) { kept.gone = false; asides.push(kept); renderKept(); saveKept(kept); } // what its agent changed meanwhile is saved after all
       return false;
     }
     await forget(r.handle).catch(() => {}); // Explicit deletion still works when optional history is unavailable.
@@ -3747,7 +3747,7 @@ async function renderScriptList() {
     li.append(open);
     if (r.handle && r.browser && !r.current) {
       // A script in the browser has no other copy: × asks once more, as "Delete", before it is gone.
-      const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${r.name}` });
+      const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${r.name}`, "aria-live": "polite" });
       x.innerHTML = icon("x");
       x.addEventListener("click", async () => {
         if (!("confirm" in x.dataset)) { x.dataset.confirm = ""; delete x.dataset.refused; x.className = "scripts__delete"; x.textContent = "Delete"; x.setAttribute("aria-label", `Delete ${r.name}`); return; }

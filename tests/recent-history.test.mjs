@@ -177,8 +177,9 @@ test("a browser script another tab has open is not deleted, and nothing of it go
   // Open there already, or opened there while the delete waited for this tab's own saves.
   for (const copies of [{ elsewhere: async () => true, remove: async () => assert.fail("not tried") }, { elsewhere: async () => false, remove: async () => false }]) {
     const f = fixture([["recent", [{ name: old.name, at: 1, browser: true }]]]);
-    const kept = { handle: old.handle, browser: true, writes: Promise.resolve() };
+    const kept = { handle: old.handle, browser: true, writes: Promise.resolve() }, saved = [];
     f.asides.push(kept);
+    f.context.saveKept = (s) => saved.push([s, s.gone]);
     f.context.browserScripts = async () => [old];
     f.context.keptFor = async () => kept;
     f.context.dropKept = () => f.asides.splice(0);
@@ -192,6 +193,7 @@ test("a browser script another tab has open is not deleted, and nothing of it go
     f.run(`const deleting = [];\n${functionSource("deleteBrowserScript")}`);
     assert.equal(await f.run("deleteBrowserScript(entry)"), false);
     assert.deepEqual([f.asides[0], !!kept.gone, f.run("deleting.length")], [kept, false, 0]);
+    assert.deepEqual(saved, "gone" in kept ? [[kept, false]] : [], "what the agent changed while the delete waited is saved after all");
     assert.deepEqual(await f.names(), ["browser.md"]);
   }
 });

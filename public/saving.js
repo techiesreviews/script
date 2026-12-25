@@ -60,14 +60,20 @@ export function tabLocks() {
 
 // Runs fn alone among the tabs, under one lock. Where the lock can't be asked for, fn runs all the same. A lock another
 // tab keeps for longer than `wait` is not waited for any longer: that is an error and fn never runs, so a write that
-// hangs in one tab leaves the others usable ("Not saved", their words kept, and the next save tries again).
+// hangs in one tab leaves the others usable ("Not saved", their words kept, and the next save tries again). That error
+// is marked `late`, and the request is taken back, so none piles up behind a tab that hangs.
 export const LOCK_WAIT_MS = 10_000;
 export function alone(locks, name, fn, wait = LOCK_WAIT_MS) {
   return new Promise((resolve, reject) => {
     let step = "waiting";
-    const late = setTimeout(() => { step = "late"; reject(new Error("Another tab is still saving this. Try again.")); }, wait);
+    const asked = new AbortController();
+    const late = setTimeout(() => {
+      step = "late";
+      reject(Object.assign(new Error("Another tab is still saving this. Try again."), { late: true }));
+      asked.abort();
+    }, wait);
     const run = async () => { step = "running"; clearTimeout(late); return fn(); };
-    Promise.resolve().then(() => locks.request(name, () => (step === "waiting" ? run() : null)))
+    Promise.resolve().then(() => locks.request(name, { signal: asked.signal }, () => (step === "waiting" ? run() : null)))
       .then(resolve, (e) => (step === "waiting" ? run().then(resolve, reject) : reject(e)));
   });
 }
