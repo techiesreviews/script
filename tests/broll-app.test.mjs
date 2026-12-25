@@ -559,13 +559,15 @@ test("B-roll, two tabs: Unlink and Change replace the link and the list in one s
 test("B-roll, two tabs: Unlink works once the changed list shows, and pressed twice it is done once (TOOLS-656)", async () => {
   const world = await brollTabs({ stored: KEPT }), a = await world.tab();
   world.db.set("brollList:x.md", withShot(ONE, "The other tab's shot"));
+  a.host.ui.view = "board";
   a.board("unlink");
   await pauseMs(10);
+  assert.match(a.host.$("#board").innerHTML, /Not saved: the B-roll list was changed in another tab/, "the Storyboard says so: Unlink is pressed there");
   assert.equal(a.shot("B2"), "The other tab's shot", "the list shows as it is now");
   a.board("unlink");
   a.board("unlink");
   await pauseMs(10);
-  assert.deepEqual([world.db.get("broll:x.md"), world.db.get("brollList:x.md"), a.api.status(), a.lines.length], [null, null, "none", 1]);
+  assert.deepEqual([world.db.get("broll:x.md"), world.db.get("brollList:x.md"), a.api.status(), a.lines, /Not saved/.test(a.host.$("#board").innerHTML)], [null, null, "none", [], false]);
 });
 
 test("B-roll: a rename or an unlink that stops at any wait leaves every shot with its script (TOOLS-656)", async () => {

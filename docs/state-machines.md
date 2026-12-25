@@ -315,7 +315,7 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 - A script's file and its B-roll list take a new name or key in one step, under the locks of both, in this order: the new name gets a copy of the link and list, the script goes by the new name, the old name lets go. A stop halfway leaves the list under both names, so a script always has its list.
 - A rename waits one second for each lock, else the script keeps its name and its list until the next save. The same when the new name has a list. "Save as" and "Save a copy" wait 10 seconds for each, else they say "Not saved" and the script stays where it was; the picked file then holds a copy of its words.
 - A list of another script is never written over: "Save as" over a file that has one keeps it as a script in the browser (a download where the browser keeps no scripts), and one line says so. A list in a file of its own stays that file.
-- Unlink and Change are one step on the link and the list, only while they are what this tab shows. Else nothing changes, one line says "Not saved", and a list that was changed shows as it is now.
+- Unlink and Change are one step on the link and the list, only while they are what this tab shows. Else nothing changes, one line in the Storyboard says "Not saved", and a list that was changed shows as it is now.
 - The hand-over of old keys never clears a list that changed since it was copied, nor one that a file has another version of: the name keeps it.
 - A list that another tab replaced, unlinked or saved as a file is not written in the browser again.
 - A late read never replaces the list of a script opened since.

@@ -929,7 +929,8 @@ async function runBrollTwoTabs() {
   await addShot(two, "Unseen in one");
   const unlink = async () => { await one.send("Page.bringToFront"); await one.click(`#viewSwitch [data-view="board"]`); await one.click(`#board [data-act="unlink"]`); };
   await unlink();
-  check(await one.until(`document.querySelector("#banner").textContent.includes("Not saved: the B-roll list was changed in another tab")`, "the line says so"), "B-roll, two tabs: Unlink leaves a list with shots it has not shown", await one.eval(`document.querySelector("#banner").textContent`));
+  const line = `document.querySelector("#board .board__problem")`;
+  check(await one.until(`${line}?.checkVisibility() && ${line}.textContent === "Not saved: the B-roll list was changed in another tab"`, "the Storyboard says so"), "B-roll, two tabs: Unlink leaves a list with shots it has not shown", await one.eval(`document.querySelector(".board__bar").textContent`));
   check(await one.eval(`document.querySelector("#board").textContent.includes("Unseen in one")`), "B-roll, two tabs: and shows them");
   if (process.env.SHOTS) await shot(one, "unlink-refused");
   await unlink();
