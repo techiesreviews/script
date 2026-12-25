@@ -20,7 +20,7 @@ function source(name) {
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "wordsKept", "addToQuestion", "quietLine", "openProblem",
-  "showBanner", "hideBanner", "clearBanner", "askConflict", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
+  "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 
@@ -68,7 +68,7 @@ function makeTab(w) {
     openQueue: Promise.resolve(), deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
     openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", openedNow: () => box.opens, selectTitle: nothing, renderSaveState: nothing,
-    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), brollKey: String, listKey: String, store,
+    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listAlone: async (name, fn) => fn(), brollKey: String, listKey: String, store,
     idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
       "loadBroll", "recogniseHelperFiles", "offerAsks", "brollIfAsks", "adoptKept", "dropKept"].map((n) => [n, nothing])),
@@ -106,7 +106,7 @@ function makeTab(w) {
     browser: null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
     keys: { of: (h, name) => (isHelperHandle(h) ? helperKeyOf(h) : box.scriptKeys.keyOf(h, name)), adopt: (h) => `file:${h.id}` },
     clock: { now: () => w.now, later: () => 0, cancel: nothing },
-    on: { status: nothing, conflict: (at) => box.askConflict(at), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: nothing, placed: nothing },
+    on: { status: nothing, conflict: (at) => box.askConflict(at), gone: () => box.askGone(), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: nothing, placed: nothing },
   });
   return {
     id, state, box, helper, saving,
@@ -899,4 +899,25 @@ test("Save mine never writes over words that could not be read: it asks again on
   await one.click("Save mine");
   assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
   assert.equal(one.state.conflict, false);
+});
+
+test("app: a script whose file is gone offers a copy, and stays open while its words have no file (TOOLS-656)", async () => {
+  const w = browser({ "a.md": "# A\n", "b.md": "# B\n" }), t = w.tab();
+  const missing = { name: "a.md", async getFile() { if (!w.files.has("a.md")) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return { lastModified: 1, text: async () => w.files.get("a.md") }; } };
+  await t.open(missing);
+  w.files.delete("a.md");
+  t.type("# A\n\nTyped after the delete.\n");
+  await t.save();
+  assert.equal(t.banner(), "a.md is gone: it was renamed or deleted elsewhere");
+  assert.deepEqual(t.choices(), ["Save a copy"]);
+  await t.open(t.script("b.md"));
+  assert.equal(t.text(), "# A\n\nTyped after the delete.\n", "nothing else opens over words that have no file");
+  assert.equal(t.banner(), "a.md is gone: it was renamed or deleted elsewhere · Couldn't open b.md: save a copy of a.md first");
+  t.box.quietLine("Another line", ["Do it", () => {}]);
+  assert.deepEqual(t.choices(), ["Save a copy", "Do it"], "another line leaves the offer standing");
+  assert.equal(w.files.has("a.md"), false, "never made again by itself");
+  t.type("# A\n");
+  await t.open(t.script("b.md"));
+  assert.equal(t.text(), "# B\n", "with nothing unsaved it can be left");
+  assert.equal(t.state.gone, false);
 });

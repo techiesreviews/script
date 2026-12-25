@@ -281,6 +281,9 @@ export function createScriptKeys({ store, sameFile, lock, newId, handOver, live 
     return run;
   }
 
+  // The key every tab knows a file by, for the lock its writes take: the one this tab knows, else as for `adopt`.
+  const shared = (handle) => (known.has(handle) ? Promise.resolve(known.get(handle)) : adopt(handle));
+
   // The tab is looked at again: the scripts it has in use go to the front of the list, and back on it if other tabs
   // pushed them off meanwhile (where the tabs can't tell each other), before a reload could lose what was written
   // under them.
@@ -329,5 +332,5 @@ export function createScriptKeys({ store, sameFile, lock, newId, handOver, live 
     return ready;
   }
 
-  return { keyOf, forFile, adopt, keep, migrate };
+  return { keyOf, forFile, adopt, shared, keep, migrate };
 }

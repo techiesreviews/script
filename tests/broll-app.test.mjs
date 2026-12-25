@@ -4,6 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import * as D from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { isHelperHandle } from "../public/studio-helper.js";
+import { alone, tabLocks } from "../public/saving.js";
 
 // TOOLS-306: the B-roll part of the editor is one module (public/broll-app.js) that the app loads the first time a
 // script needs it (a linked list, B-roll asks, the Storyboard, an agent's B-roll call). The page's first load carries
@@ -95,7 +96,8 @@ function stage({ guest = false } = {}) {
     readContent: () => "", offsetIn: () => 0, agentBy: () => ({ id: "agent:test", name: "Test" }), agent: { token: "t", ws: null },
     getLinkKey: async () => null, setLinkKey: async () => {}, keyed: (fn) => fn(), listKey: (n) => `brollList:${n}`,
     readKept: async () => null, delKept: async () => {}, idbPut: async () => {}, permitted: async () => true, writeHandle: async () => {},
-    scriptKey: () => "demo.md",
+    scriptKey: () => "demo.md", quietLine: note("quietLine"),
+    linkKey: (n) => `broll:${n}`, readLink: async () => null, listHeld: (name, fn) => fn(), fileHeld: (handle, fn) => fn(),
     canPick: false,
   };
   return { host, state, calls };
@@ -226,4 +228,178 @@ test("app: a video's script has its cues recognised on opening, and its list onc
   assert.equal(calls.length, 2, "a later change of the list asks nothing again");
   page.open();
   assert.equal(calls.length, 3, "opening it again does");
+});
+
+/* ---------- TOOLS-656: two tabs with one B-roll list ---------- */
+
+// Tabs of one browser: one store for the links and the lists kept in it, one lock manager, and files both can write.
+// Each tab is a real B-roll part whose shot card is worked as a person does. `slow`: what the next write waits for.
+async function brollTabs({ key = "x.md", stored = {}, file = null, wait } = {}) {
+  const { createBroll } = await import("../public/broll-app.js");
+  const db = new Map(Object.entries(stored)), locks = tabLocks(), world = { db, file, slow: null, writes: 0, locks };
+  const land = async (put) => { const w = world.slow; world.slow = null; await w; world.writes++; put(); };
+  world.list = () => world.file ?? db.get(`brollList:${key}`);
+  world.ids = () => B.parseBroll(world.list()).shots.map((s) => s.id);
+  world.tab = async () => {
+    const { host, state } = stage(), page = new Map(), lines = [];
+    globalThis.window = {};
+    let queue = Promise.resolve();
+    const t = { host, state, lines, key };
+    const keyed = (fn) => { const run = queue.then(fn); queue = run.catch(() => {}); return run; };
+    const set = (k, v) => land(() => db.set(k, v));
+    Object.assign(state, { name: key, inBrowser: true });
+    Object.assign(host, {
+      $: (sel) => {
+        if (!page.has(sel)) { const el = stubEl(), on = {}; page.set(sel, Object.assign(el, { on, addEventListener: (type, fn) => { on[type] = fn; } })); }
+        return page.get(sel);
+      },
+      scriptKey: () => t.key, keyed, quietLine: (text) => lines.push(text),
+      getLinkKey: () => keyed(async () => db.get(`broll:${t.key}`) ?? null), setLinkKey: (v) => keyed(() => set(`broll:${t.key}`, v)),
+      delKept: () => keyed(() => set(`brollList:${t.key}`, null)), idbPut: set,
+      readKept: async (name) => db.get(`brollList:${name}`) ?? null, readLink: async (name) => db.get(`broll:${name}`),
+      listHeld: (name, fn) => alone(locks, `broll:${name}`, fn, wait), fileHeld: (handle, fn) => alone(locks, handle.name, fn, wait),
+      writeHandle: (handle, text) => land(() => { world.file = text; }),
+    });
+    t.rename = (to) => { const from = t.key; keyed(async () => { for (const k of ["broll:", "brollList:"]) { await set(k + to, db.get(k + from)); await set(k + from, null); } }); t.key = to; };
+    const el = host.$;
+    const done = async () => { for (let i = 0; i < 400 && !el("#shotCard").hidden && el("#scSave").disabled; i++) await new Promise((r) => setTimeout(r, 0)); };
+    t.api = createBroll(host);
+    await t.api.load();
+    t.says = () => (el("#shotCard").hidden || el("#scProblem").hidden ? "" : el("#scProblem").textContent);
+    t.open = (id) => t.api.openCard(id ? { mode: "edit", id, anchor: () => null } : { mode: "add", sel: [], anchor: () => null });
+    t.press = async (what) => { if (what) el("#scWhat").value = what; el("#shotCard").on.submit({ preventDefault() {} }); await done(); };
+    t.removes = async () => { el("#scRemove").on.click(); await done(); };
+    t.add = (what) => { t.open(); return t.press(what); };
+    t.shot = (id) => t.api.shots().find((s) => s.id === id)?.what;
+    t.ask = (id, svg) => {
+      const ask = { id: `ask-${id}`, scope: "broll", action: "sketch", status: "answered", shots: [{ id }], answer: { kind: "sketches", sketches: { [id]: svg }, done: {} } };
+      state.asks.push(ask);
+      return ask;
+    };
+    t.keep = async (id) => { el("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "keep", b: id } } : null) } }); for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0)); };
+    return t;
+  };
+  return world;
+}
+const ONE = B.addShot(B.newList("X"), { id: "B1", kind: "broll", what: "First shot", over: "", how: "" });
+const KEPT = { "broll:x.md": { name: "x-broll.md", draft: true }, "brollList:x.md": ONE };
+const LINKED = { "broll:x.md": { name: "list.md", handle: { name: "list.md" } } };
+const SVG = (n) => `<svg viewBox="0 0 260 140"><rect class="s" x="${n}" y="1" width="9" height="9"/></svg>`;
+const listFile = (world) => { world.db.get("broll:x.md").handle.getFile = async () => ({ text: async () => world.file }); };
+
+test("B-roll, two tabs: a shot added in one tab stays when the other tab adds or changes one, in the browser and in a file (TOOLS-656)", async () => {
+  for (const o of [{ stored: KEPT }, { stored: LINKED, file: ONE }]) {
+    const world = await brollTabs(o);
+    if (o.file) listFile(world);
+    const a = await world.tab(), b = await world.tab();
+    await a.add("From tab A");
+    await b.add("From tab B");
+    assert.deepEqual(B.parseBroll(world.list()).shots.map((s) => [s.id, s.what]), [["B1", "First shot"], ["B2", "From tab A"], ["B3", "From tab B"]]);
+    a.open("B1");
+    await a.press("First shot, better");
+    assert.deepEqual([world.ids(), a.shot("B3"), b.says()], [["B1", "B2", "B3"], "From tab B", ""], "and tab A shows tab B's shot too");
+    // Both at the same moment: the second reads after the first's write.
+    let land;
+    world.slow = new Promise((r) => { land = r; });
+    const both = [a.add("At once, A"), b.add("At once, B")];
+    await new Promise((r) => setTimeout(r, 5));
+    land();
+    await Promise.all(both);
+    assert.deepEqual(B.parseBroll(world.list()).shots.slice(3).map((s) => s.what).sort(), ["At once, A", "At once, B"]);
+  }
+});
+
+test("B-roll, two tabs: the first shot in both tabs makes one list, with both shots (TOOLS-656)", async () => {
+  const world = await brollTabs(), a = await world.tab(), b = await world.tab();
+  await a.add("From tab A");
+  await b.add("From tab B");
+  assert.deepEqual(B.parseBroll(world.list()).shots.map((s) => s.what), ["From tab A", "From tab B"]);
+  assert.equal(b.says(), "");
+});
+
+test("B-roll, two tabs: a change never lands on a shot that was changed, removed or replaced in the other tab, and the card says so (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT }), a = await world.tab(), b = await world.tab();
+  b.open("B1");
+  a.open("B1");
+  await a.press("Tab A's words");
+  await b.press("Tab B's words");
+  assert.equal(B.parseBroll(world.list()).shots[0].what, "Tab A's words");
+  assert.equal(b.says(), "Not saved: B1 was changed elsewhere. Press again to go on");
+  assert.equal(b.shot("B1"), "Tab A's words", "the frame shows it as it is now");
+  await b.press();
+  assert.deepEqual([B.parseBroll(world.list()).shots[0].what, b.says()], ["Tab B's words", ""], "the second press is the person's choice");
+  // Removed there: nothing comes back. Its id given to another shot there: that one stays as it is.
+  a.open("B1");
+  await a.press("Tab A again"); // refused, and tab A sees tab B's words
+  a.open("B1");
+  await a.removes();
+  assert.deepEqual(world.ids(), []);
+  b.open("B1");
+  await b.press("Too late");
+  assert.deepEqual([world.ids(), b.says()], [[], "Not saved: B1 was removed elsewhere"]);
+  await a.add("One");
+  const c = await world.tab();
+  c.open("B1");
+  a.open("B1");
+  await a.removes();
+  await a.add("Another shot under the same id");
+  await c.removes();
+  assert.deepEqual([B.parseBroll(world.list()).shots.map((s) => s.what), c.says()], [["Another shot under the same id"], "Not saved: B1 was changed elsewhere. Press again to go on"]);
+});
+
+test("B-roll, two tabs: a kept sketch leaves the other tab's shots alone, and never goes over a newer sketch or a shot that is gone (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT }), a = await world.tab(), b = await world.tab();
+  await a.add("From tab A");
+  const first = b.ask("B1", SVG(1));
+  await b.keep("B1");
+  assert.deepEqual([world.ids(), Object.keys(B.parseBroll(world.list()).sketches), first.answer.done.B1, b.shot("B2")], [["B1", "B2"], ["B1"], "kept", "From tab A"]);
+  const sketch = () => B.parseBroll(world.list()).sketches.B1, was = sketch();
+  b.state.asks.length = 0;
+  const second = a.ask("B1", SVG(2));
+  await a.keep("B1");
+  assert.deepEqual([sketch(), a.lines, second.answer.done.B1], [was, ["Not saved: B1 was changed elsewhere"], undefined], "tab B's sketch stays; tab A's still waits");
+  await a.keep("B1");
+  assert.deepEqual([sketch() === was, second.answer.done.B1], [false, "kept"]);
+  const third = b.ask("B2", SVG(3));
+  a.open("B2");
+  await a.removes();
+  await b.keep("B2");
+  assert.deepEqual([world.ids(), Object.keys(B.parseBroll(world.list()).sketches), third.answer.done.B2], [["B1"], ["B1"], "undone"]);
+  assert.equal(b.lines.at(-1), "Not saved: B2 was removed elsewhere");
+});
+
+test("B-roll, two tabs: a list replaced or unlinked in the other tab is not written again, and one that is a file now holds both tabs' shots (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT }), a = await world.tab(), b = await world.tab();
+  await b.add("From tab B");
+  // Tab A, which has not seen tab B's shot, saves the list as a file.
+  globalThis.window.showSaveFilePicker = async () => ({ name: "list.md", getFile: async () => ({ text: async () => world.file }) });
+  a.host.$("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "save-list" } } : null) } });
+  for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));
+  globalThis.window = {};
+  assert.deepEqual([world.ids(), a.shot("B2"), a.api.link().name], [["B1", "B2"], "From tab B", "list.md"]);
+  await b.add("After the move");
+  assert.deepEqual([world.ids(), world.db.get("brollList:x.md")], [["B1", "B2"], null]);
+  assert.match(b.says(), /^Not saved: this script's B-roll list was replaced or unlinked in another tab/);
+  assert.equal(b.shot("B2"), "From tab B", "what tab B shows stays");
+});
+
+test("B-roll, two tabs: a rename never crosses a write, and a tab that hangs does not block the other for good (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT, wait: 20 }), a = await world.tab();
+  let land;
+  world.slow = new Promise((r) => { land = r; });
+  const adding = a.add("While it is renamed");
+  await new Promise((r) => setTimeout(r, 5));
+  a.rename("y.md");
+  land();
+  await adding;
+  await a.add("After the rename");
+  assert.deepEqual([world.db.get("brollList:x.md"), B.parseBroll(world.db.get("brollList:y.md")).shots.length], [null, 3]);
+  let free;
+  world.locks.request("broll:y.md", () => new Promise((r) => { free = r; }));
+  const before = world.db.get("brollList:y.md");
+  await a.add("Another tab hangs");
+  assert.deepEqual([a.says(), world.db.get("brollList:y.md")], ["Not saved", before]);
+  free();
+  await a.press();
+  assert.deepEqual([a.says(), B.parseBroll(world.db.get("brollList:y.md")).shots.length], ["", 4], "the next press saves it");
 });
