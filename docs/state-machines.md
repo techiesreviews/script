@@ -45,6 +45,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - `public/saving.js` - timer
 - `public/saving.js` - opened
 - `public/saving.js` - idleWaits, directLeft
+- `public/app.js` - prompterMissed
 
 **States**
 
@@ -56,6 +57,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | saving | saving true, queue.waiting empty |
 | saving with one waiting | saving true and queue.waiting set |
 | not saved | saveError holds a reason |
+| saved, prompter file missed | the script's key is in prompterMissed: the script is saved, its prompter file may hold older words. "Not saved" shows |
 | needs permission | needsPermission true: auto-save may not ask |
 | changed on disk | conflict true: auto-save is off until the person chooses |
 | file gone | gone true: the file was renamed or deleted elsewhere; its words are on screen and in the draft |
@@ -72,6 +74,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - The changed-on-disk question stays until it is answered: another line keeps its buttons, or shows it again when that line ends. It goes after a good save, and with its script.
 - A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself. One that appeared with exactly the starter text holds nothing to lose: the save goes through with the version just read, and is refused when a word was added since.
 - A save into a Studio file always names the last version that was really read. When the read after a refusal fails, "Save mine" is refused too and the question comes again.
+- Every save of a Studio script, also one in the background after an agent's answer, takes its cues along with its words, so the prompter file gets the same words. A prompter file someone else wrote or changed stays theirs, and that is no failure. One that can't be written is said: "Not saved" on the open script, one line with "Open it" for one the person left. The next save tries again; this is remembered until the page is reloaded.
 - When a save ends, every request that came in meanwhile still runs for its own script, also after a first save into the browser.
 
 **Moves**
@@ -97,7 +100,9 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
 | no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
-| no file | first save into the browser | saving | none | `public/saving.js` saveInBrowser |
+| no file | first save into the browser | saving | a name another tab just took: the next free one | `public/saving.js` saveInBrowser, underFreeName; "a first save whose name another tab just took…" |
+| saved (Studio script) | its prompter file could not be read or written | saved, prompter file missed | the file is the editor's own | `public/studio-helper.js` syncRole, `public/app.js` prompterSaved; "a prompter file that can't be written shows…" |
+| saved, prompter file missed | the next save writes it | saved | none | the same |
 
 ## Unsaved-words draft (Restore or Discard)
 
@@ -173,12 +178,13 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 
 Makes sure that of several scripts asked for, the last one ends up open.
 
-Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers newest Studio pick.
+Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers newest Studio pick; tests/drafts.test.mjs the demo, New script and a video picked again (the tests named below); `scripts/smoke-saving.mjs` (`runAskedLast`) and `scripts/smoke-several-scripts.mjs` (`runStudioReturn`) in a real browser.
 
 **Kept in**
 
 - `public/app.js` - openQueue
 - `public/app.js` - opens
+- `public/app.js` - asked, making
 - `public/app.js` - deleting
 
 **States**
@@ -194,6 +200,9 @@ Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers ne
 
 - Files open one after the other, in the order asked for; of several Studio picks the newest opens.
 - A script being deleted never opens.
+- The demo, New script and a file from the file field open only when nothing else was asked for since. A new script that is no longer wanted takes its empty file away again.
+- New script makes one script at a time: a second click while it is made does nothing.
+- A Studio video opens through the same queue as every other script, so a script has one copy in the page.
 
 **Moves**
 
@@ -202,8 +211,9 @@ Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers ne
 | idle | file, recent script or agent asks | opening | none | `public/app.js` openHandle |
 | opening | file read | open | not deleted meanwhile | `public/app.js` openOne |
 | opening | file cannot be read | idle | quiet line | `public/app.js` openOne |
-| open | demo script read | open | none | `public/app.js` openSample |
-| open | Studio video read | open | newest Studio pick only | `public/studio-helper.js` loadVideo |
+| idle or open | demo script read | open | nothing else was asked for since | `public/app.js` openSample, replaceScript; "a demo that arrives late…", "a demo asked for after a slow file still opens…" |
+| idle or open | New script | open | no new script is being made; nothing else was asked for since; a name another tab just took: the next free one | `public/app.js` newScript, makeScript; "a double click on New script…", "New script takes the next free name…", "a script opened while the browser makes the file…" |
+| idle or open | Studio video read | opening | newest Studio pick only, looked at again right before it opens | `public/studio-helper.js` loadVideo, `public/app.js` openHandle; "of two quick Studio picks only the last one opens…" |
 
 ## Scripts kept aside while the agent works
 
@@ -227,7 +237,8 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 
 **Must always hold**
 
-- An answer lands in the newest copy of the words.
+- An answer lands in the newest copy of the words. A script is open or kept aside, never both, also when it is a Studio video.
+- An answer in a Studio video goes into its prompter file too, with the script.
 - One in the browser is held against the other tabs' deletes and renames, as the open script is.
 
 **Moves**
@@ -236,7 +247,7 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | --- | --- | --- | --- | --- |
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
 | working | agent answers | done | text still fits | `public/app.js` answerKept |
-| done | opened again | not kept | through openOne only | `public/app.js` openOne |
+| working or done | opened again, also from the Studio picker | not kept | through openOne only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openOne; "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
 | done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
 | done | opened again, its file gone | not kept | it opens from memory as "file gone" | `public/app.js` openOne |
 

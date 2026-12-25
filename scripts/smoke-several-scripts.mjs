@@ -1239,9 +1239,74 @@ async function runAsideTwoTabs() {
   await page.close();
 }
 
+// Studio videos (TOOLS-657), with a stand-in for the Studio helper whose files are kept in local storage: a video picked
+// again opens the one copy that was kept aside, and an agent's edit in a video the person left goes into its prompter file.
+const STUDIO = String.raw`(() => {
+  const KEY = "smoke:studio", real = window.fetch;
+  window.fetch = async (url, o = {}) => {
+    const at = /^http:\/\/127\.0\.0\.1:47830(.*)$/.exec(String(url))?.[1];
+    if (at === undefined) return real(url, o);
+    const json = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { "Content-Type": "application/json" } });
+    const [, id, role] = /^\/api\/videos\/([^/]+)\/role\/([^?]+)/.exec(at) || [];
+    if (!id) return json({}, 404);
+    const all = JSON.parse(localStorage.getItem(KEY)) ?? { "v:script": "# Video\n\nSome words that can be shorter.\n\nMore words that can be shorter.\n", "x:script": "# Next\n\nOther words.\n" }, key = id + ":" + role;
+    if (o.method !== "PUT") return key in all ? json({ text: all[key], version: "v" + all[key].length }) : json({}, 404);
+    if (role === localStorage.getItem("smoke:locked")) return json({}, 500);
+    all[key] = o.body;
+    localStorage.setItem(KEY, JSON.stringify(all));
+    return json({ version: "v" + o.body.length });
+  };
+})();`;
+async function runStudioReturn() {
+  console.log("--- a Studio video left while the agent works in it (1280 px)");
+  const { page, mcp } = await connect(1280, 800, STUDIO);
+  const pick = async (id, words) => {
+    await sleep(2100); // a video picked while someone types asks first
+    await page.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "${id}", video: { id: "${id}", title: "${id === "v" ? "Video" : "Next"}" } } })); true`);
+    await page.until(`!document.querySelector("#layout").hidden && document.querySelector("#script").textContent.includes(${JSON.stringify(words)})`, `video ${id} opens`);
+  };
+  const file = (key) => page.eval(`JSON.parse(localStorage.getItem("smoke:studio") || "{}")[${JSON.stringify(key)}] ?? ""`);
+  const text = () => page.eval(`document.querySelector("#script").textContent`);
+  const answer = (ask, words) => mcp("tools/call", { name: "answer_ask", arguments: { askId: ask?.id, kind: "replace", text: words } });
+  const line = `(document.querySelector("#banner").hidden ? "" : document.querySelector("#banner").textContent)`;
+  await pick("v", "Some words");
+  const first = await askShorter(page, mcp, "Some words");
+  await pick("x", "Other words");
+  await answer(first, "Few words.");
+  await page.until(`(JSON.parse(localStorage.getItem("smoke:studio") || "{}")["v:script"] || "").includes("Few words.")`, "the answer reaches the script's file");
+  await sleep(300);
+  check((await file("v:prompter")).includes("Few words.") && !(await file("v:prompter")).includes("Some words"), "the prompter file of the video left has the agent's words", await file("v:prompter"));
+  check(await page.eval(`!document.querySelector("#aiDot").hidden`), "the dot says the agent is done elsewhere");
+  await pick("v", "Few words.");
+  check(await page.eval(`document.querySelector("#aiDot").hidden`), "picked again: no old copy of it is left behind");
+  check(await page.eval(line) === "", "picked again: nothing is asked", await page.eval(line));
+  const asks = JSON.parse(toolText(await mcp("tools/call", { name: "list_asks", arguments: {} })) || "{}").asks || [];
+  check(asks.filter((a) => a.id === first?.id).length === 1, "picked again: its ask is there once", JSON.stringify(asks));
+  // The prompter file can't be written: the script is saved, and the person sees which file is not.
+  const second = await askShorter(page, mcp, "More words");
+  await pick("x", "Other words");
+  await page.eval(`localStorage.setItem("smoke:locked", "prompter"); true`);
+  await answer(second, "Shorter too.");
+  check(await page.until(`${line}.startsWith("Not saved: the prompter file of Video")`, "the line about the prompter file"), "a prompter file that can't be written is said", await page.eval(line));
+  await page.shot("studio-prompter-line");
+  await page.eval(`[...document.querySelectorAll("#banner button")].find((b) => b.textContent === "Open it")?.click(); true`);
+  await page.until(`document.querySelector("#script").textContent.includes("Shorter too.")`, "Open it opens the video");
+  check((await file("v:script")).includes("Shorter too.") && !(await file("v:prompter")).includes("Shorter too."), "the script is saved, its prompter file is not");
+  check(await page.eval(`document.querySelector("#saveState").textContent`) === "Not saved", "the open video says Not saved");
+  await page.shot("studio-prompter-not-saved");
+  await page.eval(`localStorage.removeItem("smoke:locked"); true`);
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "s", code: "KeyS", windowsVirtualKeyCode: 83, modifiers: 2 });
+  await page.until(`document.querySelector("#saveState").textContent === ""`, "Ctrl+S clears it");
+  check((await file("v:prompter")).includes("Shorter too."), "Ctrl+S writes the prompter file after all", await file("v:prompter"));
+  check((await text()).includes("Few words.") && (await text()).includes("Shorter too."), "both answers are in the script");
+  const errs = await page.errors();
+  check(!errs.length, "no page error or CSP violation", errs.join(" | "));
+  await page.close();
+}
+
 // SMOKE_ONLY=slash (or desktop, phone, edges, focus, samename, removed, board, deletekept, boardcaret, opencancel,
 // ownkeys, migrate, deletefirst, reloadheld, migratefull, migratelist, movedcopy, migratedraft, copiesread, samekey,
-// twotabs, handrace, handinuse, asidetwotabs)
+// twotabs, handrace, handinuse, asidetwotabs, studio)
 // runs one part.
 const only = process.env.SMOKE_ONLY || "";
 try {
@@ -1271,6 +1336,7 @@ try {
   if (!only || only === "handrace") await runHandRace();
   if (!only || only === "handinuse") await runHandInUse();
   if (!only || only === "asidetwotabs") await runAsideTwoTabs();
+  if (!only || only === "studio") await runStudioReturn();
 } catch (e) {
   check(false, "the check ran to the end", e.stack || e.message);
 }

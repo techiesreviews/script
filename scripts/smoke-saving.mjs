@@ -775,6 +775,35 @@ async function runStudioVideo() {
   await profile.close();
 }
 
+// 7b2. The script asked for last is the one that opens (TOOLS-657): a double click on New script makes one script, with
+// its file, and a demo that arrives late replaces nothing.
+async function runAskedLast() {
+  const profile = await openProfile();
+  const page = await profile.tab();
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const real = window.fetch; window.fetch = async (url, o) => { if (String(url).includes("demo-good-script.md")) await new Promise((go) => { window.__demo = go; }); return real(url, o); }; })();` });
+  await page.open();
+  await page.eval(`(() => { const b = document.querySelector("#emptyNew"); b.click(); b.click(); })()`);
+  await page.until(`!document.querySelector("#layout").hidden`, "the new script");
+  await sleep(500);
+  check((await list(page, "scripts")).length === 1, "double click on New script: one script", (await list(page, "scripts")).join());
+  await page.send("Input.insertText", { text: "Clicked twice" });
+  await page.until(`document.querySelector("#fileName").textContent === "clicked-twice.md"`, "it saves itself under its title's name", 6000);
+  check((await read(page, "scripts", "clicked-twice.md"))?.startsWith("# Clicked twice"), "double click on New script: the script has a file that saves itself");
+  await page.settled();
+  await page.reload();
+  await page.steady("#emptySample");
+  await page.click("#emptySample");
+  await page.until(`!!window.__demo`, "the demo is on its way");
+  await page.click("#emptyReopen");
+  await page.until(`document.querySelector("#fileName").textContent === "clicked-twice.md" && !document.querySelector("#layout").hidden`, "the person's own script opens meanwhile");
+  await page.eval(`window.__demo(); true`);
+  await sleep(700);
+  check(await page.eval(`document.querySelector("#fileName").textContent`) === "clicked-twice.md", "a demo that arrives late leaves the open script alone", await page.eval(`document.querySelector("#fileName").textContent`));
+  check(await banner(page) === "", "and says nothing", await banner(page));
+  await noErrors(page, "The script asked for last");
+  await profile.close();
+}
+
 // 7c. Two tabs never overwrite each other (TOOLS-656). A file on the computer open in both: tab two's save waits for
 // the whole of tab one's, finds other words and asks.
 async function runDiskTwoTabs() {
@@ -985,7 +1014,7 @@ async function runShare() {
 }
 
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
-for (const run of [runNewScript, runDraft, runDiskFile, runMoveToFile, runMoveCopyStays, runMoveOpenElsewhere, runSameMoment, runSwitch, runBrollLink, runPageHide, runTwoTabs, runStudioVideo, runDiskTwoTabs, runScriptGone, runBrollTwoTabs, runShare]) {
+for (const run of [runNewScript, runDraft, runDiskFile, runMoveToFile, runMoveCopyStays, runMoveOpenElsewhere, runSameMoment, runSwitch, runBrollLink, runPageHide, runTwoTabs, runStudioVideo, runAskedLast, runDiskTwoTabs, runScriptGone, runBrollTwoTabs, runShare]) {
   if (only && !only.includes(run.name)) continue;
   try { await run(); } catch (e) { check(false, `${run.name} stopped`, e.message); }
 }
