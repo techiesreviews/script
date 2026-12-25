@@ -8,7 +8,7 @@ import vm from "node:vm";
 import * as Doc from "../public/doc.js";
 import * as Aside from "../public/aside.js";
 import * as Changes from "../public/changes.js";
-import { createSaving, sameWords } from "../public/saving.js";
+import { createSaving, sameWords, underFreeName } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -19,7 +19,7 @@ function source(name) {
   return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
 }
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
-  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
+  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "wordsKept", "helperSaveExtras", "prompterSaved", "addToQuestion", "quietLine", "openProblem",
   "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
 
@@ -57,7 +57,7 @@ function makeTab(w) {
   const $ = (sel) => page.get(sel) ?? page.set(sel, element()).get(sel);
   const nothing = () => {};
   const box = {
-    state, Doc, Changes, isHelperHandle, helperKeyOf, console,
+    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console,
     Date: class extends Date { static now() { return w.now; } }, clearTimeout: nothing, setTimeout: nothing, draftTimer: 0, opens: 0,
     scriptKeys: { forFile: async () => {}, keyOf: (h, name) => (h?.id ? `file:${h.id}` : name) },
     saveText: () => Doc.serialize(state.doc), brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
@@ -1076,4 +1076,81 @@ test("a prompter file that can't be written shows, for the open script and for o
   await settle();
   assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))));
   assert.equal(t.box.prompterMissed.size, 0);
+});
+
+// The demo's words arrive when the test lets them.
+function slowDemo(t) {
+  let arrive;
+  Object.assign(t.box, { SAMPLE: { url: "/demo", name: "demo.md" }, fetch: () => new Promise((r) => { arrive = (ok = true) => r({ ok, statusText: "gone", text: async () => "# Demo\n" }); }) });
+  return (ok) => { arrive(ok); return settle(); };
+}
+test("a demo that arrives late leaves the script the person opened meanwhile alone (SCRIPT-EDITOR-11)", async () => {
+  for (const ok of [true, false]) {
+    const w = browser({ f: "# F\n" }), t = w.tab(), arrive = slowDemo(t);
+    t.box.openSample();
+    await t.open(t.file("f"));
+    await arrive(ok);
+    assert.deepEqual([t.text(), t.banner()], ["# F\n", ""], ok ? "it stays open" : "and hears nothing of a demo that failed");
+  }
+});
+
+test("a demo asked for after a slow file still opens, and one asked for before it does not", async () => {
+  for (const demoLast of [true, false]) {
+    const w = browser({ f: "# F\n" }), t = w.tab(), arrive = slowDemo(t), file = t.file("f"), read = file.getFile;
+    let go;
+    file.getFile = async () => { await new Promise((r) => { go = r; }); return read(); };
+    const steps = [() => { t.box.openHandle(file); }, () => { t.box.openSample(); }];
+    for (const step of demoLast ? steps : steps.reverse()) { step(); await settle(); }
+    go();
+    await settle();
+    await arrive();
+    assert.equal(t.text(), demoLast ? "# Demo\n" : "# F\n");
+  }
+});
+
+test("a double click on New script makes one script, with its file (SCRIPT-EDITOR-13)", async () => {
+  const w = browser(), t = w.tab(), tries = [];
+  t.box.browserSaving = true;
+  t.box.createBrowserScript = async (name, text) => {
+    tries.push(name);
+    await settle();
+    if (w.files.has(name)) throw Object.assign(new Error("taken"), { taken: true });
+    w.files.set(name, text);
+    return { handle: t.script(name), modified: 1 };
+  };
+  t.box.newScript();
+  await t.box.newScript();
+  await settle();
+  await settle();
+  assert.deepEqual([tries, t.state.handle?.name], [["untitled-script.md"], "untitled-script.md"]);
+  // Later clicks work again, also after one that failed.
+  t.type("# First\n");
+  t.box.createBrowserScript = async () => { throw new Error("The disk is full."); };
+  await t.box.newScript();
+  assert.equal(t.state.handle, null, "a browser that can't save still opens a script without a file");
+});
+
+test("New script takes the next free name when another tab just took the first one", async () => {
+  const w = browser(), t = w.tab(), taken = new Set();
+  Object.assign(t.box, { browserSaving: true, nameTaken: async () => (n) => taken.has(n) });
+  t.box.createBrowserScript = async (name) => {
+    if (name === "untitled-script.md") { taken.add(name); throw Object.assign(new Error("taken"), { taken: true }); }
+    return { handle: t.script(name), modified: 1 };
+  };
+  await t.box.newScript();
+  assert.equal(t.state.handle?.name, "untitled-script-2.md");
+});
+
+test("a script opened while the browser makes the file of New script stays open, and the empty file goes", async () => {
+  const w = browser({ f: "# F\n" }), t = w.tab(), dropped = [];
+  let made;
+  t.box.browserSaving = true;
+  t.box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: t.script(name), modified: 1 }; };
+  t.box.copies.discard = async (name) => { dropped.push(name); return true; };
+  const making = t.box.newScript();
+  await settle();
+  await t.open(t.file("f"));
+  made();
+  await making;
+  assert.deepEqual([t.text(), dropped], ["# F\n", ["untitled-script.md"]]);
 });

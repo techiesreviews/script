@@ -1491,6 +1491,7 @@ test("saving, two tabs: a new script and a renamed one never land on a name anot
   const made = await Promise.allSettled([a.create("new.md", "tab A's new script"), b.create("new.md", "tab B's new script")]);
   assert.deepEqual(made.map((m) => m.status), ["fulfilled", "rejected"]);
   assert.match(made[1].reason.message, /new\.md is in the browser already/);
+  assert.equal(made[1].reason.taken, true, "marked, so the maker goes on under another name (underFreeName)");
   assert.deepEqual([made[0].value.handle.name, made[0].value.modified, files.get("new.md").text], ["new.md", 2, "tab A's new script"]);
   // A script takes its title's name only when no file has it; a name another tab is writing right now waits for the next save.
   files.set("old.md", { text: "renamed", lastModified: 3 });
@@ -1605,6 +1606,26 @@ test("saving: a save asked for twice while the script gets its browser file is n
   await run;
   await until(() => !s.script.saving);
   assert.deepEqual(made, ["from-title.md"]);
+});
+
+test("saving: a first save whose name another tab just took goes on under the next free name (TOOLS-657)", async () => {
+  const s = setup({ handle: null }), make = s.ports.browser.create, names = ["a.md", "a-2.md"];
+  s.ports.browser.name = async () => names[0];
+  s.ports.browser.create = async (name, text) => {
+    if (name === "a.md") { names.shift(); throw Object.assign(new Error("a.md is in the browser already."), { taken: true }); }
+    return make(name, text);
+  };
+  s.open(null, "# A\n");
+  s.ed.text = "# A\n\nNew.\n";
+  await s.saving.save();
+  assert.deepEqual([s.script.handle?.name, s.script.saveError], ["a-2.md", ""]);
+  // No other name to be had: "Not saved", and never an endless try.
+  s.open(null, "# B\n");
+  s.ed.text = "# B\n\nNew.\n";
+  s.ports.browser.name = async () => "a.md";
+  s.ports.browser.create = async () => { throw Object.assign(new Error("a.md is in the browser already."), { taken: true }); };
+  await s.saving.save();
+  assert.deepEqual([s.script.handle, s.script.saveError], [null, "a.md is in the browser already."]);
 });
 
 test("app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)", () => {
