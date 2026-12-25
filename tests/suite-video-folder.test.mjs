@@ -290,7 +290,7 @@ function opener(open) {
   return {
     takeNumber: () => ++asked,
     async loadScript(handle, { mine, starter }) {
-      const file = await handle.getFile().catch(() => null);
+      const file = await handle.getFile().catch(() => null); // safe to drop: a video that can't be read opens nothing, as below
       if (!file || mine !== asked || (file.missing && starter == null)) return false;
       handle.absent = file.missing;
       open(handle, file.missing ? starter : await file.text());
