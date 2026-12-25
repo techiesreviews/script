@@ -1875,6 +1875,7 @@ export function createBroll(host) {
     exports: brollExports,
     folder: (doc) => (broll.status === "ok" ? { linked: true, shots: Broll.scriptOrder(doc, broll.shots), sketches: broll.sketches, broll: Broll } : { linked: false, shots: [], sketches: {} }),
     roomShare,
+    listText: () => broll.text,
     adoptRoom,
   });
 }

@@ -113,7 +113,7 @@ test("createBroll: app.js hands the module exactly what it takes, and the stand-
 });
 
 const API = ["adoptRoom", "agentTool", "answerBroll", "canAdd", "cardOpen", "cleanSketches", "close", "closeCard", "dropGone",
-  "endDrag", "escape", "exports", "flags", "folder", "followSpan", "link", "load", "openCard", "pictureBytes", "pictureHead", "placeShots", "positionCard",
+  "endDrag", "escape", "exports", "flags", "folder", "followSpan", "link", "listText", "load", "openCard", "pictureBytes", "pictureHead", "placeShots", "positionCard",
   "refreshSuggestions", "rematch", "render", "renderMarks", "renderView", "requestPlan", "requestSketches", "roomShare",
   "setFlags", "shots", "sketch", "status", "touchKept", "touched"];
 
@@ -150,6 +150,7 @@ test("createBroll: a script's linked list is read on load, shared with guests, e
   const share = b.roomShare();
   assert.equal(share.status, "ok");
   assert.equal(share.text, LIST);
+  assert.equal(b.listText(), LIST);
   assert.deepEqual(b.exports().map((f) => f.name), ["demo-good-script-broll.md", "demo-good-script-storyboard.html"]);
   const folder = b.folder(host.state.doc);
   assert.equal(folder.linked, true);
@@ -366,6 +367,43 @@ test("B-roll, two tabs: a kept sketch leaves the other tab's shots alone, and ne
   await b.keep("B2");
   assert.deepEqual([world.ids(), Object.keys(B.parseBroll(world.list()).sketches), third.answer.done.B2], [["B1"], ["B1"], "undone"]);
   assert.equal(b.lines.at(-1), "Not saved: B2 was removed elsewhere");
+});
+
+test("B-roll, two tabs: the agent's change of a shot changed elsewhere waits for a second Keep, and one removed in this tab is not called elsewhere (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT }), a = await world.tab(), b = await world.tab();
+  const suggest = (change) => {
+    const ask = { id: `plan-${change.op}`, scope: "script", action: "plan", status: "answered", answer: { kind: "broll", changes: [{ state: "open", ...change }] } };
+    b.state.asks.push(ask);
+    return ask;
+  };
+  const press = () => b.host.$("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "s-keep", s: `${b.state.asks.at(-1).id}:0` } } : null) } });
+  const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const update = suggest({ op: "update", id: "B1", what: "The agent's words" });
+  a.open("B1");
+  await a.press("Tab A's words");
+  press();
+  await settle();
+  assert.deepEqual([B.parseBroll(world.list()).shots[0].what, update.answer.changes[0].state], ["Tab A's words", "open"]);
+  press();
+  await settle();
+  assert.deepEqual([B.parseBroll(world.list()).shots[0].what, update.answer.changes[0].state], ["The agent's words", "kept"]);
+  const lines = b.lines.length, gone = suggest({ op: "update", id: "B1", what: "Too late" });
+  b.open("B1");
+  b.host.$("#scRemove").on.click();
+  press();
+  await settle();
+  assert.deepEqual([world.ids(), gone.answer.changes[0].state, b.lines.slice(lines)], [[], "undone", []]);
+});
+
+test("a copy of a script whose file is gone takes the whole B-roll list along, also a big one's sketches (TOOLS-656)", async () => {
+  let big = ONE;
+  for (const id of ["B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"]) {
+    big = B.setSketch(B.addShot(big, { id, kind: "broll", what: `Shot ${id}`, over: "", how: "" }), id, `data:image/png;base64,${"A".repeat(100_000)}`);
+  }
+  const world = await brollTabs({ stored: { ...KEPT, "brollList:x.md": big } }), t = await world.tab();
+  assert.ok(t.api.roomShare().text.length < 10_000, "guests get a big list without its pictures");
+  assert.equal(t.api.listText(), big);
+  assert.match(read("app.js"), /renamed: \(from, to, \{ clear \}\) => moveKeys\(.*brollApi\.listText\(\)/);
 });
 
 test("B-roll, two tabs: a list replaced or unlinked in the other tab is not written again, and one that is a file now holds both tabs' shots (TOOLS-656)", async () => {

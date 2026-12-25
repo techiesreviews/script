@@ -63,7 +63,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 **Must always hold**
 
 - Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
-- Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's own id, taken after the browser's question about permission. Other programs know no such lock: the check for other words before each write guards against them.
+- Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's own id (its name while it has none), taken after the browser's question about permission. Other programs know no such lock: the check for other words before each write guards against them.
 - No lock blocks saving for good: a tab that waits 10 seconds for a file on the computer or a B-roll list stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
 - A file that is gone is never made again by itself.
 - Words typed after a save began are still dirty after it ends.
