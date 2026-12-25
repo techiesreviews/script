@@ -588,6 +588,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .scripts__remove { flex: none; margin-inline-end: 0.25rem; } /* room for the 36 px touch area (.icon-btn::after) inside the list */
 .scripts__tag { flex: none; padding: 0.05rem 0.4rem; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: 0.7rem; font-weight: 600; }
 .scripts__delete { flex: none; margin-inline-end: 0.15rem; padding: 0.3rem 0.6rem; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.scripts__delete[data-refused] { background: transparent; color: var(--accent-ink); } /* another tab has it: not deleted */
 .scripts__empty { padding: 0.4rem 0.5rem; color: var(--muted); font-size: 0.85rem; }
 /* Several scripts (TOOLS-358, prototype approved by Lex 2026-11-19): the agent at work in another script. The orange
    dot is bigger than the 7 px "not saved yet" dot and sits higher, at the file name's corner, so the two are not mixed
