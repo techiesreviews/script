@@ -57,7 +57,7 @@ function fixture(entries = []) {
   };
   // The browser store as app.js makes it (handle-store.js), on the stand-in IndexedDB.
   const { get: idbGet, read: idbRead, put: idbPut, set: idbSet } = createHandleStore({ indexedDB });
-  const context = vm.createContext({ idbGet, idbRead, idbPut, idbSet, asides, dropKept: (h) => dropped.push(h.name), browserScripts: async () => [] });
+  const context = vm.createContext({ idbGet, idbRead, idbPut, idbSet, asides, isOpening: () => false, dropKept: (h) => dropped.push(h.name), browserScripts: async () => [] });
   const recentActions = source.slice(source.indexOf("const remember = (handle"), source.indexOf("\n\n", source.indexOf("const remember = (handle")));
   vm.runInContext(`const RECENT_MAX = 20; let recentQueue = Promise.resolve(), lastHandle = null;\n${functions}\n${recentActions}`, context);
   const run = (code) => vm.runInContext(code, context);

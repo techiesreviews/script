@@ -1631,7 +1631,7 @@ test("saving: a first save whose name another tab just took goes on under the ne
 test("app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)", () => {
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8"), page = new Map();
   const $ = (sel) => page.get(sel) ?? page.set(sel, { dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {} }).get(sel);
-  const at = app.indexOf("\nfunction renderSaveState(") + 1, state = { handle: { name: "a.md" }, inBrowser: true, saving: false, autoSaving: false }, missed = new Set();
+  const at = app.indexOf("\nfunction renderSaveState(") + 1, state = { handle: { name: "a.md" }, inBrowser: true, saving: false, autoSaving: false }, missed = new Map();
   const render = new Function("$", "state", "isDirty", "prompterMissed", "scriptKey", `${app.slice(at, app.indexOf("\n}\n", at) + 2)}; return renderSaveState;`)($, state, () => true, missed, () => "helper:v:script");
   for (const saving of [true, false]) {
     Object.assign(state, { saving, autoSaving: saving });
@@ -1640,7 +1640,7 @@ test("app: Export's Markdown file can't be chosen while a save runs, and says wh
     assert.equal($("#saveAsNote").textContent, saving ? "· Saving…" : "(.md)");
   }
   // A Studio script that is saved, but whose prompter file is not (TOOLS-657).
-  missed.add("helper:v:script");
+  missed.set("helper:v:script", "1");
   render();
   assert.deepEqual([$("#saveState").textContent, $("#saveState").title], ["Not saved", "The prompter file could not be saved."]);
   missed.clear();

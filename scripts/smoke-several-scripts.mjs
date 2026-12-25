@@ -1299,6 +1299,20 @@ async function runStudioReturn() {
   await page.until(`document.querySelector("#saveState").textContent === ""`, "Ctrl+S clears it");
   check((await file("v:prompter")).includes("Shorter too."), "Ctrl+S writes the prompter file after all", await file("v:prompter"));
   check((await text()).includes("Few words.") && (await text()).includes("Shorter too."), "both answers are in the script");
+  // Missed again, and then the page reloads: Not saved is back with the script, and opening it writes the file.
+  await page.eval(`localStorage.setItem("smoke:locked", "prompter"); (() => { const el = [...document.querySelectorAll("#script .block")].at(-1); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await page.send("Input.insertText", { text: " Typed last." });
+  await page.until(`document.querySelector("#saveState").textContent === "Not saved"`, "the prompter file is missed again", 6000);
+  for (const locked of [true, false]) {
+    if (!locked) await page.eval(`localStorage.removeItem("smoke:locked"); true`);
+    await page.send("Page.reload");
+    await sleep(800);
+    await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the page after the reload");
+    await pick("v", "Typed last.");
+    await sleep(400);
+    check(await page.eval(`document.querySelector("#saveState").textContent`) === (locked ? "Not saved" : ""), locked ? "after a reload the video still says Not saved" : "opened once it can be written: Not saved is gone, without typing");
+    check((await file("v:prompter")).includes("Typed last.") === !locked, locked ? "its prompter file is still the old one" : "and the prompter file has the last words", await file("v:prompter"));
+  }
   const errs = await page.errors();
   check(!errs.length, "no page error or CSP violation", errs.join(" | "));
   await page.close();

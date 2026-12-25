@@ -135,6 +135,17 @@ export function createStudioHelper({
     }
   }
 
+  // One write of a video's prompter file at a time, in the order asked for: the newest cues are written last.
+  const prompterTurns = new Map();
+  function savePrompter(handle, doc) {
+    const cues = doc && exportPrompter(doc);
+    if (!cues) return;
+    const write = async () => onPrompter(handle, await syncRole(handle.videoId, "prompter", cues));
+    const turn = (prompterTurns.get(handle.videoId) ?? Promise.resolve()).then(write, write);
+    prompterTurns.set(handle.videoId, turn);
+    return turn;
+  }
+
   async function writeHandle(handle, text, { doc = null, brollMd = null } = {}) {
     // saving.js takes the extras at the same moment as the text, so they are this script's own, also when another
     // script is open by now.
@@ -150,8 +161,7 @@ export function createStudioHelper({
       throw e;
     }
     if ((handle.role || "script") === "script") {
-      const cues = doc && exportPrompter(doc);
-      if (cues) onPrompter(handle, await syncRole(handle.videoId, "prompter", cues));
+      await savePrompter(handle, doc);
       if (typeof brollMd === "string") await syncRole(handle.videoId, "brollMd", brollMd);
     }
     return Date.now();
@@ -206,6 +216,7 @@ export function createStudioHelper({
     activeVideoId: () => activeVideoId,
     makeHandle,
     recognise,
+    savePrompter,
     writeHandle,
     loadVideo,
     onHelperReady,
