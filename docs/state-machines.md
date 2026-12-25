@@ -74,7 +74,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - The changed-on-disk question stays until it is answered: another line keeps its buttons, or shows it again when that line ends. It goes after a good save, and with its script.
 - A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself. One that appeared with exactly the starter text holds nothing to lose: the save goes through with the version just read, and is refused when a word was added since.
 - A save into a Studio file always names the last version that was really read. When the read after a refusal fails, "Save mine" is refused too and the question comes again.
-- Every save of a Studio script, also one in the background after an agent's answer, takes its cues along with its words, so the prompter file gets the same words. A prompter file someone else wrote or changed stays theirs, and that is no failure. One that can't be written is said: "Not saved" on the open script, one line with "Open it" for one the person left. The next save tries again; this is remembered until the page is reloaded. When the file could not be read as the script opened, the words it should hold are remembered as the editor's own, so a later save can still tell; a write whose answer got lost counts as the editor's own too.
+- Every save of a Studio script, also one in the background after an agent's answer, takes its cues along with its words, so the prompter file gets the same words. A prompter file someone else wrote or changed stays theirs, and that is no failure. One that can't be written is said: "Not saved" on the open script, one line with "Open it" for one the person left. The next save tries again; this is remembered until the page is reloaded. When the file could not be read as the script opened, the words it should hold are remembered as the editor's own, so a later save can still tell; a write whose answer got lost counts as the editor's own too, also after a reload.
 - When a save ends, every request that came in meanwhile still runs for its own script, also after a first save into the browser.
 
 **Moves**
@@ -101,7 +101,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
 | no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
 | no file | first save into the browser | saving | a name another tab just took: the next free one | `public/saving.js` saveInBrowser, underFreeName; "a first save whose name another tab just took…" |
-| saved (Studio script) | its prompter file could not be read or written | saved, prompter file missed | the file is the editor's own | `public/studio-helper.js` syncRole, `public/app.js` prompterSaved; "a prompter file that could not be read on opening…", "a prompter file written while the answer got lost…", "a prompter file that can't be written shows…" |
+| saved (Studio script) | its prompter file could not be read or written | saved, prompter file missed | the file is the editor's own | `public/studio-helper.js` syncRole, `public/app.js` prompterSaved; "a prompter file that could not be read on opening…", "a prompter file written while the answer got lost…" (two tests), "a prompter file that can't be written shows…" |
 | saved, prompter file missed | the next save writes it | saved | none | the same |
 
 ## Unsaved-words draft (Restore or Discard)
@@ -203,7 +203,7 @@ Type: implicit. Risk: medium. Tests: tests/drafts.test.mjs takes every way to op
 - The agent's open_script takes its number once it is sure that it opens a script, and only when nothing was asked for since the agent asked. A wrong name, or one that needs the person's OK, overtakes nothing; Open on that question is asked for at the click.
 - What nobody asked for, the Studio's video as the page connects, has number 0: it opens only when nothing was asked for and no script is open.
 - Nobody waits for an overtaken open, and it ends without a word. A new script made from a link or by the agent is kept in the recent scripts; an empty new script takes its file away again.
-- Reading a script takes at most 10 seconds; then it could not be opened.
+- Reading a script takes at most 10 seconds; then it could not be opened. The editor's own save of a script kept aside is waited for as long as it takes.
 - A script being deleted never opens.
 - New script makes one script at a time: a second click while it is made does nothing.
 - A Studio video opens through openHandle like every other script, so a script has one copy in the page.
@@ -253,7 +253,7 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | --- | --- | --- | --- | --- |
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
 | working | agent answers | done | text still fits | `public/app.js` answerKept |
-| working or done | opened again, also from the Studio picker | not kept | through openHandle only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openHandle; "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
+| working or done | opened again, also from the Studio picker | not kept | through openHandle only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openHandle; "a script kept aside still opens when the save made as it was left takes longer…", "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
 | done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
 | done | opened again, its file gone | not kept | it opens from memory as "file gone" | `public/app.js` openHandle |
 

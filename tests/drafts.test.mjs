@@ -1356,3 +1356,21 @@ test("staying is asking too: New script, clicked in a new script still as it cam
   await p;
   assert.equal(t.text(), t.state.blank);
 });
+
+test("a script kept aside still opens when the save made as it was left takes longer than a read may", async () => {
+  const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false), late = [];
+  await t.open(t.handle("b", null));
+  askTaken(t);
+  await t.open(t.handle("a", null));
+  let saved;
+  t.box.asides[0].writes = new Promise((r) => { saved = r; });
+  t.box.setTimeout = (fn) => { late.push(fn); };
+  const p = t.open(t.handle("b", null));
+  await settle();
+  late.splice(0).forEach((fn) => fn());
+  await settle();
+  assert.equal(t.banner(), "");
+  saved();
+  await p;
+  assert.equal(t.text(), "# b\n\nSome words here.\n");
+});

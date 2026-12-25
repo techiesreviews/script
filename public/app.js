@@ -3051,7 +3051,8 @@ async function openHandle(handle, { mine = takeNumber(), starter = null } = {}) 
     if (kept) {
       handle = kept.handle;
       kept.opening = opening;
-      await inTime(Promise.resolve(kept.writes).then(() => saving.idle())); // the save made when it was left too: its own write is never taken for someone else's
+      await kept.writes;
+      await saving.idle(); // the save made when it was left too: its own write is never taken for someone else's
     }
     // A script kept aside whose file is gone (renamed or deleted elsewhere) opens from memory, and offers a copy.
     let lost = false;
