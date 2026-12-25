@@ -2910,8 +2910,8 @@ function saveKept(s) {
     })
     .catch(() => {});
 }
-// The draft of a script kept aside, under its own key; none once it was deleted. A Studio video picked again meanwhile
-// is open under the same key: the copy there is the open script's.
+// The draft of a script kept aside, under its own key; none once it was deleted. When the same script is open under
+// that key, the copy there is the open script's.
 function persistKept(s) {
   if (s.gone) return;
   const key = keyFor(s.handle, s.name);
@@ -3024,13 +3024,14 @@ async function openFile() {
 // open_script opens it too, opens once, from memory; a script being deleted does not open.
 let openQueue = Promise.resolve();
 const deleting = [];
-function openHandle(handle) {
+// `starter`: the words a Studio video without a script opens with; `newest`: whether this is still the video picked last.
+function openHandle(handle, { starter = null, newest = () => true } = {}) {
   const was = state.handle;
-  const run = openQueue.then(() => openOne(handle, was));
+  const run = openQueue.then(() => openOne(handle, was, starter, newest));
   openQueue = run.catch(() => {});
   return run;
 }
-async function openOne(handle, was) {
+async function openOne(handle, was, starter, newest) {
   let kept = null;
   try {
     // The switcher hands over a fresh handle object for a known file; reuse the one the save queue holds.
@@ -3058,23 +3059,26 @@ async function openOne(handle, was) {
       lost = true;
       return { lastModified: kept.fileModified, text: async () => kept.savedText };
     });
-    const text = await file.text();
+    const fresh = !!file.missing && starter != null;
+    const text = fresh ? starter : await file.text();
     const browser = lost ? kept.browser : await isInBrowser(handle);
     if (!browser && !isHelperHandle(handle)) await scriptKeys.forFile(handle); // its own key for its draft and B-roll (TOOLS-361)
     // It opens as it is in memory, unless its file holds other words now (another tab or program wrote it): then it is
     // read from the file like any other, and its draft has the agent's change (TOOLS-358).
-    const asIs = kept && (await sameWords(text, kept.savedText));
+    // A new Studio script that has no file yet has nothing to compare with.
+    const asIs = kept && (file.unchanged || (await sameWords(text, kept.savedText)));
     const place = kept ? kept.place : await takePlace(handle);
     if (kept?.gone) throw new Error("deleted while it opened"); // the person deleted it meanwhile: it stays gone
     if (browser && deleting.some((d) => d.name === handle.name)) return false; // being deleted: it does not open
-    if (handle !== state.handle && !(await wordsKept(handle.name))) {
+    if (!newest() || (handle !== state.handle && !(await wordsKept(handle.title || handle.name))) || !newest()) {
       if (kept) { kept.opening.resolve(false); delete kept.opening; }
       return false;
     }
     if (kept) dropKept(handle);
     // From its file after all: its own words that could not be written come along as its draft ("Unsaved changes").
     const own = kept && !asIs ? keptDraft(kept) : null;
-    loadText(text, { name: handle.name, handle, modified: asIs ? Math.max(file.lastModified, kept.fileModified || 0) : file.lastModified, browser, kept: asIs ? kept : null, place, draft: own });
+    if (fresh) handle.absent = true; // its first save makes the file (studio-helper.js makeHandle)
+    loadText(text, { name: handle.name, handle, fresh, modified: fresh ? 0 : asIs ? Math.max(file.lastModified, kept.fileModified || 0) : file.lastModified, browser, kept: asIs ? kept : null, place, draft: own });
     if (lost) { state.gone = true; askGone(); }
     else remember(handle, browser).catch(() => {}); // History is optional; opening the file still succeeds.
     if (kept) { kept.opening.resolve(true); delete kept.opening; }
@@ -3087,7 +3091,7 @@ async function openOne(handle, was) {
       if (!kept.gone && !kept.removed && kept.handle !== state.handle && !asides.includes(kept)) { asides.push(kept); holdOpen(); renderKept(); }
     }
     if (kept?.gone || deleting.some((d) => d.name === handle.name)) return false; // the person deleted it: nothing failed
-    openProblem(handle.name);
+    openProblem(handle.title || handle.name);
     return false;
   }
 }
@@ -3164,9 +3168,8 @@ const studioHelper = createStudioHelper({
   isDirty,
   isActivelyTyping: () => Date.now() - lastTypedAt < 2000,
   mayLeave: (title) => wordsKept(title),
-  loadScript: (text, { handle, name, modified, fresh }) => {
-    loadText(text, { name, handle, modified, fresh, browser: false });
-  },
+  // Opened like any other script, so one kept aside for the agent is the copy that opens (SCRIPT-EDITOR-8).
+  loadScript: (text, { handle, fresh, newest }) => openHandle(handle, { starter: fresh ? text : null, newest }),
   showSwitchBanner: (video, proceed) => {
     const title = video?.title || video?.name || video?.id || "selected video";
     showBanner(`Unsaved edits in ${state.name}`, [[`Open ${title}`, () => { hideBanner(); proceed(); }], ["Stay here", hideBanner]]);
