@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { underFreeName } from "../public/saving.js";
 import * as Doc from "../public/doc.js";
 import { createHandleStore } from "../public/handle-store.js";
 
@@ -57,7 +58,7 @@ function fixture({ blocked = false } = {}) {
     },
   };
   const sandbox = {
-    indexedDB, Doc, state, browserSaving: true,
+    indexedDB, Doc, state, browserSaving: true, asked: 0, making: 0, underFreeName,
     recentScripts: async () => [], copies: { names: () => [], rename: async (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
     LS: "script:", localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
@@ -70,7 +71,7 @@ function fixture({ blocked = false } = {}) {
   // The browser store as app.js makes it (handle-store.js): the stand-in IndexedDB, and local storage read from the sandbox.
   sandbox.idbLinkedNames = createHandleStore(sandbox).linkedNames;
   const context = vm.createContext(sandbox);
-  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "followTitle", "openBlockers", "replaceScript", "openScript"].map(functionSource).join("\n")}`, context);
+  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "makeScript", "followTitle", "openBlockers", "replaceScript", "openScript"].map(functionSource).join("\n")}`, context);
   return { fail, stored, state, loaded, notices, renamed, created, run: (code) => vm.runInContext(code, context) };
 }
 

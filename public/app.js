@@ -1,6 +1,6 @@
 // script.techies.tools · the editor UI. Plain ES module, no build step, no network except loading the sample.
 import * as Doc from "./doc.js";
-import { alone, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY } from "./saving.js";
+import { alone, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY, underFreeName } from "./saving.js";
 import * as Changes from "./changes.js";
 import * as Links from "./links.js";
 import * as Cues from "./cues.js";
@@ -832,6 +832,9 @@ let lineSeq = 0;
 let askingToOpen = null;
 // Counts the scripts opened in this tab (loadText), so a wait can tell whether another script opened meanwhile.
 let opens = 0;
+// Counts the scripts asked for, so the demo or a new script that is ready late never replaces one asked for since.
+let asked = 0;
+let making = 0; // the number of the new script being made now, else 0
 let lastTypedAt = 0;
 const openedNow = () => opens;
 function changed() {
@@ -2655,9 +2658,9 @@ async function wordsKept(next) {
   return false;
 }
 // Another script takes the open one's place, checked right here: nothing can be typed between the check and the change.
-// False: the open one stays (wordsKept says why).
-async function replaceScript(next, text, how) {
-  if (!(await wordsKept(next))) return false;
+// False: the open one stays (wordsKept says why), or another script was asked for since this one (`mine`).
+async function replaceScript(next, text, how, mine) {
+  if (mine !== asked || !(await wordsKept(next)) || mine !== asked) return false;
   loadText(text, how);
   return true;
 }
@@ -3030,6 +3033,7 @@ let openQueue = Promise.resolve();
 const deleting = [];
 // `starter`: the words a Studio video without a script opens with; `newest`: whether this is still the video picked last.
 function openHandle(handle, { starter = null, newest = () => true } = {}) {
+  asked++;
   const was = state.handle;
   const run = openQueue.then(() => openOne(handle, was, starter, newest));
   openQueue = run.catch(() => {});
@@ -3154,9 +3158,10 @@ $("#fileInput").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   e.target.value = "";
   if (!file) return;
+  const mine = ++asked;
   try {
     const text = await file.text();
-    await replaceScript(file.name, text, { name: file.name, modified: file.lastModified });
+    await replaceScript(file.name, text, { name: file.name, modified: file.lastModified }, mine);
   }
   catch { openProblem(file.name); }
 });
@@ -3370,15 +3375,21 @@ async function saveToFolder() {
 }
 
 async function openSample() {
+  const mine = ++asked;
   try {
     const res = await fetch(SAMPLE.url, { cache: "no-store" });
     if (!res.ok) throw new Error(res.statusText);
-    await replaceScript("the demo script", await res.text(), { name: SAMPLE.name });
-  } catch { openProblem("the demo script"); }
+    await replaceScript("the demo script", await res.text(), { name: SAMPLE.name }, mine);
+  } catch { if (mine === asked) openProblem("the demo script"); }
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
   if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) return selectTitle();
+  if (making && making === asked) return; // a double click: that script is being made
+  const mine = making = ++asked;
+  try { await makeScript(mine); } finally { if (making === mine) making = 0; }
+}
+async function makeScript(mine) {
   if (!(await wordsKept("a new script"))) return;
   const doc = { blocks: [], tail: "\n", eol: "\n" };
   const t = Doc.insertBlock(doc, null, "title", "Untitled script");
@@ -3391,10 +3402,10 @@ async function newScript() {
     // Unknown B-roll reservations stop the open; even an unsaved fallback would use that name's old list. Storage the
     // browser blocks as a whole keeps none, so there the check finds none (idbLinkedNames).
     try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { openProblem("a new script"); return; }
-    try { made = await createBrowserScript(name, text); } catch { made = null; }
+    try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text)); } catch { made = null; }
   }
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
-  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }))) {
+  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }, mine))) {
     if (made) copies.discard(made.handle.name, text).catch(() => {}); // left there, it is an empty script in the switcher
     return;
   }
@@ -4639,6 +4650,7 @@ async function openScript(args, by) {
     }
     if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
     if (!safe) return { error: notKept() };
+    asked++;
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});

@@ -157,7 +157,7 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     const d = await dir();
     let there = true;
     try { await d.getFileHandle(name); } catch (e) { if (!isGone(e)) throw e; there = false; }
-    if (there) throw new Error(`${name} is in the browser already.`);
+    if (there) throw Object.assign(new Error(`${name} is in the browser already.`), { taken: true });
     const handle = await d.getFileHandle(name, { create: true });
     return { handle, modified: await write(handle, text) };
   });
@@ -270,6 +270,18 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     return out;
   }
   return { names, open, elsewhere, saving, create, rename, remove, discard, afterMove, listed, list };
+}
+
+// Makes a script in the browser under a free name: `make(name)`, and once more under `free()`, the name free by then, each
+// time another tab (or another click) took the name between the look at it and the making (`taken`, copies.create).
+export async function underFreeName(name, free, make) {
+  for (;;) {
+    try { return await make(name); } catch (e) {
+      const next = e?.taken ? await free() : name;
+      if (next === name) throw e;
+      name = next;
+    }
+  }
 }
 
 /**
@@ -590,7 +602,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     script.saveError = "";
     on.status();
     try {
-      const { handle, modified } = await browser.create(await browser.name(from, doc), text);
+      const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text));
       const place = () => {
         if (editor.doc() !== doc) return false;
         Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, savedAt: clock.now(), needsPermission: false, conflict: false, gone: false });
