@@ -914,6 +914,27 @@ async function runBrollTwoTabs() {
   await two.click("#emptyReopen");
   await two.until(`document.querySelectorAll(".shot-frame__jump").length === 3`, "the kept list");
   check(await shots(two) === "Changed by two | Shot from two | Another from one", "B-roll, two tabs: after a reload the list has it all", await shots(two));
+  // Tab two leaves the script; its title changes in tab one: the file and the whole list take the new name together.
+  await two.open();
+  await one.send("Page.bringToFront");
+  await one.eval(`(() => { const el = document.querySelector('#script .block[data-type="title"]'); el.focus(); getSelection().selectAllChildren(el); })()`);
+  await one.send("Input.insertText", { text: "One list" });
+  await one.saveKey();
+  await one.until(`document.querySelector("#fileName").textContent === "one-list.md"`, "the script takes its title's name");
+  await one.settled();
+  const kept = (name) => one.eval(`new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const s = r.result.transaction("handles").objectStore("handles"), a = s.get("broll:${name}"), b = s.get("brollList:${name}"); b.onsuccess = () => res(JSON.stringify([!!a.result, (b.result ?? "").match(/Changed by two|Shot from two|Another from one/g)?.length ?? 0])); }; })`);
+  check(await kept("one-list.md") === "[true,3]" && await kept("two-lists.md") === "[false,0]", "B-roll, two tabs: a renamed script takes its link and list along", `${await kept("one-list.md")} ${await kept("two-lists.md")}`);
+  // Tab two adds a shot tab one has not seen: Unlink there changes nothing, says so and shows it. The next Unlink goes.
+  await reopenIn(two, "one-list.md");
+  await addShot(two, "Unseen in one");
+  const unlink = async () => { await one.send("Page.bringToFront"); await one.click(`#viewSwitch [data-view="board"]`); await one.click(`#board [data-act="unlink"]`); };
+  await unlink();
+  check(await one.until(`document.querySelector("#banner").textContent.includes("Not saved: the B-roll list was changed in another tab")`, "the line says so"), "B-roll, two tabs: Unlink leaves a list with shots it has not shown", await one.eval(`document.querySelector("#banner").textContent`));
+  check(await one.eval(`document.querySelector("#board").textContent.includes("Unseen in one")`), "B-roll, two tabs: and shows them");
+  if (process.env.SHOTS) await shot(one, "unlink-refused");
+  await unlink();
+  await one.until(`!document.querySelector('#board [data-act="unlink"]')`, "the second Unlink goes");
+  check(await kept("one-list.md") === "[false,0]", "B-roll, two tabs: then the link and the list go together", await kept("one-list.md"));
   await noErrors(one, "B-roll, two tabs (one)");
   await noErrors(two, "B-roll, two tabs (two)");
   await profile.close();
