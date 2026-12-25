@@ -565,7 +565,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     schedule();
   }
   // The open script's file is gone and the person wants its words kept: in the browser under a free name when it was
-  // there, else in a file they pick. The old name is not taken again.
+  // there (a later save may give it its title's name, as for any script), else in a file they pick.
   async function saveCopy() {
     const mine = opened;
     while (script.saving) await idle();

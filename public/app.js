@@ -3187,8 +3187,8 @@ const saving = createSaving({
     held: (name, fn) => copies.saving(name, fn),
     heldFile: (key, fn) => fileHeld(key, fn),
   },
-  // Scripts saved in the browser (step J), named after their title.
-  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(from)), create: (name, text) => createBrowserScript(name, text) } : null,
+  // Scripts saved in the browser (step J), named after their title. A copy of one whose file is gone takes another name.
+  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text) } : null,
   drafts: store,
   // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
   // asked, no other tab counts as closed.
@@ -3750,17 +3750,18 @@ async function renderScriptList() {
       const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${r.name}` });
       x.innerHTML = icon("x");
       x.addEventListener("click", async () => {
-        if (!("confirm" in x.dataset)) { x.dataset.confirm = ""; x.className = "scripts__delete"; x.textContent = "Delete"; x.setAttribute("aria-label", `Delete ${r.name}`); return; }
+        if (!("confirm" in x.dataset)) { x.dataset.confirm = ""; delete x.dataset.refused; x.className = "scripts__delete"; x.textContent = "Delete"; x.setAttribute("aria-label", `Delete ${r.name}`); return; }
         x.disabled = true;
         if (await deleteBrowserScript(r)) return renderScriptList();
         // Said on the button itself; leaving it, or another click, brings back the question.
         delete x.dataset.confirm;
         x.disabled = false;
-        x.textContent = "Open in another tab";
-        x.setAttribute("aria-label", `${r.name} is open in another tab: not deleted`);
+        x.dataset.refused = "";
+        x.textContent = "In use elsewhere";
+        x.setAttribute("aria-label", `${r.name} is in use in another tab: not deleted`);
         x.focus();
       });
-      x.addEventListener("blur", () => { if (x.isConnected && !x.disabled) { x.setAttribute("aria-label", `Delete ${r.name}`); delete x.dataset.confirm; x.className = "icon-btn scripts__remove"; x.innerHTML = icon("x"); } });
+      x.addEventListener("blur", () => { if (x.isConnected && !x.disabled) { x.setAttribute("aria-label", `Delete ${r.name}`); delete x.dataset.confirm; delete x.dataset.refused; x.className = "icon-btn scripts__remove"; x.innerHTML = icon("x"); } });
       li.append(x);
     } else if (r.handle && !r.browser) {
       const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Remove ${r.name} from the list` });

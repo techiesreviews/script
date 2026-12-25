@@ -40,6 +40,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - `public/app.js` - saveError
 - `public/app.js` - needsPermission
 - `public/app.js` - conflict
+- `public/app.js` - gone
 - `public/saving.js` - queue
 - `public/saving.js` - timer
 - `public/saving.js` - opened
@@ -57,11 +58,14 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | not saved | saveError holds a reason |
 | needs permission | needsPermission true: auto-save may not ask |
 | changed on disk | conflict true: auto-save is off until the person chooses |
+| file gone | gone true: the file was renamed or deleted elsewhere; its words are on screen and in the draft |
 
 **Must always hold**
 
 - Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
-- Saves into a script in the browser run one at a time across tabs, under a lock on its name. A file on the computer has no such lock: the check for other words before each write guards it.
+- Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's own id, taken after the browser's question about permission. Other programs know no such lock: the check for other words before each write guards against them.
+- No lock blocks saving for good: a tab that waits 10 seconds for a file on the computer or a B-roll list stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
+- A file that is gone is never made again by itself.
 - Words typed after a save began are still dirty after it ends.
 - While conflict is true nothing overwrites the file without a choice.
 - Words that cannot be written are kept as a draft that is offered again (next section).
@@ -78,13 +82,18 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | dirty | 1.5 seconds pass, the page hides or a script is left | saving | handle set, no conflict, still dirty | `public/saving.js` schedule, flush |
 | saving | another save is asked for | saving with one waiting | same script | `public/saving.js` save |
 | saving | write done | saved | text unchanged meanwhile | `public/saving.js` save |
-| saving | file holds other words | changed on disk | not forced | `public/saving.js` save |
+| saving | file holds other words | changed on disk | not forced; looked at in the same step as the write, for all tabs | `public/saving.js` save; "a file on the computer saved in both at once keeps the first tab's words…" |
 | saved (new Studio script) | first save | saving | the file was never seen and is still missing | `public/saving.js` diskConflict, `public/studio-helper.js` getFile |
 | changed on disk | Save mine, but the file was not read since the refusal | changed on disk | the helper refuses the old version | `public/studio-helper.js` writeHandle |
 | changed on disk | another line shows, or ends | changed on disk | the question or its buttons are on screen | `public/app.js` quietLine, hideBanner, askConflict |
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
+| saving | another tab keeps the file's lock for 10 seconds | not saved | a file on the computer | `public/saving.js` alone; "neither a tab whose write hangs nor one waiting for permission blocks the other for good" |
+| saving | the file is not there | file gone | none | `public/saving.js` failed; "a script whose file is gone keeps its words…" |
+| file gone | Save a copy | saving | a browser script goes into the browser under another name, a file where the person picks | `public/saving.js` saveCopy; "a script whose file is gone keeps its words…" |
+| file gone | the next save finds the file again | saved, or changed on disk | its words are compared first | `public/saving.js` save |
+| file gone | another script opens | file gone | there are unsaved words: the line asks for a copy first | `public/app.js` wordsKept; "a script whose file is gone offers a copy…" |
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
 | no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
@@ -297,6 +306,9 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 **Must always hold**
 
 - A save changes only the shot it is about.
+- Reading the list again, the change and the write are one step for all tabs, under a lock: on the script's key for a list kept in the browser, on the file's id for a list in a file. Pictures are made lighter before the lock.
+- A shot that was changed or removed elsewhere is never written over, nor another shot that has its id by now: nothing is written, the list shows as it is now, and the card or one line says so.
+- A list that another tab replaced, unlinked or saved as a file is not written in the browser again.
 - A late read never replaces the list of a script opened since.
 
 **Moves**
@@ -308,7 +320,11 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 | ready | link another list | loading | none | `public/broll-app.js` setLink |
 | ready | unlink | none | none | `public/broll-app.js` unlinkBroll |
 | ready | shot changed | writing | writes go one at a time in this tab | `public/broll-app.js` brollWrites |
-| writing | browser list written | ready | writes go one at a time in this tab | `public/broll-app.js` changeList |
+| writing | list written | ready | read again and written alone among the tabs | `public/broll-app.js` writeList; "a shot added in one tab stays when the other tab adds or changes one…" |
+| writing | the shot, or its sketch, was changed or removed elsewhere | ready | none; a second press in the card is the person's choice | `public/broll-app.js` checkShots, showElsewhere; "a change never lands on a shot that was changed, removed or replaced…", "a kept sketch leaves the other tab's shots alone…" |
+| writing | the stored link is another list by now | ready | none | `public/broll-app.js` sameList; "a list replaced or unlinked in the other tab is not written again…" |
+| none | first shot, but another tab made a list meanwhile | ready | that list opens and the shot goes into it | `public/broll-app.js` startList; "the first shot in both tabs makes one list…" |
+| ready | script renamed | ready | a list write runs wholly before or after it | `public/app.js` moveKeys; "a rename never crosses a write…" |
 
 ## Scripts saved in the browser
 
@@ -332,7 +348,9 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 
 **Must always hold**
 
-- A clean-up never removes a script another tab has open.
+- A clean-up never removes a script another tab has open. Neither does a delete.
+- A script another tab has open keeps its name.
+- A tab never waits for its own lock on a name: the locks are looked at (`elsewhere`), not asked for.
 - A new or renamed script never lands on a name that is taken.
 
 **Moves**
@@ -340,9 +358,10 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | free | create | in use | name not taken | `public/saving.js` create |
-| in use | title changes | in use | the new name is free | `public/saving.js` rename |
+| in use | title changes | in use | the new name is free and no other tab has the script open; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
-| in use | deleted from the recent list | free | the person confirms; this tab's saves end first | `public/app.js` deleteBrowserScript |
+| closed | deleted from the recent list | free | the person confirms; this tab's saves end first; no other tab has it open or saves into it | `public/app.js` deleteBrowserScript, `public/saving.js` remove; "a script open in another tab, or being saved there, is not deleted" |
+| in use | deleted from the recent list in another tab | in use | the button says "In use elsewhere" | `public/app.js` deleteBrowserScript; "a browser script another tab has open is not deleted…" |
 
 ## Shared script room
 
