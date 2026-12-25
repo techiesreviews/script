@@ -355,7 +355,7 @@ export function createBroll(host) {
       broll.token++;
       show();
     });
-    brollWrites = run.catch(() => {});
+    brollWrites = run.catch(() => {}); // the caller below says it; this only lets the next write go on
     return run.catch((e) => {
       const said = e?.elsewhere ? e : elsewhere(e?.late ? "another tab is still saving this. Try again" : e?.message || "the B-roll list could not be saved");
       showElsewhere(said, said.md == null ? broll.token : token);
