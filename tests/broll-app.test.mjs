@@ -246,7 +246,7 @@ async function brollTabs({ key = "x.md", stored = {}, file = null, wait } = {}) 
     globalThis.window = {};
     let queue = Promise.resolve();
     const t = { host, state, lines, key };
-    const keyed = (fn) => { const run = queue.then(fn); queue = run.catch(() => {}); return run; };
+    const keyed = (fn) => { const run = queue.then(fn); queue = run.catch(() => {}); return run; }; // the queue goes on; the caller gets the error
     const set = (k, v) => land(() => db.set(k, v));
     Object.assign(state, { name: key, inBrowser: true });
     Object.assign(host, {

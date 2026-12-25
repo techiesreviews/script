@@ -783,7 +783,7 @@ export function createBroll(host) {
       return true;
     });
     const run = brollWrites.then(() => (link.handle ? fileHeld(link.handle, make) : make()));
-    brollWrites = run.catch(() => {});
+    brollWrites = run.catch(() => {}); // the queue goes on; `await run` below gives the error
     if (!(await run)) return joinList();
     if (token !== broll.token) throw new Error("The script changed.");
     if (link.handle) delKept();
@@ -817,7 +817,7 @@ export function createBroll(host) {
         if (!failed && !sameList(stored, link)) throw listElsewhere();
         const next = lighterList(text ?? broll.text, lighter);
         await writeHandle(handle, next);
-        await idbPut(linkKey(name), { handle, name: handle.name }).catch(() => {});
+        await idbPut(linkKey(name), { handle, name: handle.name }).catch(() => {}); // the file has the list, and this tab keeps it linked
         return next;
       }));
     });
