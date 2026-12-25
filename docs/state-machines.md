@@ -311,7 +311,12 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 - A save changes only the shot it is about.
 - Reading the list again, the change and the write are one step for all tabs, under a lock: on the script's key for a list kept in the browser, on the file's plain name for a list in a file. Pictures are made lighter before the lock.
 - A shot that was changed or removed elsewhere is never written over, nor another shot that has its id by now: nothing is written, the list shows as it is now, and the card or one line says so. A change of its words looks at its words, a kept sketch at its words and sketch, a removal or an agent's change at its words, place and sketch.
-- A rename, a link and an unlink can't be given up: after 10 seconds of waiting for a lock they are done without it, but only when the link and list they write over are still what they were. A rename then leaves the old name its list. Locks on two lists are always taken in one order.
+- A step that can't get the locks of the lists it is about changes nothing. Locks on two lists are always taken in one order. The link and the list kept with it are written together, or neither is.
+- A script's file and its B-roll list take a new name or key in one step, under the locks of both, in this order: the new name gets a copy of the link and list, the script goes by the new name, the old name lets go. A stop halfway leaves the list under both names, so a script always has its list.
+- A rename waits one second for each lock, else the script keeps its name and its list until the next save. The same when the new name has a list. "Save as" and "Save a copy" wait 10 seconds for each, else they say "Not saved" and the script stays where it was; the picked file then holds a copy of its words.
+- A list of another script is never written over: "Save as" over a file that has one keeps it as a script in the browser (a download where the browser keeps no scripts), and one line says so. A list in a file of its own stays that file.
+- Unlink and Change are one step on the link and the list, only while they are what this tab shows. Else nothing changes, one line says "Not saved", and a list that was changed shows as it is now.
+- The hand-over of old keys never clears a list that changed since it was copied, nor one that a file has another version of: the name keeps it.
 - A list that another tab replaced, unlinked or saved as a file is not written in the browser again.
 - A late read never replaces the list of a script opened since.
 
@@ -321,15 +326,17 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 | --- | --- | --- | --- | --- |
 | none | script opened | loading | none | `public/broll-app.js` loadBroll |
 | loading | read done | ready | same token | `public/broll-app.js` readBroll |
-| ready | link another list | loading | none | `public/broll-app.js` setLink |
-| ready | unlink | none | none | `public/broll-app.js` unlinkBroll |
+| ready | link another list | loading | the stored link and list are what this tab shows | `public/broll-app.js` swapList; "Unlink and Change replace the link and the list in one step…" |
+| ready | unlink | none | the same | `public/broll-app.js` swapList, unlinkBroll; "Unlink works once the changed list shows, and pressed twice it is done once" |
 | ready | shot changed | writing | writes go one at a time in this tab | `public/broll-app.js` brollWrites |
 | writing | list written | ready | read again and written alone among the tabs | `public/broll-app.js` writeList; "a shot added in one tab stays when the other tab adds or changes one…" |
 | writing | the shot was changed or removed elsewhere (what counts: see above) | ready | none; a second press in the card is the person's choice | `public/broll-app.js` checkShots, showElsewhere; "a change never lands on a shot that was changed, removed or replaced…", "a kept sketch leaves the other tab's shots alone…", "a shot moved, or given a sketch, in the other tab is not removed without a word" |
 | writing | the stored link is another list by now | ready | none | `public/broll-app.js` sameList; "a list replaced or unlinked in the other tab is not written again…" |
 | none | first shot, but another tab made a list meanwhile | ready | that list opens and the shot goes into it | `public/broll-app.js` startList; "the first shot in both tabs makes one list…" |
-| ready | script renamed | ready | a list write runs wholly before or after it | `public/app.js` moveKeys; "a rename never crosses a write…" |
-| ready | a rename, link or unlink waited too long for the lock | ready | written only when what it writes over did not change meanwhile | `public/app.js` listAlone; "a step on a B-roll list that waited too long never goes over a list that changed meanwhile" |
+| ready | script renamed | ready | a list write runs wholly before or after it | `public/app.js` moveKeys; "a rename never crosses a write…", "a rename or an unlink that stops at any wait leaves every shot with its script" |
+| ready | a rename, link or unlink waited too long for the lock | ready | nothing changes | `public/app.js` listsHeld; "a rename that can't get the lists' locks in time changes nothing…" |
+| ready | Save as over a file with a list of its own | ready | that list is kept as a script | `public/app.js` moveKeys; "a script saved over a file with a B-roll list of its own keeps that list as a script…" |
+| ready | the script is deleted | none | no new script has the name | `public/app.js` dropKeys; "a deleted script's list goes, but never one of a new script…" |
 
 ## Scripts saved in the browser
 
@@ -364,7 +371,7 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | free | create | in use | name not taken | `public/saving.js` create |
-| in use | title changes | in use | the new name is free and no other tab has the script open; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
+| in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
 | closed | deleted from the recent list | free | the person confirms; this tab's saves end first; no other tab has it open or saves into it | `public/app.js` deleteBrowserScript, `public/saving.js` remove; "a script open in another tab, or being saved there, is not deleted" |
 | in use | deleted from the recent list in another tab | in use | the button says "In use elsewhere" | `public/app.js` deleteBrowserScript; "a browser script another tab has open is not deleted…" |

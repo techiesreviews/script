@@ -7,7 +7,7 @@ import { parsePairKey, sha256hex } from "./agent-link.js";
 
 // Bump with any change to the host createBroll takes or the interface it returns: app.js checks it, so a tab opened
 // before a release that loads this file after it never mixes the two.
-export const SEAM = 7;
+export const SEAM = 8;
 
 /**
  * createBroll(host) → the B-roll part, frozen. `host` is what it may use of the app (app.js brollHost): its state,
@@ -19,7 +19,7 @@ export function createBroll(host) {
     isOpen, isBrollAnswer, byId, wrapOf, baseName, readContent, offsetIn, scriptView, personInput,
     emit, changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
     refreshBar, brollChanged, checkpointBrollMove, queueBrollHistory, schedulePersist, hideBar, closeCard, editorJump, placeOverText, positionSlash, setView, quietLine,
-    getLinkKey, setLinkKey, keyed, listKey, readKept, delKept, idbPut, permitted, writeHandle, scriptKey,
+    getLinkKey, keyed, listKey, readKept, putLists, linkedNames, idbPut, permitted, sameFile, writeHandle, scriptKey,
     linkKey, readLink, listHeld, fileHeld,
   } = host;
   // The list linked to this script (see broll.js). Shots keep the block ids they cover while the file is open.
@@ -332,11 +332,38 @@ export function createBroll(host) {
     try { setLink({ name: file.name, text: await file.text() }); }
     catch { broll.link = { name: file.name }; broll.status = "error"; renderBroll(); }
   });
-  async function setLink(link) {
-    const token = ++broll.token;
-    // Changing the list closes the sketch ask made for the old one.
-    const ask = sketchAsk();
-    if (ask) { closeAsk(ask, ask.status === "answered" ? "undone" : "cancelled"); changed(); }
+  // Link, Change and Unlink: the stored link and the list kept with it change in one step, after this tab's writes made
+  // before it, and only while they are what this tab shows; then `show` runs. Else nothing changes and one line says so.
+  function swapList(link, show) {
+    const token = broll.token, doc = state.doc;
+    const run = brollWrites.then(async () => {
+      await broll.reading?.catch(() => {}); // the read shows its own problem
+      await keptStep(async ({ name, link: stored, text, failed }) => {
+        if (token !== broll.token && state.doc === doc) return; // pressed twice: done already
+        if (token !== broll.token) throw new Error("another script opened first");
+        if (failed && !(await linkedNames()).length) return; // the browser keeps nothing here: the change is this tab's own
+        if (failed) throw failed;
+        const same = stored?.handle ? await sameFile(stored.handle, broll.link?.handle) : !stored || stored.none || (broll.link && sameList(stored, broll.link));
+        if (!same) throw listElsewhere();
+        if (text != null && !stored?.handle && text !== broll.text) throw elsewhere("the B-roll list was changed in another tab", text);
+        await putLists(name, link);
+      });
+      if (token !== broll.token) return;
+      // The sketch ask made for the old list closes.
+      const ask = sketchAsk();
+      if (ask) { closeAsk(ask, ask.status === "answered" ? "undone" : "cancelled"); changed(); }
+      broll.token++;
+      show();
+    });
+    brollWrites = run.catch(() => {});
+    return run.catch((e) => {
+      const said = e?.elsewhere ? e : elsewhere(e?.late ? "another tab is still saving this. Try again" : e?.message || "the B-roll list could not be saved");
+      showElsewhere(said, said.md == null ? broll.token : token);
+    });
+  }
+  const setLink = (link) => swapList(link, () => void showLink(link));
+  async function showLink(link) {
+    const token = broll.token;
     broll.link = link;
     broll.marked = {};
     broll.flags = {};
@@ -344,24 +371,16 @@ export function createBroll(host) {
     broll.saving = {};
     broll.problem = {};
     broll.moved = new Set(); // another list places every shot again: that ends "Moved here"
-    // The link first: a tab with the old list then sees that it was replaced (writeList).
-    setLinkKey(link);
-    delKept();
     await readBroll(token, true);
     if (token === broll.token) { syncFlags(); renderBroll(); }
   }
-  function unlinkBroll() {
-    broll.token++;
-    // The demo links its list by itself, so unlinking it is remembered.
-    setLinkKey(state.name === SAMPLE.name ? { none: true } : null);
-    delKept();
-    const ask = sketchAsk();
-    if (ask) { closeAsk(ask, ask.status === "answered" ? "undone" : "cancelled"); changed(); }
+  // The demo links its list by itself, so unlinking it is remembered.
+  const unlinkBroll = () => swapList(state.name === SAMPLE.name ? { none: true } : null, () => {
     Object.assign(broll, { link: null, status: "none", err: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
     dropGoneSuggestions();
     syncFlags();
     renderBroll();
-  }
+  });
 
   /* ---------- Storyboard: every frame in script order ---------- */
   const FILTERS = [
@@ -668,8 +687,9 @@ export function createBroll(host) {
   // a script in the browser) are kept in this browser per script. Since step K they live in IndexedDB, which has room
   // for pictures (the app's listKey and readKept). They go through the same queue as the B-roll links (keyed), so a
   // rename and a write never cross. Discarding script changes leaves them alone.
-  const getKept = (name = scriptKey()) => keyed(() => readKept(name));
-  const keepList = (text, name) => idbPut(listKey(name), text).catch(() => { throw new Error("This browser could not keep the B-roll list."); });
+  const getKept = () => keyed(() => readKept(scriptKey()));
+  const notKept = () => { throw new Error("This browser could not keep the B-roll list."); };
+  const keepList = (text, name) => idbPut(listKey(name), text).catch(notKept);
   // One step on the list kept in this browser, alone among the tabs: `fn` gets the script's key, its link and list as
   // they are stored now, and `failed` when they could not be read. In the queue of the B-roll keys, so a rename of the
   // script in this tab comes before or after the whole step (the key is read when the step's turn comes).
@@ -782,15 +802,13 @@ export function createBroll(host) {
       if (stored && !stored.none) return false;
       if (link.handle) await writeHandle(link.handle, text);
       else if (failed) throw failed;
-      else await keepList(text, key);
-      await idbPut(linkKey(key), link).catch((e) => { if (!link.handle) throw e; }); // a file is a list also where its link can't be kept
+      await putLists(key, link, link.handle ? null : text).catch(() => { if (!link.handle) notKept(); }); // a file is a list also where its link can't be kept
       return true;
     });
     const run = brollWrites.then(() => (link.handle ? fileHeld(link.handle, make) : make()));
     brollWrites = run.catch(() => {}); // the queue goes on; `await run` below gives the error
     if (!(await run)) return joinList();
     if (token !== broll.token) throw new Error("The script changed.");
-    if (link.handle) delKept();
     // Keep "saving": a Keep that made this list is still writing, and a second click must not add the shot twice.
     Object.assign(broll, { link, flags: {}, lit: null, problem: {} });
     adoptBroll(text);
@@ -821,7 +839,7 @@ export function createBroll(host) {
         if (!failed && !sameList(stored, link)) throw listElsewhere();
         const next = lighterList(text ?? broll.text, lighter);
         await writeHandle(handle, next);
-        await idbPut(linkKey(name), { handle, name: handle.name }).catch(() => {}); // the file has the list, and this tab keeps it linked
+        await putLists(name, { handle, name: handle.name }).catch(() => {}); // the file has the list, and this tab keeps it linked
         return next;
       }));
     });
@@ -832,7 +850,6 @@ export function createBroll(host) {
     broll.link = { handle, name: handle.name };
     if (saved !== broll.text) adoptWritten(saved); // its big pictures were made lighter, or another tab changed it
     broll.err = "";
-    delKept();
     renderBroll();
   }
 

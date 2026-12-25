@@ -708,6 +708,18 @@ test("hand-over: letting go never deletes a draft written under the name since i
   }
 });
 
+test("hand-over: a B-roll list written under the name since it was copied is never cleared, in this try or a later one (TOOLS-656)", async () => {
+  const o = overSetup();
+  oldKeys(o);
+  const letGo = await o.handOver("script.md", ["file:a"]);
+  o.idb.set("brollList:script.md", "# B-roll\n\nA shot from another tab\n");
+  await assert.rejects(letGo());
+  const again = await o.handOver("script.md", ["file:a"]);
+  await again?.();
+  assert.deepEqual([o.idb.get("brollList:script.md"), o.idb.get("brollList:file:a")], ["# B-roll\n\nA shot from another tab\n", "# B-roll\n"]);
+  assert.ok(o.idb.get("broll:script.md"), "with its link");
+});
+
 test("hand-over: undo takes back the draft copy of a try whose ids could not be kept: gone, or the file's older draft again", async () => {
   const o = overSetup();
   oldKeys(o);

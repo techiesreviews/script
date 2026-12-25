@@ -8,7 +8,7 @@ import vm from "node:vm";
 import * as Doc from "../public/doc.js";
 import * as Aside from "../public/aside.js";
 import * as Changes from "../public/changes.js";
-import { alone, createSaving, sameWords, tabLocks } from "../public/saving.js";
+import { createSaving, sameWords } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, helperKeyOf } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -69,7 +69,7 @@ function makeTab(w) {
     openQueue: Promise.resolve(), deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
     openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", openedNow: () => box.opens, selectTitle: nothing, renderSaveState: nothing,
-    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listAlone: async (name, fn) => fn(), brollKey: String, listKey: String, store,
+    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], brollKey: String, listKey: String, store,
     idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
       "loadBroll", "recogniseHelperFiles", "offerAsks", "brollIfAsks", "adoptKept", "dropKept"].map((n) => [n, nothing])),
@@ -921,64 +921,6 @@ test("app: a script whose file is gone offers a copy, and stays open while its w
   await t.open(t.script("b.md"));
   assert.equal(t.text(), "# B\n", "with nothing unsaved it can be left");
   assert.equal(t.state.gone, false);
-});
-
-// Two tabs over one store of B-roll links and lists, with the app's own steps on them and the browser's locks.
-function listTabs(start, wait) {
-  const db = new Map(Object.entries(start)), locks = tabLocks(), world = { db, locks, late: 0, slow: null, running: 0, most: 0 };
-  world.tab = () => {
-    const pause = () => new Promise((r) => setTimeout(r, 1)), get = async (k) => { await pause(); return db.get(k) ?? null; };
-    const box = {
-      brollKey: (n) => `broll:${n}`, listKey: (n) => `brollList:${n}`, keyed: (fn) => fn(), scriptKey: () => "x.md", store: { get: () => null, del() {} }, saving: { drafts: { move() {} } },
-      idbGet: get, idbRead: get, idbPut: async (k, v) => { await pause(); db.set(k, v); }, idbSet: async (k, v) => { await pause(); db.set(k, v); return true; },
-      listHeld: (name, fn) => alone(locks, name, async () => fn(), wait).catch((e) => { if (e.late) world.late++; throw e; }), console,
-    };
-    vm.createContext(box);
-    vm.runInContext(["listAlone", "listsNow", "readKept", "moveKeys", "setLinkKey", "delKept"].map(source).join("\n"), box);
-    return box;
-  };
-  return world;
-}
-const pauseMs = (ms) => new Promise((r) => setTimeout(r, ms));
-
-test("app: a step on a B-roll list runs once, also when it fails (TOOLS-656)", async () => {
-  const w = listTabs({ "brollList:a.md": "list A" }, 1000), t = w.tab();
-  let ran = 0;
-  t.idbSet = async () => { ran++; throw new Error("storage is full"); };
-  await assert.rejects(t.setLinkKey({ name: "l" }, "a.md"), /storage is full/);
-  assert.equal(ran, 1);
-});
-
-test("app: two moves in opposite directions take the lists' locks in one order, so neither waits for the other (TOOLS-656)", async () => {
-  const w = listTabs({ "broll:a.md": { name: "a" }, "brollList:a.md": "list A" }, 100), one = w.tab(), two = w.tab();
-  await Promise.all([one.moveKeys("a.md", "b.md", { clear: true }), two.moveKeys("b.md", "a.md", { clear: true })]);
-  assert.equal(w.late, 0, "no wait ran out");
-  assert.deepEqual(["a.md", "b.md"].map((n) => w.db.get(`brollList:${n}`)).filter(Boolean), ["list A"], "the list is there, once");
-});
-
-test("app: a step on a B-roll list that waited too long never goes over a list that changed meanwhile (TOOLS-656)", async () => {
-  // Another tab holds the lock of `name` for longer than the wait; `meanwhile` is what it wrote by then.
-  const held = async (start, name, meanwhile, step) => {
-    const w = listTabs(start, 40), t = w.tab();
-    w.locks.request(name, () => new Promise(() => {}));
-    const run = step(t);
-    await pauseMs(20);
-    for (const [k, v] of Object.entries(meanwhile)) w.db.set(k, v);
-    await run;
-    return w.db;
-  };
-  const start = { "broll:a.md": { name: "a" }, "brollList:a.md": "list A" }, move = (t) => t.moveKeys("a.md", "b.md", { clear: true });
-  let db = await held(start, "b.md", { "brollList:b.md": "tab B's list" }, move);
-  assert.deepEqual([db.get("brollList:a.md"), db.get("brollList:b.md")], ["list A", "tab B's list"], "a move stops, and both lists stay");
-  db = await held(start, "a.md", { "brollList:a.md": "list A and a shot" }, move);
-  assert.deepEqual([db.get("brollList:a.md"), db.get("brollList:b.md")], ["list A and a shot", "list A and a shot"], "a move takes the newer list along, and the old name keeps it");
-  db = await held(start, "a.md", { "brollList:a.md": "list A and a shot" }, (t) => t.delKept("a.md"));
-  assert.equal(db.get("brollList:a.md"), "list A and a shot", "a list that changed is not deleted");
-  db = await held(start, "a.md", { "broll:a.md": { name: "newer" } }, (t) => t.setLinkKey(null, "a.md"));
-  assert.deepEqual(db.get("broll:a.md"), { name: "newer" });
-  // Nothing changed: the step is done all the same.
-  db = await held(start, "a.md", {}, (t) => t.setLinkKey(null, "a.md"));
-  assert.equal(db.get("broll:a.md"), null);
 });
 
 // A tab as the app has it when the person leaves a script while the agent still works in it: kept aside, for real.

@@ -96,10 +96,15 @@ export function createHandOver({ idb, local, key, browserHas, tabDrafts = async 
     if (!plan.clear) return null;
     // The name lets go: its draft first, then its list and link. A draft written under the name since the copy is
     // never deleted: letting go stops, and the next try hands those words over.
+    const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     const letGo = async () => {
+      // A link or list changed under the name since the copy (another tab still goes by it) is never cleared either.
+      if (!same(await idb.read(key.list(name)), stored) || !same(await idb.read(key.link(name)), link)) throw new Error("The B-roll list changed since it was copied.");
       if (local.read(key.draft(name)) !== draft) throw new Error("The draft changed since it was copied.");
       if (draft != null) remove(key.draft(name));
       for (const t of tabs) if (local.read(t.from) === t.raw) remove(t.from);
+      // A file that has another list than the name (one of them changed since an earlier try): the name keeps its own.
+      if (list != null && places.some((p) => typeof p.list === "string" && p.list !== list)) return;
       if (list != null && older != null) remove(key.list(name));
       if (list != null) await idb.put(key.list(name), null);
       if (link != null) await idb.put(key.link(name), null);
