@@ -62,7 +62,7 @@ function fixture({ blocked = false } = {}) {
     recentScripts: async () => [], copies: { names: () => [], rename: async (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
     LS: "script:", localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
-    askingToOpen: null, together: null, busyChoice: () => "", isDirty: () => false, scriptProblem: () => "", openedNow: () => 0,
+    askingToOpen: null, together: null, busyChoice: () => "", isDirty: () => false, scriptProblem: () => "",
     openProblem: (name) => notices.push(name),
     loadText: (...args) => loaded.push(args), renderTop() {}, renderAll() {}, renderDerived() {}, selectTitle() {},
     moveKeys: async (from, to, place) => place(), LATER_MS: 1, updateRecent: async () => {}, holdOpen() {}, renderSaveState() {}, persistDraft() {},
@@ -71,7 +71,7 @@ function fixture({ blocked = false } = {}) {
   // The browser store as app.js makes it (handle-store.js): the stand-in IndexedDB, and local storage read from the sandbox.
   sandbox.idbLinkedNames = createHandleStore(sandbox).linkedNames;
   const context = vm.createContext(sandbox);
-  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "makeScript", "followTitle", "openBlockers", "replaceScript", "openScript"].map(functionSource).join("\n")}`, context);
+  vm.runInContext(`let brollKeys = Promise.resolve();\n${["keyed", "nameTaken", "newScript", "makeScript", "followTitle", "openBlockers", "replaceScript", "openScript"].map(functionSource).join("\n")}\nvar takeNumber = () => ++askedSeq, isNewest = (mine) => mine === askedSeq, OVERTAKEN = "Another script opened meanwhile. Try again.";`, context);
   return { fail, stored, state, loaded, notices, renamed, created, run: (code) => vm.runInContext(code, context) };
 }
 
@@ -139,9 +139,9 @@ test("New script: storage the browser blocks opens an unsaved script, as without
 
 test("new script from words: a script the person opens during the wait stays open; the new one waits in the recent scripts (TOOLS-548)", async () => {
   const f = fixture();
-  // The person clicks Reopen while the browser copy is being made.
-  f.run(`var opened = 0, remembered = []; openedNow = () => opened; remember = async (handle) => { remembered.push(handle.name); };
-    createBrowserScript = async (name) => { opened++; return { handle: { name }, modified: 1 }; };`);
+  // The person asks for another script (Reopen) while the browser copy is being made.
+  f.run(`var remembered = []; remember = async (handle) => { remembered.push(handle.name); };
+    createBrowserScript = async (name) => { takeNumber(); return { handle: { name }, modified: 1 }; };`);
   const kept = await f.run("openScript({ markdown: '# From the canvas\\n' })");
   assert.deepEqual(f.loaded, [], "nothing replaced the person's script");
   assert.equal(f.run("remembered.join()"), "from-the-canvas.md");
@@ -152,7 +152,7 @@ test("new script from words: a script the person opens during the wait stays ope
   assert.match((await f.run("openScript({ markdown: '# From the canvas\\n' })")).result, /not opened.*couldn't list it\.$/);
   assert.deepEqual(f.loaded, []);
   // Without a browser copy the words would only live in the tab: it is refused instead, and nothing opens.
-  f.run("createBrowserScript = async () => { opened++; throw new Error('no storage'); };");
+  f.run("createBrowserScript = async () => { takeNumber(); throw new Error('no storage'); };");
   const refused = await f.run("openScript({ markdown: '# From the canvas\\n' })");
   assert.match(refused.error, /^Another script opened meanwhile/);
   assert.deepEqual(f.loaded, []);
