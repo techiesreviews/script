@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 // The saving module through its own interface, with a folder in memory, a clock the test moves and local storage in a
 // Map. The browser check `scripts/smoke-saving.mjs` runs the same paths in the real editor.
-const { createSaving, createLeftCopies, tabLocks, writeHandle, fingerprint, AUTOSAVE_MS } = await import("../public/saving.js");
+const { alone, createSaving, createLeftCopies, tabLocks, writeHandle, fingerprint, AUTOSAVE_MS } = await import("../public/saving.js");
 
 function folder() {
   let tick = 1000;
@@ -77,7 +77,7 @@ function setup({ text = "# A\n\nOne.\n", handle = { name: "a.md" } } = {}) {
 
 test("saving: the interface is small, and app.js reaches saving only through it", () => {
   const { saving } = setup();
-  assert.deepEqual(Object.keys(saving).sort(), ["allow", "drafts", "flush", "idle", "open", "queued", "save", "saveAs", "saveLeft", "saveMine", "schedule", "stop"]);
+  assert.deepEqual(Object.keys(saving).sort(), ["allow", "drafts", "flush", "idle", "open", "queued", "save", "saveAs", "saveCopy", "saveLeft", "saveMine", "schedule", "stop"]);
   assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "discarded", "drop", "failed", "get", "keep", "movable", "move", "offer", "ready", "restore", "saved", "set", "step", "stored", "take", "wrote"]);
   assert.equal(AUTOSAVE_MS, 1500);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -1619,4 +1619,214 @@ test("app: Export's Markdown file can't be chosen while a save runs, and says wh
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /id="saveAsAction"[^\n]*Markdown file <span id="saveAsNote">\(\.md\)</);
   assert.match(app, /if \(!b \|\| b\.getAttribute\("aria-disabled"\) === "true"\) return;/, "a click then does nothing but leave the menu open");
+});
+
+/* ---------- TOOLS-656: two tabs never overwrite each other ---------- */
+
+// The browser's locks, one manager for all tabs. `tab()`: a tab's view of them, with `query` as the browser gives it.
+function webLocks() {
+  const queue = tabLocks(), all = [];
+  let tabs = 0;
+  return () => {
+    const clientId = `client-${++tabs}`;
+    return {
+      request(name, options, fn) {
+        if (typeof options === "function") { fn = options; options = {}; }
+        const lock = { name, mode: options.mode ?? "exclusive", clientId, held: false };
+        all.push(lock);
+        return queue.request(name, options, (got) => { lock.held = !!got; return fn(got); }).finally(() => all.splice(all.indexOf(lock), 1));
+      },
+      query: async () => ({ held: all.filter((l) => l.held), pending: all.filter((l) => !l.held) }),
+    };
+  };
+}
+const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
+
+// Tabs with one file on the computer open, each through a handle of its own; the file's id is the same in all of them.
+// `gate`: a tab's write waits for it, after its look at the file.
+function sharedFile(text) {
+  const world = { text, modified: 1, locks: webLocks(), writes: [] };
+  world.tab = ({ wait } = {}) => {
+    const s = setup({ handle: null }), handle = { name: "a.md", path: "disk/a.md" }, locks = world.locks();
+    const t = { s, handle, gate: null, ask: null };
+    Object.assign(s.ports.files, {
+      file: async () => ({ lastModified: world.modified, text: async () => world.text }),
+      write: async (h, words) => { await t.gate; world.writes.push(words); world.text = words; return ++world.modified; },
+      permitted: async () => { await t.ask; return true; },
+      heldFile: (key, fn) => alone(locks, `write-file:${key}`, fn, wait),
+    });
+    t.saving = createSaving({ ...s.ports, keys: { of: () => "file:1", adopt: async () => "file:1", shared: async () => "file:1" } });
+    t.saving.open({ handle, name: "a.md", savedText: world.text, modified: world.modified });
+    s.ed.text = world.text;
+    return t;
+  };
+  return world;
+}
+
+test("saving, two tabs: a file on the computer saved in both at once keeps the first tab's words, and the second is asked (TOOLS-656)", async () => {
+  const world = sharedFile("# A\n"), a = world.tab(), b = world.tab();
+  let landA, landB;
+  a.gate = new Promise((r) => { landA = r; });
+  b.gate = new Promise((r) => { landB = r; });
+  a.s.ed.text = "# A\n\nTab A's words.\n";
+  b.s.ed.text = "# A\n\nTab B's words.\n";
+  a.saving.save();
+  b.saving.save();
+  await ticks();
+  landA();
+  await ticks();
+  landB();
+  await until(() => !a.s.script.saving && !b.s.script.saving);
+  assert.deepEqual([world.text, world.writes.length], ["# A\n\nTab A's words.\n", 1], "tab B looked again after tab A's write");
+  assert.deepEqual([a.s.script.conflict, a.s.script.savedText], [false, world.text]);
+  assert.deepEqual([b.s.script.conflict, b.s.script.savedText, b.s.events.some((e) => e[0] === "conflict")], [true, "# A\n", true]);
+  await b.saving.saveMine();
+  assert.equal(world.text, "# A\n\nTab B's words.\n", "Save mine is the person's choice");
+});
+
+test("saving, two tabs: Save as and the save of a script just left never land between another tab's look at the file and its write (TOOLS-656)", async () => {
+  for (const how of ["saveAs", "saveLeft"]) {
+    const world = sharedFile("# A\n"), a = world.tab(), b = world.tab();
+    let landA;
+    a.gate = new Promise((r) => { landA = r; });
+    a.s.ed.text = "# A\n\nTab A's words.\n";
+    a.saving.save();
+    await ticks();
+    const text = "# A\n\nTab B's words.\n";
+    b.s.ed.text = text;
+    b.s.ports.files.pickSave = async () => b.handle;
+    const run = how === "saveAs" ? b.saving.saveAs() : b.saving.saveLeft({ handle: b.handle, name: "a.md", text, savedText: "# A\n", browser: false });
+    await ticks();
+    assert.deepEqual(world.writes, [], `${how} waits for tab A's save`);
+    landA();
+    await run;
+    await until(() => !a.s.script.saving);
+    if (how === "saveAs") assert.deepEqual([world.writes, world.text], [["# A\n\nTab A's words.\n", text], text], "then replaces the file, as the person chose");
+    else assert.deepEqual([world.text, b.s.store.get("draft:file:1")?.text], ["# A\n\nTab A's words.\n", text], "then finds other words, and keeps its own as a draft");
+  }
+});
+
+test("saving, two tabs: neither a tab whose write hangs nor one waiting for permission blocks the other for good (TOOLS-656)", async () => {
+  const world = sharedFile("# A\n"), a = world.tab(), b = world.tab({ wait: 20 });
+  // Tab A's browser still asks for permission: tab B saves meanwhile.
+  let answer, land;
+  a.ask = new Promise((r) => { answer = r; });
+  a.s.ed.text = "# A\n\nTab A's words.\n";
+  a.saving.save();
+  await ticks();
+  b.s.ed.text = "# A\n\nOne.\n";
+  await b.saving.save();
+  assert.equal(world.text, "# A\n\nOne.\n");
+  answer();
+  await until(() => a.s.script.conflict);
+  // Tab A's write hangs: tab B's save ends as not saved, with its words still there, and works once the file is free.
+  a.gate = new Promise((r) => { land = r; });
+  a.saving.saveMine();
+  await ticks();
+  b.s.ed.text = "# A\n\nTwo.\n";
+  await b.saving.save();
+  assert.deepEqual([b.s.script.saving, b.s.script.saveError, world.text], [false, "Another tab is still saving this. Try again.", "# A\n\nOne.\n"]);
+  land();
+  await until(() => !a.s.script.saving);
+  await b.saving.save();
+  assert.deepEqual([b.s.script.conflict, b.s.script.saveError], [true, ""], "it now sees tab A's words and asks");
+});
+
+test("alone: the step runs once, also where the lock can't be asked for, and never after it gave up waiting", async () => {
+  let ran = 0;
+  assert.equal(await alone({ request: async () => { throw new Error("no locks here"); } }, "x", async () => { ran++; return "done"; }), "done");
+  await assert.rejects(alone(tabLocks(), "x", async () => { ran++; throw new Error("the write failed"); }), /the write failed/);
+  assert.equal(ran, 2);
+  const locks = tabLocks();
+  let free;
+  locks.request("x", () => new Promise((r) => { free = r; }));
+  await assert.rejects(alone(locks, "x", async () => { ran++; }, 5), /Another tab is still saving/);
+  free();
+  await ticks(3);
+  assert.equal(ran, 2, "a lock that comes too late runs nothing");
+  assert.equal(await alone(locks, "x", async () => "free again"), "free again");
+});
+
+// Tabs with one scripts folder in the browser and the browser's own locks.
+async function lockedTabs(files) {
+  const { dir } = await tabs(files), locks = webLocks();
+  const store = { get: () => null, set() {} };
+  return { dir, tab: (own = locks()) => createLeftCopies({ store, dir: async () => dir, locks: own }) };
+}
+
+test("saving, two tabs: a script keeps its name while another tab has it open, and its own hold and save never stop it (TOOLS-656)", async () => {
+  const files = new Map([["old.md", { text: "# New\n", lastModified: 1 }]]);
+  const { tab } = await lockedTabs(files), a = tab(), b = tab();
+  const handle = { name: "old.md", async move(to) { files.set(to, files.get("old.md")); files.delete("old.md"); handle.name = to; } };
+  a.open("old.md");
+  b.open("old.md");
+  await ticks(3);
+  // As app.js does it: the rename comes inside the save's own hold.
+  assert.equal(await a.saving("old.md", () => a.rename(handle, "new.md")), false, "tab B saves into it by its old name");
+  assert.deepEqual([...files.keys()], ["old.md"]);
+  await b.open(null);
+  assert.equal(await a.saving("old.md", () => a.rename(handle, "new.md")), true);
+  assert.deepEqual([...files.keys()], ["new.md"]);
+});
+
+test("saving, two tabs: a script open in another tab, or being saved there, is not deleted (TOOLS-656)", async () => {
+  const files = new Map([["x.md", { text: "# X\n", lastModified: 1 }]]);
+  const { tab, dir } = await lockedTabs(files), a = tab(), b = tab();
+  b.open("x.md");
+  await ticks(3);
+  assert.deepEqual([await a.elsewhere("x.md"), await b.elsewhere("x.md")], [true, false], "a tab's own hold is not another tab's");
+  assert.equal(await a.remove("x.md"), false);
+  let end;
+  await b.open(null);
+  const saved = b.saving("x.md", () => new Promise((r) => { end = r; }));
+  await ticks(3);
+  assert.equal(await a.remove("x.md"), false);
+  end();
+  await saved;
+  assert.equal(files.has("x.md"), true);
+  assert.deepEqual([await a.elsewhere("x.md"), await a.remove("x.md"), files.has("x.md")], [false, true, false]);
+  assert.equal(await a.remove("x.md"), true, "gone already is gone");
+  // Without Web Locks a tab knows of no other one, as before; where the locks can't be looked at, one may have it.
+  assert.equal(await createLeftCopies({ store: {}, dir: async () => dir }).elsewhere("x.md"), false);
+  assert.equal(await tab({ ...tabLocks(), query: async () => { throw new Error("no"); } }).elsewhere("x.md"), true);
+});
+
+test("saving, two tabs: a script whose file is gone keeps its words, is never made again by itself, and is saved as a copy when asked (TOOLS-656)", async () => {
+  const files = new Map([["x.md", { text: "# X\n", lastModified: 1 }]]), events = [], made = [];
+  const s = setup({ handle: null });
+  // The same ports as the app's: the browser's folder, where another tab renamed or deleted the script.
+  s.ports.files.file = async (h) => { if (!files.has(h.name)) throw notFound(); return { lastModified: 1, text: async () => files.get(h.name).text }; };
+  s.ports.files.write = async (h, text) => { if (!files.has(h.name)) throw notFound(); files.set(h.name, { text, lastModified: 2 }); return 2; };
+  s.ports.browser = { name: async (from) => { assert.equal(from, "x.md"); return "x-2.md"; }, create: async (name, text) => { made.push(name); files.set(name, { text, lastModified: 3 }); return { handle: { name }, modified: 3 }; } };
+  s.ports.on.gone = () => events.push("gone");
+  const saving = createSaving(s.ports);
+  saving.open({ handle: { name: "x.md" }, name: "x.md", browser: true, savedText: "# X\n", modified: 1 });
+  s.ed.text = "# X\n\nTyped after the delete.\n";
+  files.delete("x.md");
+  await saving.save({ auto: true });
+  await saving.save({ auto: true });
+  assert.deepEqual([s.script.gone, s.script.saveError, events], [true, "x.md is gone: it was renamed or deleted elsewhere.", ["gone"]], "offered once");
+  assert.deepEqual([[...files.keys()], s.ed.text], [[], "# X\n\nTyped after the delete.\n"], "not made again");
+  await Promise.all([saving.saveCopy(), saving.saveCopy()]);
+  assert.deepEqual([made, files.get("x-2.md").text], [["x-2.md"], s.ed.text], "one copy, under a free name");
+  assert.deepEqual([s.script.name, s.script.gone, s.script.inBrowser, s.script.savedText], ["x-2.md", false, true, s.ed.text]);
+  assert.ok(s.events.some((e) => e[0] === "renamed" && e[1] === "x.md" && e[2] === "x-2.md"), "its B-roll and draft go along");
+  // A file on the computer: the person picks where the copy goes. One that comes back is saved into as before.
+  const d = setup();
+  d.ports.on.gone = () => d.events.push("gone");
+  const kept = d.files.disk.get("a.md");
+  d.ports.files.file = async (h) => { if (!d.files.disk.has(h.name)) throw notFound(); const f = d.files.disk.get(h.name); return { lastModified: 1, text: async () => f.text }; };
+  d.files.disk.delete("a.md");
+  d.ed.text = "# A\n\nMore.\n";
+  await d.saving.save();
+  assert.equal(d.script.gone, true);
+  d.files.disk.set("a.md", kept);
+  await d.saving.save();
+  assert.deepEqual([d.script.gone, d.files.disk.get("a.md").text], [false, d.ed.text]);
+  d.files.disk.delete("a.md");
+  d.ed.text += "Again.\n";
+  await d.saving.save();
+  d.ports.files.pickSave = async () => ({ name: "copy.md" });
+  await d.saving.saveCopy();
+  assert.deepEqual([d.files.disk.get("copy.md").text, d.files.disk.has("a.md"), d.script.gone], [d.ed.text, false, false]);
 });

@@ -158,18 +158,42 @@ test("optional history failure never blocks an explicit browser-script deletion"
   f.context.browserScripts = async () => [old];
   f.context.keptFor = async () => kept;
   f.context.saving = { idle: async () => {} };
-  f.context.scriptsDir = async () => ({ removeEntry: async () => { deleted = true; } });
+  f.context.copies = { elsewhere: async () => false, remove: async () => { deleted = true; return true; } };
   f.context.nameShared = async () => false;
   f.context.dropKeys = () => { keysDropped = true; };
   f.context.entry = old;
   f.run(`const deleting = [];\n${functionSource("deleteBrowserScript")}`);
   f.fail.read = "recent";
-  await f.run("deleteBrowserScript(entry)");
+  assert.equal(await f.run("deleteBrowserScript(entry)"), true);
   assert.equal(kept.gone, true);
   assert.deepEqual(f.dropped, [old.name]);
   assert.equal(deleted, true);
   assert.equal(keysDropped, true);
   assert.equal(f.run("deleting.length"), 0);
+});
+
+test("a browser script another tab has open is not deleted, and nothing of it goes (TOOLS-656)", async () => {
+  const old = { ...row("browser.md"), browser: true };
+  // Open there already, or opened there while the delete waited for this tab's own saves.
+  for (const copies of [{ elsewhere: async () => true, remove: async () => assert.fail("not tried") }, { elsewhere: async () => false, remove: async () => false }]) {
+    const f = fixture([["recent", [{ name: old.name, at: 1, browser: true }]]]);
+    const kept = { handle: old.handle, browser: true, writes: Promise.resolve() };
+    f.asides.push(kept);
+    f.context.browserScripts = async () => [old];
+    f.context.keptFor = async () => kept;
+    f.context.dropKept = () => f.asides.splice(0);
+    f.context.renderKept = () => {};
+    f.context.saving = { idle: async () => {} };
+    f.context.scriptsDir = async () => ({ removeEntry: async () => assert.fail("deleted") });
+    f.context.nameShared = async () => false;
+    f.context.dropKeys = () => assert.fail("its keys went");
+    f.context.copies = copies;
+    f.context.entry = old;
+    f.run(`const deleting = [];\n${functionSource("deleteBrowserScript")}`);
+    assert.equal(await f.run("deleteBrowserScript(entry)"), false);
+    assert.deepEqual([f.asides[0], !!kept.gone, f.run("deleting.length")], [kept, false, 0]);
+    assert.deepEqual(await f.names(), ["browser.md"]);
+  }
 });
 
 test("optional history failure never blocks cleanup of the browser copy after Save as", async () => {

@@ -7,7 +7,7 @@ import { parsePairKey, sha256hex } from "./agent-link.js";
 
 // Bump with any change to the host createBroll takes or the interface it returns: app.js checks it, so a tab opened
 // before a release that loads this file after it never mixes the two.
-export const SEAM = 6;
+export const SEAM = 7;
 
 /**
  * createBroll(host) → the B-roll part, frozen. `host` is what it may use of the app (app.js brollHost): its state,
@@ -18,8 +18,9 @@ export function createBroll(host) {
     state, ui, scriptEl, $, $$, h, icon, esc, me, reduced, FILE_TYPES, SAMPLE, SAMPLE_BROLL, canPick, agent,
     isOpen, isBrollAnswer, byId, wrapOf, baseName, readContent, offsetIn, scriptView, personInput,
     emit, changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
-    refreshBar, brollChanged, checkpointBrollMove, queueBrollHistory, schedulePersist, hideBar, closeCard, editorJump, placeOverText, positionSlash, setView,
+    refreshBar, brollChanged, checkpointBrollMove, queueBrollHistory, schedulePersist, hideBar, closeCard, editorJump, placeOverText, positionSlash, setView, quietLine,
     getLinkKey, setLinkKey, keyed, listKey, readKept, delKept, idbPut, permitted, writeHandle, scriptKey,
+    linkKey, readLink, listHeld, fileHeld,
   } = host;
   // The list linked to this script (see broll.js). Shots keep the block ids they cover while the file is open.
   const broll = {
@@ -336,7 +337,6 @@ export function createBroll(host) {
     // Changing the list closes the sketch ask made for the old one.
     const ask = sketchAsk();
     if (ask) { closeAsk(ask, ask.status === "answered" ? "undone" : "cancelled"); changed(); }
-    delKept();
     broll.link = link;
     broll.marked = {};
     broll.flags = {};
@@ -344,7 +344,9 @@ export function createBroll(host) {
     broll.saving = {};
     broll.problem = {};
     broll.moved = new Set(); // another list places every shot again: that ends "Moved here"
+    // The link first: a tab with the old list then sees that it was replaced (writeList).
     setLinkKey(link);
+    delKept();
     await readBroll(token, true);
     if (token === broll.token) { syncFlags(); renderBroll(); }
   }
@@ -537,6 +539,7 @@ export function createBroll(host) {
       }
       return "changed";
     }
+    if (!shotById(id)) return "changed"; // removed in another tab meanwhile
     if (ask.answer?.done?.[id] !== "kept" || broll.sketches[id] !== pic) return "waits";
     broll.marked[id] = { prev, pic, askId: ask.id };
     renderBroll();
@@ -557,7 +560,7 @@ export function createBroll(host) {
     delete broll.problem[id];
     renderBroll();
     try {
-      await changeList((md) => (m.prev ? Broll.setSketch(md, id, m.prev) : Broll.removeSketch(md, id)));
+      await changeList((md) => (m.prev ? Broll.setSketch(md, id, m.prev) : Broll.removeSketch(md, id)), { shots: [id], sketch: true, pics: [m.prev] });
       if (token !== broll.token) return;
       delete broll.marked[id];
       const ask = state.asks.find((a) => a.id === m.askId);
@@ -613,7 +616,9 @@ export function createBroll(host) {
       changed();
     } catch (e) {
       if (token !== broll.token) return "failed";
-      broll.problem[id] = e?.message || "Could not save the sketch.";
+      showElsewhere(e, token);
+      if (e?.elsewhere && !shotById(id)) dropSketchOf(id);
+      else broll.problem[id] = e?.message || "Could not save the sketch.";
       delete broll.saving[id];
       renderBroll();
       return "failed";
@@ -622,47 +627,41 @@ export function createBroll(host) {
     renderBroll();
     return "kept";
   }
-  // `token`: the list's token as the Keep was made. The write waits its turn in the queue, and making pictures lighter
-  // takes a while: if the person opened another script or list meanwhile, it stops before it reads or writes anything
-  // of theirs. Where the list lives (its link, the script's name) is read when its turn comes, so a "Save as…" or a
-  // rename of the same list before it is followed; a "Save as…" that lands while it makes pictures lighter stops it
-  // ("Not saved", Keep again), a rename then is followed (its name is read at the write).
+  // A sketch the agent was asked for, or one waiting for Keep or Undo, goes with its shot.
+  function dropSketchOf(id) {
+    const ask = sketchAsk();
+    if (!ask?.shots?.some((s) => s.id === id) || ask.answer?.done?.[id]) return;
+    ask.answer ??= { kind: "sketches", sketches: {}, done: {} };
+    delete ask.answer.sketches[id];
+    ask.answer.done[id] = "undone";
+    settleSketches(ask);
+    changed();
+  }
+  // `token`: the list's token as the Keep was made.
   async function writeSketch(id, svg, token = broll.token) {
-    const link = broll.link;
-    const still = () => { if (token !== broll.token || broll.link !== link) throw new Error("The B-roll list changed."); };
-    if (!link || token !== broll.token) throw new Error("The B-roll list changed.");
-    if (link.handle) {
-      if (!(await permitted(link.handle, true))) throw new Error(`No permission to write ${link.handle.name}.`);
-      const now = await (await link.handle.getFile()).text();
-      const next = await lighterList(Broll.setSketch(now, id, svg));
-      still();
-      await writeHandle(link.handle, next);
-      if (token !== broll.token) return;
-      broll.text = next;
-      broll.sketches = Broll.parseBroll(next).sketches; // other pictures may have been made lighter
-    } else {
-      // The demo list and lists without a file handle are kept in this browser (see keepList).
-      const next = await lighterList(Broll.setSketch(broll.text, id, svg));
-      still();
-      await keepList(next, scriptKey()); // the token says it is still open, so its key now is its own
-      if (token !== broll.token) return;
-      broll.text = next;
-      broll.sketches = Broll.parseBroll(next).sketches;
-    }
+    const next = await writeList((md) => Broll.setSketch(md, id, svg), { token, shots: [id], sketch: true, pics: [svg] });
+    if (token !== broll.token) return;
+    const { shots, sketches } = Broll.parseBroll(next);
+    if (shots.length !== broll.shots.length || shots.some((s, i) => s.id !== broll.shots[i].id || !sameShot(s, broll.shots[i]))) adoptWritten(next); // another tab's shots came along
+    else Object.assign(broll, { text: next, sketches }); // other pictures may have been made lighter
   }
   // Every save of a B-roll list shrinks its big pictures (step K4, Lex 2026-10-29): a list made elsewhere, or pictures
   // kept before step K3, get the same treatment as pictures from an agent (cut to the frame, at most 640 × 345, WebP,
   // about 60 KB). Small pictures and line drawings stay as they are; a picture that can't be read stays too.
-  async function lighterList(markdown) {
-    let md = markdown;
-    for (const { id, data } of Broll.bigPictures(md)) {
+  // Making them lighter takes a while, so it is done before the write takes its lock: `md` and `pics` (what the change
+  // brings) give the pictures to look at; the lighter ones then go into the list as it is by then.
+  async function lighterPictures(md, pics = []) {
+    const lighter = new Map();
+    const big = pics.filter((p) => Broll.isImage(p) && p.length > Broll.PICTURE_BUDGET);
+    for (const data of new Set([...Broll.bigPictures(md).map((p) => p.data), ...big])) {
       try {
         const pic = await shrinkPicture(await (await fetch(data)).blob());
-        if (Broll.worthLighter(data, pic.data)) md = Broll.setSketch(md, id, pic.data); // else as the editor made it: left alone
+        if (Broll.worthLighter(data, pic.data)) lighter.set(data, pic.data); // else as the editor made it: left alone
       } catch { /* a picture that can't be read stays as it is */ }
     }
-    return md;
+    return lighter;
   }
+  const lighterList = (md, lighter) => Broll.bigPictures(md).reduce((out, { id, data }) => (lighter.has(data) ? Broll.setSketch(out, id, lighter.get(data)) : out), md);
 
   /* ---------- Add, change and remove a shot (step C3): the shot card ---------- */
   // Lists without a file (the demo, a list opened without a handle, a new list whose picker was cancelled, the list of
@@ -670,43 +669,94 @@ export function createBroll(host) {
   // for pictures (the app's listKey and readKept). They go through the same queue as the B-roll links (keyed), so a
   // rename and a write never cross. Discarding script changes leaves them alone.
   const getKept = (name = scriptKey()) => keyed(() => readKept(name));
-  async function keepList(text, name = scriptKey()) {
-    try { await keyed(() => idbPut(listKey(name), text)); }
-    catch { throw new Error("This browser could not keep the B-roll list."); }
+  const keepList = (text, name) => idbPut(listKey(name), text).catch(() => { throw new Error("This browser could not keep the B-roll list."); });
+  // One step on the list kept in this browser, alone among the tabs: `fn` gets the script's key, its link and list as
+  // they are stored now, and `failed` when they could not be read. In the queue of the B-roll keys, so a rename of the
+  // script in this tab comes before or after the whole step (the key is read when the step's turn comes).
+  const keptStep = (fn) => keyed(() => {
+    const name = scriptKey();
+    return listHeld(name, async () => {
+      let link = null, text = null, failed = null;
+      try { link = (await readLink(name)) ?? null; text = await readKept(name, true); } catch { failed = new Error("This browser could not read the B-roll list."); }
+      return fn({ name, link, text, failed });
+    });
+  });
+  // Whether the stored link is still the list this tab shows (the demo links its own by itself).
+  const sameList = (stored, link) => (stored ? !stored.none && !stored.handle && stored.name === link.name && stored.text === link.text : !!link.demo);
+  // Another tab or program was there first: nothing was written. `md`: the list as it is now.
+  const elsewhere = (what, md = null) => Object.assign(new Error(`Not saved: ${what}`), { elsewhere: true, md });
+  const listElsewhere = () => elsewhere("this script's B-roll list was replaced or unlinked in another tab. Open the script again to see it");
+  // A shot as it shows here, to see whether the list still has that one: an id alone may be another shot's by now.
+  const sameShot = (a, b) => a.kind === b.kind && a.what === b.what && (a.how || "") === (b.how || "");
+  const asShown = (id) => ({ id, ...shotById(id), pic: broll.sketches[id] || "" });
+  function checkShots(md, shots, { sketch, goneOk }) {
+    if (!shots.length) return;
+    const now = Broll.parseBroll(md);
+    for (const was of shots) {
+      const s = now.shots.find((x) => x.id === was.id);
+      if (!s) { if (goneOk) continue; throw elsewhere(`${was.id} was removed elsewhere`, md); }
+      if (!sameShot(s, was) || (sketch && (now.sketches[was.id] || "") !== was.pic)) throw elsewhere(`${was.id} was changed elsewhere`, md);
+    }
   }
-  // One write to the list at a time (the same queue as the sketch Keep): read the newest text, change it, write it.
-  function changeList(mutate) {
-    const token = broll.token;
-    const run = brollWrites.then(async () => {
-      // Where the list lives is read when its turn comes (a "Save as…" of the same list before it is followed).
-      const link = broll.link;
-      if (!link || token !== broll.token) throw new Error("The B-roll list changed.");
-      if (link.handle) {
-        if (!(await permitted(link.handle, true))) throw new Error(`No permission to write ${link.handle.name}.`);
-        const now = await (await link.handle.getFile()).text();
-        const next = await lighterList(mutate(now));
-        if (token !== broll.token || broll.link !== link) throw new Error("The B-roll list changed.");
-        if (next !== now) await writeHandle(link.handle, next);
-        return next;
-      }
-      const next = await lighterList(mutate(broll.text));
-      // Checked again after making pictures lighter (it takes a while): the token says this list is still open (and
-      // still kept in the browser), so the open script's key now is its own (a rename queued its move before this write).
-      if (token !== broll.token || broll.link !== link) throw new Error("The B-roll list changed.");
-      await keepList(next, scriptKey());
+  // Every change of the list: one at a time in this tab (brollWrites), and alone among the tabs from reading the list
+  // again to the end of its write, so what another tab added stays. `mutate` runs once, on the list as it is then.
+  // - shots: the shots it is about (ids, or asShown from before): the list must still have them as they were here;
+  //   sketch: their sketch too; goneOk: one that is gone is fine. - pics: pictures the change brings.
+  // `token`: the list's token as the change was made. If the person opened another script or list meanwhile, it stops
+  // before it writes anything of theirs. Where the list lives is read when its turn comes: a "Save as…" or a rename of
+  // the same list before it is followed.
+  async function writeList(mutate, { token, shots = [], sketch = false, goneOk = false, pics = [] }) {
+    const link = broll.link, were = shots.map((s) => (typeof s === "string" ? asShown(s) : s));
+    const still = () => { if (!link || token !== broll.token || broll.link !== link) throw new Error("The B-roll list changed."); };
+    still();
+    // Before the lock: the browser's question and the pictures may take long.
+    if (link.handle && !(await permitted(link.handle, true))) throw new Error(`No permission to write ${link.handle.name}.`);
+    const lighter = await lighterPictures(broll.text, pics);
+    const changedList = (now) => {
+      still();
+      checkShots(now, were, { sketch, goneOk });
+      return lighterList(mutate(now), lighter);
+    };
+    if (link.handle) return fileHeld(link.handle, async () => {
+      const now = await (await link.handle.getFile()).text(), next = changedList(now);
+      if (next !== now) await writeHandle(link.handle, next);
       return next;
     });
+    return keptStep(async ({ name, link: stored, text, failed }) => {
+      still();
+      if (failed) throw failed;
+      if (!sameList(stored, link)) throw listElsewhere();
+      const next = changedList(text ?? broll.text); // none kept yet: the demo's list, or one opened without a handle
+      if (next !== text) await keepList(next, name);
+      return next;
+    });
+  }
+  function adoptWritten(md) {
+    broll.flags = brollFlags() || {};
+    adoptBroll(md);
+    syncFlags();
+  }
+  // Another tab was there first: the list shows as it is now, and one line says what was not saved (`card`: the shot
+  // card says it itself).
+  function showElsewhere(e, token, card = false) {
+    if (!e?.elsewhere || token !== broll.token) return;
+    if (e.md != null) adoptWritten(e.md);
+    if (!card) quietLine(e.message, ["Storyboard", () => setView("board")]);
+  }
+  function changeList(mutate, { card = false, ...about } = {}) {
+    const token = broll.token;
+    const run = brollWrites.then(() => writeList(mutate, { token, ...about }));
     brollWrites = run.catch(() => {});
     return run.then((next) => {
-      if (token !== broll.token) return next;
-      broll.flags = brollFlags() || {};
-      adoptBroll(next);
-      syncFlags();
+      if (token === broll.token) adoptWritten(next);
       return next;
-    });
+    }, (e) => { showElsewhere(e, token, card); throw e; });
   }
   // The first Add without a list makes one: a file next to the script where the browser can, else kept here.
+  // One that another tab made for this script meanwhile is opened instead, never written over.
   async function startList() {
+    const there = await getLinkKey();
+    if (there && !there.none) return joinList();
     const text = Broll.newList(Doc.titleOf(state.doc) || baseName());
     const name = `${baseName()}-broll.md`;
     const token = ++broll.token;
@@ -720,20 +770,30 @@ export function createBroll(host) {
         try { handle = await pick(state.handle ? { startIn: state.handle } : {}); }
         catch (e) { if (e?.name === "TypeError") handle = await pick({}); else throw e; }
       } catch (e) { if (e?.name !== "AbortError") throw e; }
-      if (handle) {
-        const run = brollWrites.then(() => writeHandle(handle, text));
-        brollWrites = run.catch(() => {});
-        await run;
-        link = { handle, name: handle.name };
-      }
+      if (handle) link = { handle, name: handle.name };
     }
+    link ??= { name, draft: true };
+    const make = () => keptStep(async ({ name: key, link: stored, failed }) => {
+      if (token !== broll.token) throw new Error("The script changed.");
+      if (stored && !stored.none) return false;
+      if (link.handle) await writeHandle(link.handle, text);
+      else if (failed) throw failed;
+      else await keepList(text, key);
+      await idbPut(linkKey(key), link).catch((e) => { if (!link.handle) throw e; }); // a file is a list also where its link can't be kept
+      return true;
+    });
+    const run = brollWrites.then(() => (link.handle ? fileHeld(link.handle, make) : make()));
+    brollWrites = run.catch(() => {});
+    if (!(await run)) return joinList();
     if (token !== broll.token) throw new Error("The script changed.");
-    if (!link) { link = { name, draft: true }; await keepList(text); }
-    else delKept();
+    if (link.handle) delKept();
     // Keep "saving": a Keep that made this list is still writing, and a second click must not add the shot twice.
     Object.assign(broll, { link, flags: {}, lit: null, problem: {} });
-    setLinkKey(link);
     adoptBroll(text);
+  }
+  async function joinList() {
+    await loadBroll();
+    if (broll.status !== "ok") throw new Error("The B-roll list can't be read.");
   }
   // "Not saved to a file · Save as…": the kept list becomes a file and the linked list.
   async function saveListAs() {
@@ -745,23 +805,29 @@ export function createBroll(host) {
       try { handle = await pick(state.handle ? { startIn: state.handle } : {}); }
       catch (e) { if (e?.name === "TypeError") handle = await pick({}); else throw e; }
     } catch { return; }
-    // This list's text when the write's turn comes (the token says it is still this list); nothing is written if
-    // another list or script opened since.
+    // This list as it is kept when the write's turn comes, with what other tabs added (the token says it is still this
+    // list); nothing is written if another list or script opened since. A list this browser can't read any more is
+    // saved as it shows here.
     const run = brollWrites.then(async () => {
-      if (token !== broll.token) throw new Error("The B-roll list changed.");
-      const text = await lighterList(broll.text);
-      if (token !== broll.token) throw new Error("The B-roll list changed.");
-      await writeHandle(handle, text);
-      return text;
+      const link = broll.link, still = () => { if (token !== broll.token) throw new Error("The B-roll list changed."); };
+      still();
+      const lighter = await lighterPictures(broll.text);
+      return fileHeld(handle, () => keptStep(async ({ name, link: stored, text, failed }) => {
+        still();
+        if (!failed && !sameList(stored, link)) throw listElsewhere();
+        const next = lighterList(text ?? broll.text, lighter);
+        await writeHandle(handle, next);
+        await idbPut(linkKey(name), { handle, name: handle.name }).catch(() => {});
+        return next;
+      }));
     });
     brollWrites = run.catch(() => {});
     let saved;
     try { saved = await run; } catch (e) { if (token === broll.token) { broll.err = e?.message || "Could not save the list."; renderBoard(); } return; }
     if (token !== broll.token) return;
     broll.link = { handle, name: handle.name };
-    if (saved !== broll.text) adoptBroll(saved); // its big pictures were made lighter
+    if (saved !== broll.text) adoptWritten(saved); // its big pictures were made lighter, or another tab changed it
     broll.err = "";
-    setLinkKey(broll.link);
     delKept();
     renderBroll();
   }
@@ -792,7 +858,7 @@ export function createBroll(host) {
     hideBar();
     const s = o.mode === "edit" ? shotById(o.id) : null;
     if (o.mode === "edit" && !s) return;
-    Object.assign(sc, { mode: o.mode, id: s?.id ?? null, sel: o.sel ?? null, anchor: o.anchor, kind: s?.kind || "broll", busy: false });
+    Object.assign(sc, { mode: o.mode, id: s?.id ?? null, sel: o.sel ?? null, anchor: o.anchor, kind: s?.kind || "broll", busy: false, was: s && asShown(s.id) });
     $("#scTitle").textContent = s ? `${s.id} · ${KIND_NAME[s.kind]}` : "Add B-roll";
     $("#scWhat").value = s?.what || "";
     $("#scHow").value = s?.how || "";
@@ -816,6 +882,10 @@ export function createBroll(host) {
     const p = $("#scProblem");
     p.hidden = false;
     p.title = e?.message || "Could not save the B-roll list.";
+    // Changed elsewhere: the frame shows it as it is now, the card keeps the person's words, and a second press is their choice.
+    const again = e?.elsewhere && e.md != null && sc.mode === "edit" && shotById(sc.id);
+    p.textContent = e?.elsewhere ? `${e.message}${again ? ". Press again to go on" : ""}` : "Not saved";
+    if (again) sc.was = asShown(sc.id);
     renderShotCard();
   }
   $("#scKind").addEventListener("click", (e) => {
@@ -838,7 +908,7 @@ export function createBroll(host) {
     if (!what) return $("#scWhat").focus();
     // A screen recording's card hides How: its cell in the file stays as it is.
     const how = sc.kind === "screen" ? undefined : $("#scHow").value.replace(/\s+/g, " ").trim().slice(0, 120);
-    const { kind, mode, id } = sc;
+    const { kind, mode, id, was } = sc;
     sc.busy = true;
     $("#scProblem").hidden = true;
     renderShotCard();
@@ -851,9 +921,9 @@ export function createBroll(host) {
         await changeList((md) => {
           const now = Broll.parseBroll(md);
           return Broll.addShot(md, { id: Broll.nextShotId(now.shots, kind, now.sketches), kind, what, over, how });
-        });
+        }, { card: true });
       } else {
-        await changeList((md) => Broll.updateShot(md, id, { kind, what, how }));
+        await changeList((md) => Broll.updateShot(md, id, { kind, what, how }), { shots: [was], card: true });
       }
       sc.busy = false;
       closeShotCard(true);
@@ -865,16 +935,8 @@ export function createBroll(host) {
     sc.busy = true;
     renderShotCard();
     try {
-      await changeList((md) => Broll.removeShot(md, id));
-      // A sketch the agent was asked for, or one waiting for Keep or Undo, goes with the shot.
-      const ask = sketchAsk();
-      if (ask?.shots?.some((s) => s.id === id) && !ask.answer?.done?.[id]) {
-        ask.answer ??= { kind: "sketches", sketches: {}, done: {} };
-        delete ask.answer.sketches[id];
-        ask.answer.done[id] = "undone";
-        settleSketches(ask);
-        changed();
-      }
+      await changeList((md) => Broll.removeShot(md, id), { shots: [{ ...sc.was, pic: broll.sketches[id] || "" }], sketch: true, goneOk: true, card: true });
+      dropSketchOf(id);
       delete broll.problem[id];
       if (broll.lit === id) broll.lit = null;
       sc.busy = false;
@@ -1062,12 +1124,13 @@ export function createBroll(host) {
           keep = Broll.matchOver(spoken, quote).join() === ids.join() ? quote : Broll.overFor(state.doc, Broll.wholeParas(state.doc, ids));
           words = Broll.coverText(state.doc, ids);
           return Broll.updateShot(md, id, { over: keep });
-        });
+        }, { shots: [id] });
         if (redo) over = keep; else before = keep; // the quote the list has now, for the step after this one
         if (token !== broll.token) return false;
         land(ids, redo ? false : checked);
         return true;
       } catch (err) {
+        if (err?.elsewhere) invalid = true; // another shot, or none, has this id now
         if (!invalid && token === broll.token && shotById(id)) {
           openShotCard({ mode: "edit", id, anchor: shotFrameAnchor(id) });
           failShotCard(err);
@@ -1099,7 +1162,7 @@ export function createBroll(host) {
         over = Broll.overFor(state.doc, Broll.wholeParas(state.doc, destination));
         words = Broll.coverText(state.doc, destination);
         return Broll.updateShot(md, id, { over });
-      });
+      }, { shots: [id] });
       if (over == null) return void cancel(); // nothing moved: nothing to undo
       land(destination, false);
     });
@@ -1107,7 +1170,7 @@ export function createBroll(host) {
     catch (err) {
       cancel();
       // "Not saved" in the card, where its other changes show it; the shot stays where it was.
-      if (token !== broll.token || !shotById(id)) return;
+      if (err?.elsewhere || token !== broll.token || !shotById(id)) return; // a change made elsewhere is said already
       openShotCard({ mode: "edit", id, anchor: shotFrameAnchor(id) });
       return failShotCard(err);
     }
@@ -1500,8 +1563,15 @@ export function createBroll(host) {
       // One queued write: every change in order, each add with the next free id at that moment. Only a change that
       // really applied counts as kept; one whose shot is gone becomes undone.
       const changes = items.flatMap((x) => Broll.changesToKeep(x.ask.answer, [x.n]));
-      let report = null;
-      await changeList((md) => { report = Broll.applyBrollChangesReport(md, changes); return report.markdown; });
+      const about = [...new Set(changes.filter((c) => c.op !== "add").map((c) => c.id))];
+      let report = null, gone = [];
+      await changeList((md) => {
+        const now = Broll.parseBroll(md).shots;
+        gone = about.filter((id) => !now.some((s) => s.id === id));
+        report = Broll.applyBrollChangesReport(md, changes);
+        return report.markdown;
+      }, { shots: about, goneOk: true, pics: changes.map((c) => c.sketch) });
+      if (gone.length) quietLine(`Not saved: ${gone.join(", ")} ${gone.length > 1 ? "were" : "was"} removed elsewhere`, ["Storyboard", () => setView("board")]);
       items.forEach((x, i) => { x.c.state = report?.applied[i] ? "kept" : "undone"; });
       for (const ask of new Set(items.map((x) => x.ask))) settleSuggestions(ask);
       changed();
