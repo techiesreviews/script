@@ -3441,7 +3441,7 @@ async function reopen() {
   // The file was moved or deleted: stop offering it. One that is only slow to answer stays on offer.
   if (await inTime(handle.getFile()).then(() => true, (e) => e.late)) return;
   $("#emptyReopen").hidden = true;
-  forget(handle).catch(() => {});
+  forget(handle).catch(() => {}); // safe to drop: the list is optional
 }
 
 /* ---------- Recent scripts: the switcher under the file name ---------- */
