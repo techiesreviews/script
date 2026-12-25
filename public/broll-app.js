@@ -24,7 +24,7 @@ export function createBroll(host) {
   } = host;
   // The list linked to this script (see broll.js). Shots keep the block ids they cover while the file is open.
   const broll = {
-    token: 0, link: null, status: "none", err: "", text: "",
+    token: 0, link: null, status: "none", err: "", said: "", text: "",
     shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {},
     marked: {}, // step K2: pictures put in at once, per shot { prev, pic, askId }, with Undo until the list changes
     moved: new Set(), // TOOLS-470: shots a cross-paragraph edit moved, "Moved here" until the next change that moves shots
@@ -58,7 +58,7 @@ export function createBroll(host) {
     broll.token++;
     endDrag();
     closeShotCard();
-    Object.assign(broll, { link: null, status: "none", err: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
+    Object.assign(broll, { link: null, status: "none", err: "", said: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
     renderBroll();
   }
   async function loadBroll() {
@@ -129,7 +129,7 @@ export function createBroll(host) {
       else if (now.over !== s.over) Object.assign(s, { over: now.over, blockIds: now.blockIds, sig: now.sig });
     }
     for (const s of shots) s.check = !!broll.flags[s.id];
-    Object.assign(broll, { text, shots, sketches, status: "ok", err: "", shown: broll.token });
+    Object.assign(broll, { text, shots, sketches, status: "ok", err: "", said: "", shown: broll.token });
     if (broll.lit && !shotById(broll.lit)) broll.lit = null;
     dropGoneSuggestions();
     renderBroll();
@@ -376,7 +376,7 @@ export function createBroll(host) {
   }
   // The demo links its list by itself, so unlinking it is remembered.
   const unlinkBroll = () => swapList(state.name === SAMPLE.name ? { none: true } : null, () => {
-    Object.assign(broll, { link: null, status: "none", err: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
+    Object.assign(broll, { link: null, status: "none", err: "", said: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
     dropGoneSuggestions();
     syncFlags();
     renderBroll();
@@ -441,7 +441,7 @@ export function createBroll(host) {
         + (found.length ? `<ol class="board__grid">${found.map((s) => boardFrame(s, false)).join("")}</ol>` : "")
         + (lost.length ? `<h2 class="board__lost">Not found in the script</h2><ol class="board__grid" data-missing>${lost.map((s) => boardFrame(s, true)).join("")}</ol>` : "");
     }
-    el.innerHTML = `<div class="board__bar">${boardHead()}</div>${body}`;
+    el.innerHTML = `<div class="board__bar">${boardHead()}${broll.said ? `<p class="board__problem" role="alert">${esc(broll.said)}</p>` : ""}</div>${body}`;
     refocus(el, key);
   }
   $("#board").addEventListener("click", (e) => {
@@ -761,11 +761,14 @@ export function createBroll(host) {
     syncFlags();
   }
   // Another tab was there first: the list shows as it is now, and one line says what was not saved (`card`: the shot
-  // card says it itself).
+  // card says it itself). In the Storyboard the line shows there: the app's own line is in the Script view.
   function showElsewhere(e, token, card = false) {
     if (!e?.elsewhere || token !== broll.token) return;
     if (e.md != null) adoptWritten(e.md);
-    if (!card) quietLine(e.message, ["Storyboard", () => setView("board")]);
+    if (card) return;
+    if (ui.view !== "board") return quietLine(e.message, ["Storyboard", () => setView("board")]);
+    broll.said = e.message;
+    renderBoard();
   }
   function changeList(mutate, { card = false, ...about } = {}) {
     const token = broll.token;
@@ -1851,7 +1854,7 @@ export function createBroll(host) {
       broll.flags = b.flags && typeof b.flags === "object" ? { ...b.flags } : {};
       adoptBroll(b.text);
     } else {
-      Object.assign(broll, { link: null, status: "none", err: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, marked: {} });
+      Object.assign(broll, { link: null, status: "none", err: "", said: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, marked: {} });
       renderBroll();
     }
   }
