@@ -34,7 +34,7 @@ export function writtenStore(storage, prefix = "") {
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
  * `loadScript(text, { handle, fresh, newest, … })` opens it, and gives false when it did not: `newest()` says whether it is
- * still the video picked last.
+ * still the video picked last; `byItself`: it opens as the page connects, nobody picked it.
  * `mayLeave(title)`: whether the script open now may make way for the video `title` (its words are safe).
  * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
  * the app gives local storage, so it outlives a reload.
@@ -149,7 +149,7 @@ export function createStudioHelper({
     return Date.now();
   }
 
-  async function loadVideo(videoId, videoMeta = null, { createIfMissing = false } = {}) {
+  async function loadVideo(videoId, videoMeta = null, { createIfMissing = false, byItself = false } = {}) {
     const meta = videoMeta || videoById(videoId) || { id: videoId, title: videoId };
     const load = ++loads;
     let res = null;
@@ -168,12 +168,12 @@ export function createStudioHelper({
       const title = meta.title || meta.name || videoId;
       const initial = `# ${title}\n\n`;
       const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none", absent: true });
-      if ((await loadScript(initial, { handle, name: handle.name, modified: 0, fresh: true, video: meta, newest })) === false) return { action: "skip", reason: "not-opened", videoId };
+      if ((await loadScript(initial, { handle, name: handle.name, modified: 0, fresh: true, video: meta, newest, byItself })) === false) return { action: "skip", reason: "not-opened", videoId };
       activeVideoId = videoId;
       return { action: "created", videoId };
     }
     const handle = makeHandle(videoId, { title: meta.title || meta.name || videoId, role: "script", name: "script.md", version: versionIn(res) });
-    if ((await loadScript(res.text, { handle, name: handle.name, modified: Date.now(), fresh: false, video: meta, newest })) === false) return { action: "skip", reason: "not-opened", videoId };
+    if ((await loadScript(res.text, { handle, name: handle.name, modified: Date.now(), fresh: false, video: meta, newest, byItself })) === false) return { action: "skip", reason: "not-opened", videoId };
     activeVideoId = videoId;
     return { action: "loaded", videoId };
   }
@@ -194,7 +194,7 @@ export function createStudioHelper({
       return { action: "skip", reason: "editor-busy" };
     }
     if (isActivelyTyping()) return { action: "skip", reason: "typing" };
-    return loadVideo(targetId, videoById(targetId), { createIfMissing: false });
+    return loadVideo(targetId, videoById(targetId), { createIfMissing: false, byItself: true });
   }
 
   async function onVideoSelect(detail = {}) {

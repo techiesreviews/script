@@ -833,7 +833,7 @@ let askingToOpen = null;
 // Counts the scripts opened in this tab (loadText), so a wait can tell whether another script opened meanwhile.
 let opens = 0;
 // Counts the scripts asked for, so the demo or a new script that is ready late never replaces one asked for since.
-let asked = 0;
+let askedSeq = 0;
 let making = 0; // the number of the new script being made now, else 0
 let lastTypedAt = 0;
 const openedNow = () => opens;
@@ -2660,7 +2660,7 @@ async function wordsKept(next) {
 // Another script takes the open one's place, checked right here: nothing can be typed between the check and the change.
 // False: the open one stays (wordsKept says why), or another script was asked for since this one (`mine`).
 async function replaceScript(next, text, how, mine) {
-  if (mine !== asked || !(await wordsKept(next)) || mine !== asked) return false;
+  if (mine !== askedSeq || !(await wordsKept(next)) || mine !== askedSeq) return false;
   loadText(text, how);
   return true;
 }
@@ -3031,9 +3031,10 @@ async function openFile() {
 // open_script opens it too, opens once, from memory; a script being deleted does not open.
 let openQueue = Promise.resolve();
 const deleting = [];
-// `starter`: the words a Studio video without a script opens with; `newest`: whether this is still the video picked last.
-function openHandle(handle, { starter = null, newest = () => true } = {}) {
-  asked++;
+// `starter`: the words a Studio video without a script opens with; `newest`: whether this is still the video picked last;
+// `byItself`: nobody asked for it (the Studio's video as the page connects), so it cancels nothing the person asked for.
+function openHandle(handle, { starter = null, newest = () => true, byItself = false } = {}) {
+  if (!byItself) askedSeq++;
   const was = state.handle;
   const run = openQueue.then(() => openOne(handle, was, starter, newest));
   openQueue = run.catch(() => {});
@@ -3158,7 +3159,7 @@ $("#fileInput").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   e.target.value = "";
   if (!file) return;
-  const mine = ++asked;
+  const mine = ++askedSeq;
   try {
     const text = await file.text();
     await replaceScript(file.name, text, { name: file.name, modified: file.lastModified }, mine);
@@ -3178,7 +3179,7 @@ const studioHelper = createStudioHelper({
   isActivelyTyping: () => Date.now() - lastTypedAt < 2000,
   mayLeave: (title) => wordsKept(title),
   // Opened like any other script, so one kept aside for the agent is the copy that opens (SCRIPT-EDITOR-8).
-  loadScript: (text, { handle, fresh, newest }) => openHandle(handle, { starter: fresh ? text : null, newest }),
+  loadScript: (text, { handle, fresh, newest, byItself }) => openHandle(handle, { starter: fresh ? text : null, newest, byItself }),
   showSwitchBanner: (video, proceed) => {
     const title = video?.title || video?.name || video?.id || "selected video";
     showBanner(`Unsaved edits in ${state.name}`, [[`Open ${title}`, () => { hideBanner(); proceed(); }], ["Stay here", hideBanner]]);
@@ -3375,18 +3376,18 @@ async function saveToFolder() {
 }
 
 async function openSample() {
-  const mine = ++asked;
+  const mine = ++askedSeq;
   try {
     const res = await fetch(SAMPLE.url, { cache: "no-store" });
     if (!res.ok) throw new Error(res.statusText);
     await replaceScript("the demo script", await res.text(), { name: SAMPLE.name }, mine);
-  } catch { if (mine === asked) openProblem("the demo script"); }
+  } catch { if (mine === askedSeq) openProblem("the demo script"); }
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
   if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) return selectTitle();
-  if (making && making === asked) return; // a double click: that script is being made
-  const mine = making = ++asked;
+  if (making && making === askedSeq) return; // a double click: that script is being made
+  const mine = making = ++askedSeq;
   try { await makeScript(mine); } finally { if (making === mine) making = 0; }
 }
 async function makeScript(mine) {
@@ -4650,7 +4651,7 @@ async function openScript(args, by) {
     }
     if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
     if (!safe) return { error: notKept() };
-    asked++;
+    askedSeq++;
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});

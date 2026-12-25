@@ -184,7 +184,7 @@ Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers ne
 
 - `public/app.js` - openQueue
 - `public/app.js` - opens
-- `public/app.js` - asked, making
+- `public/app.js` - askedSeq, making
 - `public/app.js` - deleting
 
 **States**
@@ -201,6 +201,7 @@ Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers ne
 - Files open one after the other, in the order asked for; of several Studio picks the newest opens.
 - A script being deleted never opens.
 - The demo, New script and a file from the file field open only when nothing else was asked for since. A new script that is no longer wanted takes its empty file away again.
+- A Studio video that opens by itself as the page connects counts as asked for by nobody.
 - New script makes one script at a time: a second click while it is made does nothing.
 - A Studio video opens through the same queue as every other script, so a script has one copy in the page.
 
@@ -211,7 +212,7 @@ Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers ne
 | idle | file, recent script or agent asks | opening | none | `public/app.js` openHandle |
 | opening | file read | open | not deleted meanwhile | `public/app.js` openOne |
 | opening | file cannot be read | idle | quiet line | `public/app.js` openOne |
-| idle or open | demo script read | open | nothing else was asked for since | `public/app.js` openSample, replaceScript; "a demo that arrives late…", "a demo asked for after a slow file still opens…" |
+| idle or open | demo script read | open | nothing else was asked for since | `public/app.js` openSample, replaceScript; "a demo that arrives late…", "a demo asked for after a slow file still opens…", "a video the Studio opens by itself…" |
 | idle or open | New script | open | no new script is being made; nothing else was asked for since; a name another tab just took: the next free one | `public/app.js` newScript, makeScript; "a double click on New script…", "New script takes the next free name…", "a script opened while the browser makes the file…" |
 | idle or open | Studio video read | opening | newest Studio pick only, looked at again right before it opens | `public/studio-helper.js` loadVideo, `public/app.js` openHandle; "of two quick Studio picks only the last one opens…" |
 
