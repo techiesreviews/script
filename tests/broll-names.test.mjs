@@ -58,13 +58,13 @@ function fixture({ blocked = false } = {}) {
   };
   const sandbox = {
     indexedDB, Doc, state, browserSaving: true,
-    recentScripts: async () => [], copies: { names: () => [], rename: (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
-    LS: "script:", localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {} } }, wordsKept: async () => true,
+    recentScripts: async () => [], copies: { names: () => [], rename: async (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
+    LS: "script:", localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
     askingToOpen: null, together: null, busyChoice: () => "", isDirty: () => false, scriptProblem: () => "", openedNow: () => 0,
     openProblem: (name) => notices.push(name),
     loadText: (...args) => loaded.push(args), renderTop() {}, renderAll() {}, renderDerived() {}, selectTitle() {},
-    moveKeys: async () => {}, updateRecent: async () => {}, holdOpen() {}, renderSaveState() {}, persistDraft() {},
+    moveKeys: async (from, to, place) => place(), LATER_MS: 1, updateRecent: async () => {}, holdOpen() {}, renderSaveState() {}, persistDraft() {},
   };
   if (blocked) Object.defineProperty(sandbox, "localStorage", { get() { throw new Error("storage blocked"); } });
   // The browser store as app.js makes it (handle-store.js): the stand-in IndexedDB, and local storage read from the sandbox.

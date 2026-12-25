@@ -61,7 +61,7 @@ function setup({ text = "# A\n\nOne.\n", handle = { name: "a.md" } } = {}) {
       conflict: (at) => events.push(["conflict", at]),
       written: async (h) => events.push(["written", h.name]),
       done: (moved) => events.push(["done", !!moved]),
-      renamed: (from, to, o) => events.push(["renamed", from, to, o]),
+      renamed: async (from, to, { place, ...o }) => { events.push(["renamed", from, to, o]); return place(); },
       placed: (h, o) => events.push(["placed", h.name, o]),
       left: (w) => events.push(["left", w.handle.name, w.text]),
     },
@@ -261,7 +261,7 @@ test("saving: Save as of a browser script takes a crashed tab's draft along to t
   s.ports.tab = "me";
   s.ports.gone = async (tab) => tab === "crashed";
   s.ports.keys = { of: (h, name) => (h?.path ? "file:b" : name), adopt: async () => "file:b" };
-  s.ports.on.renamed = (from, to, o) => s.saving.drafts.move(from, to, o); // as app.js moveKeys does
+  s.ports.on.renamed = async (from, to, { clear, place }) => { place(); s.saving.drafts.move(from, to, { clear }); return true; }; // as app.js does
   s.saving = createSaving(s.ports);
   const words = (text) => ({ text, at: 1, asks: [] });
   s.store.set("tabDraft:crashed:a.md", words("crashed"));
@@ -1323,7 +1323,7 @@ async function sharedScript(name, text) {
       drafts: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v), del: (k) => store.delete(k) },
       clock: { now: () => tick, later: () => 0, cancel() {} },
       on: {
-        status() {}, done() {}, renamed() {}, written: (h) => t.written?.(h),
+        status() {}, done() {}, renamed: async (from, to, { place }) => place(), written: (h) => t.written?.(h),
         conflict: (at) => events.push(["conflict", at]),
         // As app.js does: the script lets go of its browser copy's name, then the cleanup looks at the copy.
         placed(h, o) { const freed = copies.open(null); if (o.was) t.moved = freed.then(() => copies.afterMove(o.was.name, o.words)); },
@@ -1906,4 +1906,28 @@ test("saving, two tabs: a script whose file is gone keeps its words, is never ma
   d.ports.files.pickSave = async () => ({ name: "copy.md" });
   await d.saving.saveCopy();
   assert.deepEqual([d.files.disk.get("copy.md").text, d.files.disk.has("a.md"), d.script.gone], [d.ed.text, false, false]);
+});
+
+test("saving: when a script's B-roll list can't go along, Save as and the first save change nothing but the copy they made (TOOLS-656)", async () => {
+  const s = setup({ text: "# A\n", handle: { name: "a.md" } }), late = async () => { throw new Error("Another tab is still saving this. Try again."); };
+  s.script.inBrowser = true;
+  s.store.set("draft:a.md", { text: "x", at: 1, asks: [] });
+  s.files.port.pickSave = async () => ({ name: "picked.md" });
+  s.ports.on.renamed = late;
+  await s.saving.saveAs();
+  assert.deepEqual([s.script.name, s.script.handle.name, s.script.inBrowser, s.script.saveError, s.script.saving], ["a.md", "a.md", true, "Another tab is still saving this. Try again.", false]);
+  assert.ok(s.store.has("draft:a.md"), "its draft stays");
+  assert.ok(!s.events.some((e) => e[0] === "placed"), "and so does its copy in the browser");
+  assert.equal(s.files.disk.get("picked.md").text, "# A\n");
+  // Another script opened while the list moved: the open one keeps its own record.
+  s.ports.on.renamed = async (from, to, { place }) => { s.open({ name: "a.md" }, "# Other\n"); return place(); };
+  await s.saving.saveAs();
+  assert.deepEqual([s.script.name, s.script.savedText], ["a.md", "# Other\n"]);
+  // The first save into the browser takes the script it made away again.
+  const f = setup({ handle: null }), gone = [];
+  f.open(null, "# From title\n");
+  f.ports.on.renamed = late;
+  f.ports.browser.discard = async (name, text) => gone.push([name, text]);
+  await f.saving.save();
+  assert.deepEqual([f.script.name, f.script.handle, f.script.saveError, gone], ["demo.md", null, "Another tab is still saving this. Try again.", [["from-title.md", "# From title\n"]]]);
 });

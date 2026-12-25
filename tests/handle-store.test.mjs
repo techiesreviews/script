@@ -96,6 +96,16 @@ test("handle store: put keeps the value, and a failed write is an error", async 
   }
 });
 
+test("handle store: putAll writes every pair, and a failed write is an error (TOOLS-656)", async () => {
+  const b = fakeBrowser(), store = createHandleStore(b.env);
+  await store.putAll([["broll:a.md", { name: "a" }], ["brollList:a.md", null]]);
+  assert.deepEqual([...b.stored], [["broll:a.md", { name: "a" }], ["brollList:a.md", null]]);
+  for (const outcome of ["error", "abort", "throw"]) {
+    b.fail.write = outcome;
+    await assert.rejects(store.putAll([["broll:a.md", null], ["brollList:a.md", null]]), outcome);
+  }
+});
+
 test("handle store: set gives true when kept and false when the write fails", async () => {
   const b = fakeBrowser(), store = createHandleStore(b.env);
   assert.equal(await store.set("recent", []), true);
@@ -148,14 +158,14 @@ test("handle store: linkedNames refuses when the read fails, unless the browser 
   assert.deepEqual(await store.linkedNames(), [], "blocked storage reserves no names");
 });
 
-// app.js takes its six names from one line; a swap there (say read for get) would turn a failed read into "nothing stored".
+// app.js takes its seven names from one line; a swap there (say read for get) would turn a failed read into "nothing stored".
 test("handle store: app.js gives each of its storage names the matching call", () => {
   const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const line = source.split("\n").filter((l) => l.includes("= createHandleStore("));
   assert.equal(line.length, 1, "app.js makes the store once");
-  const calls = { get: "get", read: "read", put: "put", fill: "fill", set: "set", linkedNames: "linkedNames" };
+  const calls = { get: "get", read: "read", put: "put", putAll: "putAll", fill: "fill", set: "set", linkedNames: "linkedNames" };
   const context = vm.createContext({ createHandleStore: () => calls });
   vm.runInContext(`${line[0].replace(/^\s*const /, "var ")}`, context);
-  const names = { idbGet: "get", idbRead: "read", idbPut: "put", idbFill: "fill", idbSet: "set", idbLinkedNames: "linkedNames" };
+  const names = { idbGet: "get", idbRead: "read", idbPut: "put", idbPutAll: "putAll", idbFill: "fill", idbSet: "set", idbLinkedNames: "linkedNames" };
   for (const [name, call] of Object.entries(names)) assert.equal(context[name], call, name);
 });

@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
+import vm from "node:vm";
 import * as D from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { isHelperHandle } from "../public/studio-helper.js";
-import { alone, tabLocks } from "../public/saving.js";
+import { alone, createLeftCopies, tabLocks } from "../public/saving.js";
 
 // TOOLS-306: the B-roll part of the editor is one module (public/broll-app.js) that the app loads the first time a
 // script needs it (a linked list, B-roll asks, the Storyboard, an agent's B-roll call). The page's first load carries
@@ -94,8 +95,8 @@ function stage({ guest = false } = {}) {
     hideBar: note("hideBar"), closeCard: note("closeCard"), editorJump: note("editorJump"), placeOverText: note("placeOverText"),
     positionSlash: note("positionSlash"), setView: note("setView"), scriptView: () => ({ top: 0, bottom: 800 }), personInput: note("personInput"),
     readContent: () => "", offsetIn: () => 0, agentBy: () => ({ id: "agent:test", name: "Test" }), agent: { token: "t", ws: null },
-    getLinkKey: async () => null, setLinkKey: async () => {}, keyed: (fn) => fn(), listKey: (n) => `brollList:${n}`,
-    readKept: async () => null, delKept: async () => {}, idbPut: async () => {}, permitted: async () => true, writeHandle: async () => {},
+    getLinkKey: async () => null, linkedNames: async () => [], sameFile: async (a, b) => a === b, keyed: (fn) => fn(), listKey: (n) => `brollList:${n}`,
+    readKept: async () => null, putLists: async () => {}, idbPut: async () => {}, permitted: async () => true, writeHandle: async () => {},
     scriptKey: () => "demo.md", quietLine: note("quietLine"),
     linkKey: (n) => `broll:${n}`, readLink: async () => null, listHeld: (name, fn) => fn(), fileHeld: (handle, fn) => fn(),
     canPick: false,
@@ -233,35 +234,58 @@ test("app: a video's script has its cues recognised on opening, and its list onc
 
 /* ---------- TOOLS-656: two tabs with one B-roll list ---------- */
 
+// The app's own steps on a script's B-roll link and list, read from app.js ("" for a name it does not have).
+function appSource(name) {
+  const app = read("app.js"), fn = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(app)?.index;
+  if (fn !== undefined) return app.slice(fn, app.indexOf("\n}", fn) + 2);
+  return new RegExp(`^const ${name} = .*;`, "m").exec(app)?.[0].replace("const", "var") ?? "";
+}
+const LIST_STEPS = ["keyed", "brollKey", "listKey", "readLink", "readKept", "getLinkKey", "listsHeld", "LATER_MS", "putLists", "moveKeys", "followTitle", "dropKeys"].map(appSource).join("\n");
+
 // Tabs of one browser: one store for the links and the lists kept in it, one lock manager, and files both can write.
 // Each tab is a real B-roll part whose shot card is worked as a person does. `slow`: what the next write waits for.
 async function brollTabs({ key = "x.md", stored = {}, file = null, wait } = {}) {
   const { createBroll } = await import("../public/broll-app.js");
-  const db = new Map(Object.entries(stored)), locks = tabLocks(), world = { db, file, slow: null, writes: 0, locks };
+  // `at`: runs at every wait of a step on the store or the folder, with its number.
+  const db = new Map(Object.entries(stored)), files = new Map([[key, "# X\n"]]), locks = tabLocks(), world = { db, file, files, slow: null, writes: 0, locks, wait, steps: 0, at: null, taken: null };
   const land = async (put) => { const w = world.slow; world.slow = null; await w; world.writes++; put(); };
+  const step = () => world.at?.(++world.steps);
+  const missing = () => Object.assign(new Error("not there"), { name: "NotFoundError" });
+  const handleOf = (name) => ({ name, async move(to) { await step(); files.set(to, files.get(this.name)); files.delete(this.name); this.name = to; await step(); }, getFile: async () => ({ lastModified: 1, text: async () => files.get(name) }) });
+  const dir = async () => ({ async getFileHandle(name, { create } = {}) { if (!files.has(name)) { if (!create) throw missing(); files.set(name, ""); } return handleOf(name); }, async removeEntry(name) { if (!files.delete(name)) throw missing(); } });
+  // The shots a person can still reach: in a list its link leads to, or in a script of its own.
+  world.reach = () => [...[...db].filter(([k, v]) => k.startsWith("brollList:") && v && db.get(k.replace("brollList:", "broll:"))).map(([, v]) => v), ...files.values()].join("\n");
   world.list = () => world.file ?? db.get(`brollList:${key}`);
   world.ids = () => B.parseBroll(world.list()).shots.map((s) => s.id);
-  world.tab = async () => {
+  world.tab = async (name = key) => {
     const { host, state } = stage(), page = new Map(), lines = [];
     globalThis.window = {};
-    let queue = Promise.resolve();
-    const t = { host, state, lines, key };
-    const keyed = (fn) => { const run = queue.then(fn); queue = run.catch(() => {}); return run; }; // the queue goes on; the caller gets the error
-    const set = (k, v) => land(() => db.set(k, v));
-    Object.assign(state, { name: key, inBrowser: true });
+    const t = { host, state, lines };
+    const get = async (k) => { await step(); return db.get(k) ?? null; }, putAll = async (pairs) => { await step(); await land(() => { for (const [k, v] of pairs) db.set(k, v); }); await step(); };
+    const set = (k, v) => putAll([[k, v]]);
+    const handle = handleOf(name), copies = createLeftCopies({ store: { get: () => null, set() {} }, dir, locks, write: async (h, text) => { files.set(h.name, text); return 1; } });
+    Object.assign(state, { name, inBrowser: true, handle });
+    const app = t.app = vm.createContext({
+      state, Doc: D, store: { get: () => null, del() {} }, brollKeys: Promise.resolve(), scriptKey: () => state.name, browserSaving: true, copies, console,
+      idbGet: get, idbRead: get, idbPut: set, idbPutAll: putAll, idbSet: async (k, v) => { await set(k, v); return true; },
+      idbLinkedNames: async () => { await step(); return [...db].filter(([k, v]) => /^broll(List)?:/.test(k) && v != null).map(([k]) => k.replace(/^broll(List)?:/, "")); },
+      listHeld: (n, fn, ms) => alone(locks, `broll:${n}`, fn, world.wait ?? ms), browserHas: async (n) => files.has(n), sameFile: async (a, b) => a === b,
+      nameTaken: async () => { const names = await app.idbLinkedNames(); return world.taken ?? ((n) => files.has(n) || names.includes(n)); },
+      createBrowserScript: async (n, text) => copies.create(n, text), saving: { drafts: { ready: async () => () => {}, move() {}, drop() {} } },
+      holdOpen: () => copies.open([state.name]), renderTop() {}, updateRecent: async () => {}, quietLine: (text) => lines.push(text), setView() {}, openHandle() {},
+    });
+    vm.runInContext(LIST_STEPS, app);
+    // The title changes and a save follows it, as the app does after each save.
+    t.title = async (title) => { state.doc = D.parse(`# ${title}\n\nWords.\n`); await app.followTitle(handle).catch(() => {}); }; // a rename that fails: the save goes on
     Object.assign(host, {
       $: (sel) => {
         if (!page.has(sel)) { const el = stubEl(), on = {}; page.set(sel, Object.assign(el, { on, addEventListener: (type, fn) => { on[type] = fn; } })); }
         return page.get(sel);
       },
-      scriptKey: () => t.key, keyed, quietLine: (text) => lines.push(text),
-      getLinkKey: () => keyed(async () => db.get(`broll:${t.key}`) ?? null), setLinkKey: (v) => keyed(() => set(`broll:${t.key}`, v)),
-      delKept: () => keyed(() => set(`brollList:${t.key}`, null)), idbPut: set,
-      readKept: async (name) => db.get(`brollList:${name}`) ?? null, readLink: async (name) => db.get(`broll:${name}`),
-      listHeld: (name, fn) => alone(locks, `broll:${name}`, fn, wait), fileHeld: (handle, fn) => alone(locks, handle.name, fn, wait),
+      ...Object.fromEntries(["scriptKey", "keyed", "getLinkKey", "putLists", "idbPut", "readKept", "readLink", "listHeld", "sameFile", "quietLine"].map((k) => [k, app[k]])),
+      linkedNames: app.idbLinkedNames, fileHeld: (h, fn) => alone(locks, h.name, fn, wait),
       writeHandle: (handle, text) => land(() => { world.file = text; }),
     });
-    t.rename = (to) => { const from = t.key; keyed(async () => { for (const k of ["broll:", "brollList:"]) { await set(k + to, db.get(k + from)); await set(k + from, null); } }); t.key = to; };
     const el = host.$;
     const done = async () => { for (let i = 0; i < 400 && !el("#shotCard").hidden && el("#scSave").disabled; i++) await new Promise((r) => setTimeout(r, 0)); };
     t.api = createBroll(host);
@@ -277,6 +301,7 @@ async function brollTabs({ key = "x.md", stored = {}, file = null, wait } = {}) 
       state.asks.push(ask);
       return ask;
     };
+    t.board = (act) => el("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act } } : null) } });
     t.keep = async (id) => { el("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "keep", b: id } } : null) } }); for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0)); };
     return t;
   };
@@ -429,7 +454,7 @@ test("a copy of a script whose file is gone takes the whole B-roll list along, a
   const world = await brollTabs({ stored: { ...KEPT, "brollList:x.md": big } }), t = await world.tab();
   assert.ok(t.api.roomShare().text.length < 10_000, "guests get a big list without its pictures");
   assert.equal(t.api.listText(), big);
-  assert.match(read("app.js"), /renamed: \(from, to, \{ clear \}\) => moveKeys\(.*brollApi\.listText\(\)/);
+  assert.match(read("app.js"), /renamed: \(from, to, \{ clear, place \}\) => moveKeys\(.*brollApi\.listText\(\)/);
 });
 
 test("B-roll, two tabs: a list replaced or unlinked in the other tab is not written again, and one that is a file now holds both tabs' shots (TOOLS-656)", async () => {
@@ -453,9 +478,10 @@ test("B-roll, two tabs: a rename never crosses a write, and a tab that hangs doe
   world.slow = new Promise((r) => { land = r; });
   const adding = a.add("While it is renamed");
   await new Promise((r) => setTimeout(r, 5));
-  a.rename("y.md");
+  const renaming = a.title("Y");
   land();
-  await adding;
+  await Promise.all([adding, renaming]);
+  assert.equal(a.state.name, "y.md");
   await a.add("After the rename");
   assert.deepEqual([world.db.get("brollList:x.md"), B.parseBroll(world.db.get("brollList:y.md")).shots.length], [null, 3]);
   let free;
@@ -466,4 +492,145 @@ test("B-roll, two tabs: a rename never crosses a write, and a tab that hangs doe
   free();
   await a.press();
   assert.deepEqual([a.says(), B.parseBroll(world.db.get("brollList:y.md")).shots.length], ["", 4], "the next press saves it");
+});
+
+// A tab that hangs has the lock of a list, wakes at step `n` of the other tab and writes a shot of its own there.
+const pauseMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const withShot = (md, what) => B.addShot(md, { id: `B${B.parseBroll(md).shots.length + 1}`, kind: "broll", what, over: "", how: "" });
+function hanging(world, name, wakes, { frees = true } = {}) {
+  let free, awake = false;
+  world.locks.request(`broll:${name}`, () => new Promise((r) => { free = r; }));
+  world.steps = 0;
+  world.at = async (n) => {
+    if (n !== wakes || awake) return;
+    awake = true;
+    world.db.set(`broll:${name}`, world.db.get(`broll:${name}`) ?? { name: "other.md", draft: true });
+    world.db.set(`brollList:${name}`, withShot(world.db.get(`brollList:${name}`) ?? B.newList("Other"), "The other tab's shot"));
+    if (frees) free();
+    await pauseMs(1);
+  };
+}
+
+test("B-roll, two tabs: a rename that can't get the lists' locks in time changes nothing, at whichever wait the other tab wakes up (TOOLS-656)", async () => {
+  for (const wait of [5, 200]) for (const name of ["x.md", "y.md"]) for (let n = 1; n <= 14; n++) {
+    const world = await brollTabs({ stored: KEPT, wait }), a = await world.tab(), where = `wait ${wait}, ${name}, step ${n}`;
+    world.taken = () => false; // the names were looked up before the other tab took one
+    const late = setTimeout(() => world.at?.(n), 30); // it wakes up at some time, also when the rename waits for it
+    hanging(world, name, n);
+    await a.title("Y");
+    await pauseMs(35);
+    clearTimeout(late);
+    const mine = a.state.name;
+    assert.ok(world.files.has(mine), `${where}: the script is there under its name`);
+    assert.match(world.db.get(`brollList:${mine}`) ?? "", /First shot/, `${where}: with its own list`);
+    assert.ok(world.db.get(`broll:${mine}`), `${where}: and its link`);
+    assert.match(world.reach(), /The other tab's shot/, `${where}: the other tab's shot`);
+  }
+});
+
+test("B-roll, two tabs: Unlink and Change replace the link and the list in one step, or change nothing and say so, at every wait (TOOLS-656)", async () => {
+  for (const change of [false, true]) {
+    const go = async (t) => {
+      if (change) { t.host.canPick = true; t.host.$("#brollInput").on.change({ target: { files: [{ name: "new.md", text: async () => B.newList("New") }] } }); } else t.board("unlink");
+      for (let i = 0; i < 60; i++) await pauseMs(0);
+    };
+    // The other tab has the lock, changes the list while this one waits, and keeps the lock.
+    const world = await brollTabs({ stored: KEPT, wait: 20 }), a = await world.tab();
+    hanging(world, "x.md", 0, { frees: false });
+    const run = go(a);
+    await world.at(0);
+    await run;
+    assert.deepEqual([world.ids(), world.db.get("broll:x.md"), a.shot("B1"), a.lines], [["B1", "B2"], KEPT["broll:x.md"], "First shot", ["Not saved: another tab is still saving this. Try again"]]);
+    // The other tab adds a shot at each wait: it is in the list, or that tab was told it is not saved.
+    for (let n = 1; n <= 8; n++) {
+      const w = await brollTabs({ stored: KEPT }), one = await w.tab(), two = await w.tab(), where = `${change ? "change" : "unlink"}, step ${n}`;
+      let added = null;
+      w.steps = 0;
+      w.at = (i) => { if (i === n && !added) added = two.add("The other tab's shot"); };
+      await go(one);
+      await added;
+      const link = w.db.get("broll:x.md"), kept = link?.name === "x-broll.md";
+      if (kept) assert.deepEqual([w.ids(), one.lines], [["B1", "B2"], ["Not saved: the B-roll list was changed in another tab"]], where);
+      else assert.deepEqual([w.db.get("brollList:x.md"), added && /^Not saved/.test(two.says())], [null, added && true], where);
+    }
+  }
+});
+
+test("B-roll, two tabs: Unlink works once the changed list shows, and pressed twice it is done once (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT }), a = await world.tab();
+  world.db.set("brollList:x.md", withShot(ONE, "The other tab's shot"));
+  a.board("unlink");
+  await pauseMs(10);
+  assert.equal(a.shot("B2"), "The other tab's shot", "the list shows as it is now");
+  a.board("unlink");
+  a.board("unlink");
+  await pauseMs(10);
+  assert.deepEqual([world.db.get("broll:x.md"), world.db.get("brollList:x.md"), a.api.status(), a.lines.length], [null, null, "none", 1]);
+});
+
+test("B-roll: a rename or an unlink that stops at any wait leaves every shot with its script (TOOLS-656)", async () => {
+  for (let n = 1; n <= 16; n++) {
+    const world = await brollTabs({ stored: KEPT }), a = await world.tab();
+    world.at = (i) => (i === n ? new Promise(() => {}) : null); // the tab goes away here
+    a.title("Y");
+    await pauseMs(5);
+    const [name] = world.files.keys();
+    assert.match(world.db.get(`brollList:${name}`) ?? "", /First shot/, `rename, step ${n}: ${name} has its list`);
+    assert.ok(world.db.get(`broll:${name}`), `rename, step ${n}: and its link`);
+    const w = await brollTabs({ stored: KEPT }), b = await w.tab();
+    w.steps = 0;
+    w.at = (i) => (i === n ? new Promise(() => {}) : null);
+    b.board("unlink");
+    await pauseMs(5);
+    assert.equal(!!w.db.get("broll:x.md"), !!w.db.get("brollList:x.md"), `unlink, step ${n}: the link and the list are both there, or both gone`);
+  }
+});
+
+test("B-roll, two tabs: after a rename that had to wait, another script never takes a name with a list, nor empties it (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT, wait: 10 }), a = await world.tab();
+  world.files.set("c.md", "# C\n");
+  world.taken = () => false;
+  const c = await world.tab("c.md");
+  hanging(world, "y.md", 0);
+  await a.title("Y");
+  await c.title("X");
+  assert.match(world.reach(), /First shot/);
+  assert.match(world.db.get("brollList:x.md") ?? "", /First shot/, "the list that waits is not emptied");
+  assert.equal(c.state.name, "c.md", "the name is taken");
+});
+
+test("B-roll, two tabs: two moves in opposite directions never wait for each other, and a list goes along once (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT, wait: 200 }), a = await world.tab(), b = await world.tab(), start = Date.now();
+  await Promise.all([a.app.moveKeys("x.md", "y.md", () => true, { clear: true }), b.app.moveKeys("y.md", "x.md", () => true, { clear: true })]);
+  assert.ok(Date.now() - start < 150, "no wait ran out");
+  assert.equal(["x.md", "y.md"].filter((n) => world.db.get(`brollList:${n}`) === ONE).length, 1);
+});
+
+test("B-roll: a script saved over a file with a B-roll list of its own keeps that list as a script; a move that can't be made changes nothing (TOOLS-656)", async () => {
+  const other = withShot(B.newList("Old talk"), "The file's own shot"), stored = { ...KEPT, "broll:file:f": { name: "old.md", draft: true }, "brollList:file:f": other };
+  const world = await brollTabs({ stored }), a = await world.tab();
+  assert.equal(await a.app.moveKeys("x.md", "file:f", () => true, { clear: true }), true);
+  assert.deepEqual([world.db.get("brollList:file:f"), world.db.get("brollList:x.md"), world.files.get("old-talk-b-roll-list.md")], [ONE, null, other]);
+  assert.deepEqual(a.lines, ["This file had another B-roll list. It is kept as old-talk-b-roll-list.md"]);
+  // Another script opened before it was placed, a tab that hangs, a storage that refuses: both lists stay where they are.
+  for (const how of ["left", "late", "full"]) {
+    const w = await brollTabs({ stored, wait: 10 }), t = await w.tab();
+    if (how === "late") hanging(w, "file:f", 0);
+    if (how === "full") t.app.idbPutAll = async () => { throw new Error("full"); };
+    let placed = 0;
+    const move = t.app.moveKeys("x.md", "file:f", () => { placed++; return false; }, { clear: true });
+    if (how === "left") assert.equal(await move, false); else await assert.rejects(move);
+    assert.deepEqual([placed, w.db.get("brollList:x.md"), w.db.get("brollList:file:f"), t.lines], [how === "left" ? 1 : 0, ONE, other, []], how);
+  }
+});
+
+test("B-roll: a deleted script's list goes, but never one of a new script that has the name by then (TOOLS-656)", async () => {
+  const world = await brollTabs({ stored: KEPT }), a = await world.tab();
+  a.app.dropKeys("x.md");
+  await pauseMs(5);
+  assert.equal(world.db.get("brollList:x.md"), ONE, "a script has the name");
+  world.files.delete("x.md");
+  a.app.dropKeys("x.md");
+  await pauseMs(5);
+  assert.deepEqual([world.db.get("broll:x.md"), world.db.get("brollList:x.md")], [null, null]);
 });

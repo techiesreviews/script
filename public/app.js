@@ -2611,7 +2611,7 @@ const canPick = "showOpenFilePicker" in window;
 // Scripts saved in the browser (step J): its own private file system, where the browser can write to it.
 const browserSaving = !!navigator.storage?.getDirectory && typeof FileSystemFileHandle === "function" && "createWritable" in FileSystemFileHandle.prototype;
 // File handles, B-roll links and lists, and the files' ids, kept in the browser (handle-store.js).
-const { get: idbGet, read: idbRead, put: idbPut, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
+const { get: idbGet, read: idbRead, put: idbPut, putAll: idbPutAll, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
 
 // What this tab keeps of the open script as it is now (drafts.js), or null when the file holds everything.
 function draftNow() {
@@ -3201,7 +3201,7 @@ const saving = createSaving({
     heldFile: (handle, fn) => fileHeld(handle, fn),
   },
   // Scripts saved in the browser (step J), named after their title. A copy of one whose file is gone takes another name.
-  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text) } : null,
+  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text), discard: (name, text) => copies.discard(name, text) } : null,
   drafts: store,
   // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
   // asked, no other tab counts as closed.
@@ -3231,7 +3231,7 @@ const saving = createSaving({
     },
     leftGone: (handle) => leftGone(handle),
     // A copy of a script whose file is gone: its B-roll list kept in the browser may be gone too, so the one here goes along.
-    renamed: (from, to, { clear }) => moveKeys(from, to, { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
+    renamed: (from, to, { clear, place }) => moveKeys(from, to, () => place() && (from === to || saving.drafts.move(from, to, { clear }), true), { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
     placed(handle, { was = null, words, browser = false }) {
       remember(handle, browser).catch(() => {});
       // A script that moved to a file lets go of its browser copy's name first, so the cleanup can take it.
@@ -3526,19 +3526,16 @@ const scriptKeys = createScriptKeys({
 // look at what is there to the end of the write (saving.js alone). A file is held by its plain name, which every tab
 // knows also where its id can't be looked up: two files of one name only wait for each other. Studio files by their key.
 const fileHeld = (handle, fn) => alone(fileIdLocks, `script-editor:write-file:${isHelperHandle(handle) ? helperKeyOf(handle) : handle.name.toLowerCase()}`, fn);
-const listHeld = (name, fn) => alone(fileIdLocks, `script-editor:broll:${name}`, fn);
-// The same for a step that can't be given up (a rename's, an unlink), under the locks of all `names`, always taken in one
-// order. One that waited too long runs all the same (`fn(true)`), but not when the link or list it writes over
-// (names[0]) changed since it was asked for: then nothing is written.
-async function listAlone(names, fn) {
-  const was = await listsNow(names[0]);
-  const take = [...names].sort().reduceRight((next, name) => () => listHeld(name, next), () => fn(false));
-  try { return await take(); } catch (e) {
-    if (!e?.late) throw e;
-    return (await listsNow(names[0])) === was ? fn(true) : undefined;
-  }
+const listHeld = (name, fn, wait) => alone(fileIdLocks, `script-editor:broll:${name}`, fn, wait);
+// The same under the locks of all `names`, always taken in one order, so two steps never wait for each other. When one
+// is not free in time, that is an error and nothing was changed.
+const listsHeld = (names, fn, wait) => [...new Set(names)].sort().reduceRight((next, name) => () => listHeld(name, next, wait), fn)();
+const LATER_MS = 1000; // how long a step waits that comes back by itself (a rename at the next save, a hand-over)
+// A script's B-roll link and its list kept in the browser are written together, or neither is.
+async function putLists(name, link, list) {
+  await idbPutAll([[brollKey(name), link ?? null], [listKey(name), list ?? null]]);
+  if (list == null) store.del(listKey(name));
 }
-const listsNow = async (name) => JSON.stringify([(await idbGet(brollKey(name))) ?? null, await readKept(name)]);
 const keyFor = (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name));
 const scriptKey = () => keyFor(state.handle, state.name);
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
@@ -3556,8 +3553,9 @@ const overTo = createHandOver({
   inUse: filesInUse,
 });
 async function handOver(name, keys, o) {
-  const letGo = await keyed(() => overTo(name, keys, o));
-  return letGo && Object.assign(() => keyed(letGo), { undo: letGo.undo });
+  const held = (fn) => keyed(() => listsHeld([name, ...keys], fn, LATER_MS)); // no other tab writes these lists meanwhile
+  const letGo = await held(() => overTo(name, keys, o));
+  return letGo && Object.assign(() => held(letGo), { undo: letGo.undo });
 }
 // Is there a script in the browser with this name? A folder that can't be read is an error (the hand-over stops and is
 // tried again), never "no". A copy left behind by a move to a file is not one, also while a tab still holds it (SL-2);
@@ -3605,28 +3603,40 @@ async function createBrowserScript(name, text) {
   if (!keepAsked) { keepAsked = true; navigator.storage.persist?.().catch(() => {}); }
   return made;
 }
-// A script's key goes with its draft, its B-roll link and a B-roll list kept in the browser (TOOLS-361: a file's own
-// id, a browser script's name; a rename in the browser, a move to a file and Save as move them). `clear`: the old key
-// goes away (a rename, a move out of the browser), so its B-roll keys are cleared; else a file on disk or the demo keeps
-// its own. The new key's link and list are replaced: by the link as stored when the move runs in the queue, or `link`
-// when none is stored (the demo links its list by itself); `list`: the list to keep when none is stored.
-async function moveKeys(from, to, { clear = false, link = null, list = null } = {}) {
-  if (from === to) return;
-  saving.drafts.move(from, to, { clear });
-  // The new name belongs to this script now: it takes this script's link, or none (never one left there before).
-  // No other tab's change of either list crosses it. After waiting too long the old name keeps its own too (`late`): the
-  // tab that holds it may still write there.
-  await keyed(() => listAlone([to, from], async (late) => {
-    if (late) clear = false;
-    const stored = await idbGet(brollKey(from));
-    await idbSet(brollKey(to), stored ?? link);
-    if (clear && stored != null) await idbSet(brollKey(from), null);
-    // Its B-roll list kept in the browser goes along; the new name gets none when it has none.
-    const kept = (await readKept(from)) ?? list;
-    // The old list goes only once the new name holds it (a full storage must not lose it).
-    const moved = await idbPut(listKey(to), kept).then(() => true, () => false);
-    if (clear && moved) { await idbSet(listKey(from), null); store.del(listKey(from)); }
-  }));
+// A script's B-roll link and its list kept in the browser go from one key to another (TOOLS-361: a file's own id, a
+// browser script's name; a rename in the browser, a move to a file and Save as move them) in one step with `place`, which
+// makes the script go by the new key and says whether it did. Under both keys' locks: the new key gets a copy, the script
+// is placed, and only then the old key lets go (`clear`: a rename, a move out of the browser; else a file on disk or the
+// demo keeps its own). So a stop halfway leaves the list under both. Locks not free in time, or a storage that refuses:
+// an error, and nothing changed. `link` and `list` go when none is stored (the demo links its list by itself).
+// A list of another script under the new key is never written over: with `free` nothing moves (false, as for a name that
+// is taken); else, a file the person picked, it is kept as a script of its own and one line says so.
+async function moveKeys(from, to, place, { clear = false, free = false, wait, link = null, list = null } = {}) {
+  if (from === to) return place();
+  const taken = free ? null : await nameTaken();
+  let said = null;
+  const placed = await keyed(() => listsHeld([from, to], async () => {
+    const names = await idbLinkedNames(), stored = async (k) => (names.includes(k) ? [await readLink(k), await readKept(k, true)] : []);
+    const own = await stored(from), there = await stored(to), going = [own[0] ?? link, own[1] ?? list];
+    const any = (pair) => pair.some((x) => x != null), other = there[1] ?? there[0]?.text, file = there[0]?.handle;
+    if (free && any(there)) return false;
+    if (other != null && other !== (going[1] ?? going[0]?.text)) {
+      const name = Doc.scriptFileName("", Doc.parse(other), taken);
+      const kept = browserSaving ? (await createBrowserScript(name, other)).handle : void download(other, name);
+      said = [`This file had another B-roll list. It is kept as ${name}`, kept ? ["Open it", () => openHandle(kept)] : undefined];
+    } else if (file && !(await sameFile(file, going[0]?.handle))) said = [`This file had another B-roll list, ${there[0].name}. That list stays as it is`, ["Storyboard", () => setView("board")]];
+    const write = any(going) || any(there);
+    // Where the browser keeps nothing under any name, a link can't go along; a list always does, or nothing changes.
+    if (write) await putLists(to, ...going).catch((e) => { if (names.length || going[1] != null) throw e; });
+    let done = false;
+    try { done = await place(); } finally {
+      if (!done && write) await putLists(to, ...there).catch(() => {}); // a copy left there only keeps the name taken
+    }
+    if (done && clear && any(own)) await putLists(from).catch(() => {}); // the new key has it all: the old one stays taken
+    return done;
+  }, wait));
+  if (placed && said) quietLine(...said);
+  return placed;
 }
 // While a script is in the browser its file has the title's name: "My video" → my-video.md (-2 when taken).
 async function followTitle(handle) {
@@ -3639,14 +3649,17 @@ async function followTitle(handle) {
   // found; the next save tries again, as when the name was taken meanwhile.
   const undo = await saving.drafts.ready(from, name);
   if (!undo) return;
+  // The file and its B-roll list take the name in one step, or the script keeps its name until the next save.
   let renamed = false;
-  try { renamed = await copies.rename(handle, name); } finally { if (!renamed) undo(); }
+  try {
+    renamed = await moveKeys(from, name, async () => {
+      if (!(await copies.rename(handle, name))) return false;
+      saving.drafts.move(from, name, { clear: true });
+      if (handle === state.handle) { state.name = name; holdOpen(); renderTop(); } else holdOpen(); // left meanwhile, and maybe kept aside
+      return true;
+    }, { clear: true, free: true, wait: LATER_MS });
+  } finally { if (!renamed) undo(); }
   if (!renamed) return;
-  // The move is queued before the name changes: a link or unlink made before it went to the old name and moves with
-  // it; one made after goes to the new name, after it.
-  const moved = moveKeys(from, name, { clear: true });
-  if (handle === state.handle) { state.name = name; holdOpen(); renderTop(); } else holdOpen(); // left meanwhile, and maybe kept aside
-  await moved;
   await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)));
 }
 // Is another script known that goes by this name (not the file `handle`): the open one, one kept aside, one whose place
@@ -3692,8 +3705,8 @@ async function deleteBrowserScript(r) {
 }
 function dropKeys(name) {
   saving.drafts.drop(name);
-  delKept(name);
-  setLinkKey(null, name);
+  // Unless a new script has the name by now.
+  keyed(() => listHeld(name, async () => { if (!(await browserHas(name))) await putLists(name); })).catch(() => {}); // another tab keeps the lock: they stay, and the name stays taken
 }
 
 // The end of a row: for a script kept aside (TOOLS-358) a spinner and "AI working", then "AI done" and the orange dot
@@ -3884,7 +3897,7 @@ $$("#editBar [data-act]").forEach((b) => (b.innerHTML = `${icon(ACT_ICON[b.datas
 // when a script has a linked list or B-roll asks, when the Storyboard opens, or when the agent sends B-roll; opening a
 // script without any of that downloads none of it. Until it is here, the app answers for it below: no list.
 // Bump with createBroll's: a tab opened before a release that loads the module after it stops instead of mixing them.
-const BROLL_SEAM = 7;
+const BROLL_SEAM = 8;
 let brollApi = null, brollLoading = null, brollFailed = false;
 // Before the module is here: the open script (`token`, which only opening another script changes), whether its link
 // is being looked up and the link found, the draft's "Check" flags and, for a guest, the host's list as it came last.
@@ -3895,7 +3908,7 @@ const wrapOf = (id) => (id ? scriptEl.querySelector(`.line[data-wrap="${CSS.esca
 
 // Its link and a list kept in the browser are stored by the script's own key (TOOLS-361: a file's id, else its name).
 // Every read and write of a script's B-roll link goes through one queue, in the order they were made, so a move to a
-// new name (step J) and a link or unlink made meanwhile never cross. The key is taken when the call is made.
+// new name (step J) and a link or unlink made meanwhile never cross. The key is read when a step's turn comes.
 const brollKey = (name = scriptKey()) => `broll:${name}`;
 let brollKeys = Promise.resolve();
 function keyed(fn) {
@@ -3903,8 +3916,7 @@ function keyed(fn) {
   brollKeys = run.catch(() => {});
   return run;
 }
-const getLinkKey = (name = scriptKey()) => keyed(() => idbGet(brollKey(name)));
-const setLinkKey = (value, name = scriptKey()) => keyed(() => listAlone([name], () => idbSet(brollKey(name), value)));
+const getLinkKey = () => keyed(() => idbGet(brollKey()));
 const readLink = (name) => idbRead(brollKey(name)); // a read that fails is an error, never "no link"
 // Lists without a file are kept in IndexedDB per script; one left in local storage from before moves over when read.
 const listKey = (name = scriptKey()) => `brollList:${name}`;
@@ -3917,7 +3929,6 @@ async function readKept(name, strict = false) {
   if (await idbPut(listKey(name), old).then(() => true, () => false)) store.del(listKey(name));
   return old;
 }
-const delKept = (name = scriptKey()) => keyed(() => listAlone([name], async () => { await idbSet(listKey(name), null); store.del(listKey(name)); }));
 
 // What the module may use of the app. Values that change are read through a function.
 const brollHost = () => ({
@@ -3926,7 +3937,7 @@ const brollHost = () => ({
   emit, changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
   refreshBar, brollChanged, checkpointBrollMove, queueBrollHistory, schedulePersist: () => { clearTimeout(draftTimer); draftTimer = setTimeout(persistDraft, 400); },
   hideBar, closeCard, editorJump, placeOverText, positionSlash, setView, quietLine,
-  getLinkKey, setLinkKey, keyed, listKey, readKept, delKept, idbPut, permitted,
+  getLinkKey, keyed, listKey, readKept, putLists, linkedNames: idbLinkedNames, idbPut, permitted, sameFile,
   writeHandle, scriptKey, linkKey: brollKey, readLink, listHeld, fileHeld,
 });
 // Loads the module once and, the first time, reads the open script's list; it settles once that first read is done.

@@ -285,14 +285,18 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
  *   into that script in every tab (createLeftCopies saving; optional),
  *   heldFile(key, fn) → fn's result: the same for a file on the computer, by the file's own key; rejects when another
  *   tab keeps it too long (`alone`; optional) }
- * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified } }
+ * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified },
+ *   discard(name, text) → takes one just made away again (optional) }
  * - drafts: local storage { get(key), set(key, value), del(key), keys(prefix) }; tab, gone: whose draft is whose
  *   (drafts.js createDrafts)
  * - keys: { of(handle, name) → the key a script's draft goes by (a file's own id, else its name), adopt(handle) → the
  *   key of a file just saved into (Save as; may be a promise), shared(handle) → a promise of the key all tabs know a
  *   file about to be written by (optional) } (TOOLS-361; optional: without it drafts go by name)
  * - clock: { now(), later(fn, ms) → id, cancel(id) }
- * - on: { status(), conflict(at), gone() — the open script's file is not there any more, written(handle), done(moved), renamed(from, to, { clear }),
+ * - on: { status(), conflict(at), gone() — the open script's file is not there any more, written(handle), done(moved),
+ *   renamed(from, to, { clear, place }) → a promise: moves the script's keys, calls place() (which switches this record
+ *   to the new file, and gives false when another script is open by then) in the same step, and gives what it gave;
+ *   rejects when they could not move, with nothing changed,
  *   placed(handle, { was, words, browser }) — was: the browser copy the script moved out of, words: that copy as
  *   this tab last wrote or read it; left({ handle, text, modified }) — a script the person left was written (optional) }
  */
@@ -521,22 +525,24 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         // Never between another tab's look at that file and its write.
         const modified = await heldFile(handle, () => files.write(handle, text));
         const to = await keys.adopt(handle); // the file's own key, once it is kept (TOOLS-361)
-        if (mine === opened) {
-          const words = script.savedText; // the browser copy as this tab last wrote or read it
-          script.fileModified = modified;
-          // The file's own key (also for a file of the same name in another folder) takes this script's B-roll link
-          // and list, or none. A script leaving the browser frees its name there, so its old keys are cleared; a file
-          // on disk or the demo keeps its own.
-          const from = keys.of(script.handle, script.name);
+        const words = script.savedText; // the browser copy as this tab last wrote or read it
+        // The file's own key (also for a file of the same name in another folder) takes this script's B-roll link and
+        // list in one step with the script (app.js moveKeys). A script leaving the browser frees its name there, so its
+        // old keys are cleared; a file on disk or the demo keeps its own. When the list can't go along, that is an
+        // error: the script stays where it was, and the file holds a copy of its words.
+        const from = mine === opened ? keys.of(script.handle, script.name) : to;
+        const place = () => {
+          if (mine !== opened) return false;
           if (to !== from) {
             drafts.del(from);
             // A file picked again keeps its key (TOOLS-361): the draft kept for what it held before goes, so none of
             // that script's asks or words come back. Its own key only, never a name another script may go by.
             if (to !== handle.name) drafts.drop(to);
-            on.renamed(from, to, { clear: !!was });
           }
-          script.name = handle.name;
-          Object.assign(script, { handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text, savedAt: clock.now() });
+          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text, savedAt: clock.now() });
+          return true;
+        };
+        if (to === from ? place() : await on.renamed(from, to, { clear: !!was, place })) {
           // The script moved to its file: the copy in the browser goes.
           on.placed(handle, was ? { was, words } : { was });
         } else {
@@ -585,10 +591,13 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     on.status();
     try {
       const { handle, modified } = await browser.create(await browser.name(from, doc), text);
-      if (editor.doc() === doc) {
-        on.renamed(from, handle.name, { clear: false });
+      const place = () => {
+        if (editor.doc() !== doc) return false;
         Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, savedAt: clock.now(), needsPermission: false, conflict: false, gone: false });
-      }
+        return true;
+      };
+      // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
+      if (editor.doc() === doc) try { await on.renamed(from, handle.name, { clear: false, place }); } catch (e) { await browser.discard?.(handle.name, text); throw e; }
       on.placed(handle, { browser: true });
     } catch (e) {
       if (editor.doc() === doc) script.saveError = e?.message || "Could not save.";
