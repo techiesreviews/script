@@ -1,0 +1,902 @@
+// TOOLS-654: unsaved words always come back. The editor's own opening, drafting and Restore/Discard steps (read from
+// public/app.js) run here with the real saving, document and Studio helper modules, in tabs that share one local
+// storage and one set of files. A tab can be closed, or crash (nothing runs on the way out).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import * as Doc from "../public/doc.js";
+import * as Changes from "../public/changes.js";
+import { createSaving } from "../public/saving.js";
+import { createStudioHelper, isHelperHandle, helperKeyOf } from "../public/studio-helper.js";
+
+const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+// A function or one-line const as app.js has it; "" when app.js has none of that name.
+function source(name) {
+  const fn = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(APP)?.index;
+  if (fn !== undefined) return APP.slice(fn, APP.indexOf("\n}", fn) + 2);
+  return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
+}
+const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
+  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
+  "wordsKept", "addToQuestion", "quietLine", "openProblem",
+  "showBanner", "hideBanner", "clearBanner", "askConflict", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
+
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
+
+// Just enough of an element for the line at the top: its words, its buttons and what a click does.
+function element() {
+  const kids = [];
+  let own = "";
+  return {
+    hidden: true, dataset: {}, kids, append: (...x) => { kids.push(...x); }, replaceChildren: () => { kids.length = 0; }, querySelector: () => kids[0] ?? null,
+    get textContent() { return own + kids.map((k) => k.textContent).join(""); }, set textContent(t) { own = t; kids.length = 0; },
+    addEventListener(_, fn) { this.press = fn; },
+  };
+}
+function browser(start = {}) {
+  const local = new Map(), files = new Map(Object.entries(start)), open = new Set(); // open: the tabs not closed
+  // off: no file can be written; unread: the helper reads nothing; full: local storage takes nothing more; slow: a promise the next file write waits for.
+  const world = { local, files, open, now: 1000, off: false, full: false, slow: null, failOnce: false, unread: false, ids: 0 };
+  world.words = () => [...local].filter(([k]) => /draft/i.test(k)).map(([, v]) => JSON.parse(v).text).filter((t) => t != null).sort();
+  world.tab = () => makeTab(world);
+  return world;
+}
+function makeTab(w) {
+  const id = `t${++w.ids}`;
+  w.open.add(id);
+  const state = { doc: null, name: "", handle: null, savedText: "", asks: [], undo: [], redo: [], pendingDraft: null, conflict: false, saving: false, inBrowser: false, blank: "", guest: false };
+  const store = {
+    get: (k) => (w.local.has(k) ? JSON.parse(w.local.get(k)) : null),
+    set: (k, v) => { if (w.full) return false; w.local.set(k, JSON.stringify(v)); return true; },
+    del: (k) => { w.local.delete(k); },
+    keys: (prefix) => [...w.local.keys()].filter((k) => k.startsWith(prefix)),
+  };
+  const page = new Map();
+  const $ = (sel) => page.get(sel) ?? page.set(sel, element()).get(sel);
+  const nothing = () => {};
+  const box = {
+    state, Doc, Changes, isHelperHandle, helperKeyOf, console,
+    Date: class extends Date { static now() { return w.now; } }, clearTimeout: nothing, setTimeout: nothing, draftTimer: 0, opens: 0,
+    scriptKeys: { forFile: async () => {}, keyOf: (h, name) => (h?.id ? `file:${h.id}` : name) },
+    saveText: () => Doc.serialize(state.doc), brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
+    $, h: element, replaced: null, lineSeq: 0, conflictAt: 0, typing: false, together: null, leaveScript: nothing, holdOpen: async () => {},
+    copies: { discard: async () => false, rename: async (h, name) => { w.files.set(name, w.files.get(h.name)); w.files.delete(h.name); h.name = name; return true; } }, forget: async () => {}, dropKeys: nothing,
+    passedHere: new Set(), seenMarks: new Set(), lastCaret: null, lookFor: null, menuSlash: null, changeBase: null,
+    isOpen: (a) => Doc.OPEN_STATUSES.includes(a.status), isBrollAnswer: () => false, byId: (x) => Doc.blockById(state.doc, x),
+    settleVoice: nothing, markBase: nothing, reanchorAll: nothing, checkpoint: nothing, changed: () => box.persistDraft(), getCaret: () => null,
+    openQueue: Promise.resolve(), deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name),
+    keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
+    openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", openedNow: () => box.opens, selectTitle: nothing, renderSaveState: nothing,
+    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), brollKey: String, listKey: String, store,
+    idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
+    ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
+      "loadBroll", "recogniseHelperFiles", "offerAsks", "brollIfAsks", "adoptKept", "dropKept"].map((n) => [n, nothing])),
+  };
+  vm.createContext(box);
+  vm.runInContext(FROM_APP, box);
+  const helper = createStudioHelper({
+    client: {
+      async readRole(video, role) { if (w.unread) throw new Error("the helper does not answer"); const k = `${video}:${role}`; return w.files.has(k) ? { text: w.files.get(k), version: w.files.get(k) } : null; },
+      async writeRole(video, role, text, { base } = {}) {
+        const k = `${video}:${role}`;
+        if (w.off) throw new Error("the helper is off");
+        if (base && base !== (w.files.get(k) ?? "none")) throw Object.assign(new Error("changed"), { status: 409 });
+        w.files.set(k, text);
+        return { version: text };
+      },
+    },
+    getState: () => state, isDirty: () => box.isDirty(), isActivelyTyping: () => box.typing, mayLeave: (title) => box.wordsKept(title),
+    showSwitchBanner: (video, proceed) => box.showBanner("Unsaved edits", [["Open it", () => { box.hideBanner(); proceed(); }], ["Stay here", box.hideBanner]]),
+     loadScript: (text, o) => box.loadText(text, o), exportPrompter: () => "",
+  });
+  const saving = box.saving = createSaving({
+    script: state,
+    editor: { ready: () => !!state.doc, doc: () => state.doc, text: () => box.saveText(), draft: () => box.draftNow(), dirty: () => box.isDirty(), paused: () => false },
+    files: {
+      write: async (h, text, extras) => {
+        if (w.slow) { const wait = w.slow; w.slow = null; await wait; }
+        if (isHelperHandle(h)) return helper.writeHandle(h, text, extras);
+        if (w.off || w.failOnce) { w.failOnce = false; throw new Error("The disk is full."); }
+        w.files.set(h.id ?? h.name, text);
+        return w.now;
+      },
+      file: (h) => h.getFile(), permitted: async () => true, pickSave: null, download: nothing,
+    },
+    browser: null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
+    keys: { of: (h, name) => (isHelperHandle(h) ? helperKeyOf(h) : box.scriptKeys.keyOf(h, name)), adopt: (h) => `file:${h.id}` },
+    clock: { now: () => w.now, later: () => 0, cancel: nothing },
+    on: { status: nothing, conflict: (at) => box.askConflict(at), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: nothing, placed: nothing },
+  });
+  return {
+    id, state, box, helper, saving,
+    text: () => Doc.serialize(state.doc),
+    banner: () => ($("#banner").hidden ? "" : $("#banner").kids[0].textContent),
+    choices: () => ($("#banner").hidden ? [] : $("#banner").kids.slice(1).map((b) => b.textContent)),
+    async click(label) { $("#banner").kids.find((b) => b.textContent === label).press(); await settle(); },
+    file: (fileId, name = "script.md") => ({ id: fileId, name, async getFile() { return { lastModified: w.now, text: async () => w.files.get(fileId) }; } }),
+    // A script in the browser, kept by its name.
+    script: (name) => ({ name, move() {}, async getFile() { return { lastModified: w.now, text: async () => w.files.get(this.name) }; } }),
+    async open(handle) { await box.openHandle(handle); await settle(); },
+    async video(v) { await helper.onVideoSelect({ id: v }); await settle(); },
+    type(text) { w.now += 10; state.doc = Doc.parse(text); box.persistDraft(); },
+    async save() { await saving.save({ auto: true }); await settle(); },
+    hide() { box.persistDraft(); saving.flush(); },
+    crash() { w.open.delete(id); },
+    async close() { this.hide(); await settle(); w.open.delete(id); },
+  };
+}
+
+test("a Studio video's unsaved words are offered back after a crash, and Restore brings them back (SCRIPT-EDITOR-1)", async () => {
+  const w = browser({ "v:script": "# V\n\nOld.\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nNew words.\n");
+  w.off = true;
+  await one.save();
+  one.crash();
+  w.off = false;
+  w.now += 5000;
+  const two = w.tab();
+  await two.video("v");
+  assert.match(two.banner(), /^Unsaved changes from/);
+  assert.equal(two.text(), "# V\n\nOld.\n", "never restored by itself");
+  two.hide();
+  assert.deepEqual(w.words(), ["# V\n\nNew words.\n"], "the copy stays while the choice waits");
+  await two.click("Restore");
+  assert.equal(two.text(), "# V\n\nNew words.\n");
+  await two.save();
+  assert.equal(w.files.get("v:script"), "# V\n\nNew words.\n");
+  assert.deepEqual(w.words(), [], "words that are in the file leave no copy behind");
+});
+
+test("a Studio video left with unsaved words offers them when it is picked again (SCRIPT-EDITOR-1)", async () => {
+  const w = browser({ "v:script": "# V\n", "x:script": "# X\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nMine.\n");
+  w.files.set("v:script", "# V\n\nTheirs.\n");
+  await one.save();
+  await one.video("x");
+  w.now += 5000;
+  await one.video("v");
+  assert.match(one.banner(), /^Unsaved changes from/);
+  await one.click("Restore");
+  assert.equal(one.text(), "# V\n\nMine.\n");
+});
+
+for (const full of [false, true]) {
+  test(`"Open that version" offers your own words of a Studio video${full ? ", also when the browser's storage is full" : ""} (SCRIPT-EDITOR-2)`, async () => {
+    const w = browser({ "v:script": "# V\n" }), one = w.tab();
+    await one.video("v");
+    w.full = full;
+    one.type("# V\n\nMine.\n");
+    w.files.set("v:script", "# V\n\nTheirs.\n");
+    await one.save();
+    assert.equal(one.state.conflict, true);
+    await one.box.reloadFromDisk();
+    assert.equal(one.text(), "# V\n\nTheirs.\n");
+    assert.match(one.banner(), /^Unsaved changes from/);
+    await one.click("Restore");
+    assert.equal(one.text(), "# V\n\nMine.\n");
+  });
+}
+
+test("a tab that saves or hides never deletes or replaces another tab's unsaved words (SCRIPT-EDITOR-4)", async () => {
+  for (const last of ["saves", "types"]) {
+    const w = browser({ f: "# F\n" }), a = w.tab(), b = w.tab();
+    await a.open(a.file("f"));
+    await b.open(b.file("f"));
+    b.type("# F\n\nFrom B.\n");
+    a.type("# F\n\nFrom A.\n");
+    if (last === "saves") { await a.save(); a.hide(); }
+    assert.ok(w.words().includes("# F\n\nFrom B.\n"), `B's words are kept when A ${last}`);
+    b.crash();
+    if (last === "types") await a.save();
+    await a.close();
+    const c = w.tab();
+    await c.open(c.file("f"));
+    assert.match(c.banner(), /^Unsaved changes from/);
+    await c.click("Restore");
+    assert.equal(c.text(), "# F\n\nFrom B.\n");
+  }
+});
+
+test("a late answer in a Studio script kept aside leaves the unsaved words of a browser script.md alone (missed item)", async () => {
+  const w = browser({ "v:script": "# V\n", s: "# S\n" }), one = w.tab(), two = w.tab();
+  const mine = { name: "script.md", async getFile() { return { lastModified: w.now, text: async () => "# S\n" }; } }; // kept by name
+  await two.open(mine);
+  two.type("# S\n\nNot saved.\n");
+  const kept = { handle: one.helper.makeHandle("v"), name: "script.md", doc: Doc.parse("# V\n\nThe answer.\n"), savedText: "# V\n", asks: [] };
+  one.box.persistKept(kept);
+  assert.ok(w.words().includes("# S\n\nNot saved.\n"), "the browser script's copy is not replaced");
+  // The same for a copy an older version of the editor kept under the bare name.
+  w.local.set("draft:script.md", JSON.stringify({ text: "# S\n\nBefore.\n", at: 5, asks: [] }));
+  one.box.persistKept(kept);
+  assert.deepEqual(w.words(), ["# S\n\nBefore.\n", "# S\n\nNot saved.\n", "# V\n\nThe answer.\n"]);
+  kept.savedText = "# V\n\nThe answer.\n";
+  one.box.persistKept(kept);
+  assert.deepEqual(w.words(), ["# S\n\nBefore.\n", "# S\n\nNot saved.\n"]);
+  // The answer that could not be written comes back with its own video.
+  kept.savedText = "# V\n";
+  one.box.persistKept(kept);
+  one.crash();
+  const three = w.tab();
+  await three.video("v");
+  await three.click("Restore");
+  assert.equal(three.text(), "# V\n\nThe answer.\n");
+});
+
+test("a late answer never replaces the copy of the same video opened again in this tab", async () => {
+  const w = browser({ "v:script": "# V\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nTyped here.\n");
+  one.box.persistKept({ handle: one.helper.makeHandle("v"), name: "script.md", doc: Doc.parse("# V\n"), savedText: "# V\n", asks: [] });
+  assert.deepEqual(w.words(), ["# V\n\nTyped here.\n"]);
+});
+
+test("words kept by an older version of the editor are still found, however old, and go once they are in the file", async () => {
+  const w = browser({ f: "# F\n" });
+  w.local.set("draft:file:f", JSON.stringify({ text: "# F\n\nFrom before.\n", at: 1, asks: [] }));
+  const one = w.tab();
+  await one.open(one.file("f"));
+  assert.match(one.banner(), /^Unsaved changes from/);
+  await one.click("Restore");
+  await one.save();
+  await one.close();
+  assert.equal(w.files.get("f"), "# F\n\nFrom before.\n");
+  assert.equal(w.local.size, 0);
+});
+
+test("Discard is final for the words of a closed tab, and offers the next closed tab's words", async () => {
+  const w = browser({ f: "# F\n" });
+  for (const words of ["# F\n\nFirst.\n", "# F\n\nSecond.\n"]) {
+    const t = w.tab();
+    await t.open(t.file("f"));
+    if (t.banner()) { t.state.pendingDraft = null; } // typed in a tab opened before the other one crashed
+    t.type(words);
+    t.crash();
+  }
+  const one = w.tab();
+  await one.open(one.file("f"));
+  await one.click("Discard");
+  assert.deepEqual(w.words(), ["# F\n\nFirst.\n"], "the newest was offered first");
+  assert.match(one.banner(), /^Unsaved changes from/);
+  await one.click("Discard");
+  assert.equal(one.banner(), "");
+  await one.close();
+  const next = w.tab();
+  await next.open(next.file("f"));
+  assert.equal(next.banner(), "");
+  assert.deepEqual(w.words(), []);
+});
+
+test("Discard in one tab leaves the words of a tab that is still open, and does not ask about them again there", async () => {
+  const w = browser({ f: "# F\n" }), a = w.tab(), b = w.tab(), file = b.file("f");
+  await a.open(a.file("f"));
+  a.type("# F\n\nStill typing.\n");
+  await b.open(file);
+  assert.match(b.banner(), /^Unsaved changes from/);
+  await b.click("Discard");
+  await b.open(file);
+  assert.equal(b.banner(), "", "discarded here: not offered here again");
+  await b.close();
+  assert.deepEqual(w.words(), ["# F\n\nStill typing.\n"]);
+  a.crash();
+  const c = w.tab();
+  await c.open(c.file("f"));
+  await c.click("Restore");
+  assert.equal(c.text(), "# F\n\nStill typing.\n");
+});
+
+test("open asks of a closed tab come back once: the tab that takes them over is the only one that keeps them", async () => {
+  const w = browser({ f: "# F\n\nSome words here.\n" }), one = w.tab();
+  await one.open(one.file("f"));
+  const b = one.state.doc.blocks.find((x) => Doc.contentOf(x).startsWith("Some"));
+  one.state.asks.push({ id: "q", scope: "selection", action: "simpler", status: "waiting", blockId: b.id, quote: "words", start: 5, end: 10 });
+  await one.close();
+  const two = w.tab();
+  await two.open(two.file("f"));
+  assert.equal(two.state.asks.map((a) => a.id).join(), "q");
+  two.state.asks[0].status = "undone";
+  await two.close();
+  const three = w.tab();
+  await three.open(three.file("f"));
+  assert.equal(three.state.asks.length, 0);
+  assert.equal(w.local.size, 0);
+});
+
+test("words that reached their file after the script was left are not offered later, when the file has moved on", async () => {
+  const w = browser({ f: "# F\n", g: "# G\n" }), one = w.tab();
+  await one.open(one.file("f"));
+  one.type("# F\n\nSaved on leaving.\n");
+  await one.open(one.file("g"));
+  assert.equal(w.files.get("f"), "# F\n\nSaved on leaving.\n");
+  w.files.set("f", "# F\n\nChanged by another program.\n");
+  await one.open(one.file("f"));
+  assert.equal(one.banner(), "");
+});
+
+test("a renamed script takes the copies of closed tabs along; an open tab's copy stays where that tab writes it", async () => {
+  const w = browser(), one = w.tab(), gone = w.tab(), still = w.tab();
+  const words = (text) => ({ text, at: w.now, asks: [] });
+  one.saving.drafts.set("a.md", words("one"));
+  gone.saving.drafts.set("a.md", words("gone"));
+  still.saving.drafts.set("a.md", words("still"));
+  w.local.set("draft:a.md", JSON.stringify(words("before")));
+  gone.crash();
+  one.saving.drafts.move("a.md", "b.md", { clear: true });
+  await settle();
+  assert.deepEqual(one.saving.drafts.all("b.md").map((c) => c.draft.text).sort(), ["before", "gone", "one"]);
+  assert.deepEqual(one.saving.drafts.all("a.md").map((c) => c.draft.text), ["still"]);
+  // Deleting the script (or writing over its file) lets go of everything but the open tab's copy.
+  one.saving.drafts.drop("b.md");
+  one.saving.drafts.drop("a.md");
+  await settle();
+  assert.deepEqual(w.words(), ["still"]);
+});
+
+test("a copy that can't be told to be from a closed tab stays, and is still offered", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab(), two = w.tab();
+  await one.open(one.file("f"));
+  one.type("# F\n\nMine.\n");
+  one.crash();
+  w.open.has = () => { throw new Error("the locks can't be asked"); };
+  await two.open(two.file("f"));
+  await two.click("Discard");
+  assert.equal(two.banner(), "");
+  assert.deepEqual(w.words(), ["# F\n\nMine.\n"]);
+});
+
+test("app: each tab has an id of its own and holds it, and local storage can list the drafts", () => {
+  assert.match(APP, /const tabId = Doc\.newId\(\d+\);/);
+  assert.match(APP, /\n  tab: tabId,\n  gone: async \(id\) => !!navigator\.locks\?\.query && !\(await filesInUse\.elsewhere\(`tab:\$\{id\}`\)\),/);
+  assert.match(APP, /\nfilesInUse\.hold\(`tab:\$\{tabId\}`\);/);
+  assert.match(APP, /\n  keys\(prefix\) \{/);
+  assert.doesNotMatch(APP, /scriptKeys\.keyOf\((?!handle, name\))/, "every draft and B-roll key of a script goes through keyFor");
+});
+
+test("a late answer that can't be written keeps the typed words of the same video opened again, and is offered itself", async () => {
+  const w = browser({ "v:script": "# V\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nTyped here.\n");
+  const kept = { handle: one.helper.makeHandle("v"), name: "script.md", doc: Doc.parse("# V\n\nThe answer.\n"), savedText: "# V\n", asks: [] };
+  w.off = true;
+  await one.saving.saveLeft({ handle: kept.handle, name: kept.name, text: Doc.serialize(kept.doc), browser: false, savedText: kept.savedText });
+  one.box.persistKept(kept);
+  assert.deepEqual(w.words(), ["# V\n\nThe answer.\n", "# V\n\nTyped here.\n"]);
+  one.type("# V\n"); // typed away again: nothing of its own to keep
+  one.hide();
+  assert.deepEqual(w.words(), ["# V\n\nThe answer.\n"]);
+  one.crash();
+  const two = w.tab();
+  await two.video("v");
+  await two.click("Restore");
+  assert.equal(two.text(), "# V\n\nThe answer.\n");
+});
+
+test("Discard with another tab's words next: the open asks of the discarded copy come along, whatever the next choice is", async () => {
+  for (const next of ["Discard", "Restore"]) {
+    const w = browser({ f: "# F\n\nSome words here.\n" });
+    const ask = { id: "q", scope: "selection", action: "simpler", status: "waiting", blockId: "gone", quote: "words", start: 5, end: 10 };
+    w.local.set("tabDraft:x:file:f", JSON.stringify({ text: "# F\n\nSome words here. New.\n", at: 9, asks: [ask] }));
+    w.local.set("tabDraft:y:file:f", JSON.stringify({ text: "# F\n\nSome words here. Old.\n", at: 8, asks: [ask] }));
+    const one = w.tab();
+    await one.open(one.file("f"));
+    await one.click("Discard");
+    await one.click(next);
+    assert.equal(one.state.asks.map((a) => a.id).join(), "q", next);
+  }
+});
+
+test("Restore of another tab's newer words keeps the words this tab left itself, and offers them next", async () => {
+  for (const end of ["saves", "goes on typing"]) {
+    const w = browser({ f: "# F\n", g: "# G\n" }), a = w.tab(), b = w.tab();
+    await a.open(a.file("f"));
+    a.type("# F\n\nFrom A.\n");
+    w.files.set("f", "# F\n\nFrom outside.\n");
+    await a.save();
+    assert.equal(a.state.conflict, true);
+    await a.open(a.file("g"));
+    await b.open(b.file("f"));
+    b.state.pendingDraft = null; // b had it open before a left its words
+    b.type("# F\n\nFrom B.\n");
+    b.crash();
+    await a.open(a.file("f"));
+    await a.click("Restore");
+    assert.equal(a.text(), "# F\n\nFrom B.\n", "the newest first");
+    if (end === "saves") await a.save(); else a.type("# F\n\nFrom B, and on.\n");
+    a.hide();
+    await settle();
+    assert.ok(w.words().includes("# F\n\nFrom A.\n"), `A's own words are still kept when it ${end}`);
+    await a.save();
+    await a.open(a.file("g"));
+    await a.open(a.file("f"));
+    assert.match(a.banner(), /^Unsaved changes from/);
+    await a.click("Restore");
+    assert.equal(a.text(), "# F\n\nFrom A.\n");
+    await a.save();
+    await a.close();
+    assert.deepEqual(w.words(), [], "nothing stays once they are in the file");
+  }
+});
+
+test("words set aside in a tab that is still open are not another tab's to delete", async () => {
+  const w = browser({ f: "# F\n", g: "# G\n" }), a = w.tab(), b = w.tab(), c = w.tab();
+  await a.open(a.file("f"));
+  a.type("# F\n\nFrom A.\n");
+  b.saving.drafts.set("file:f", { text: "# F\n\nFrom B.\n", at: 9999, asks: [] });
+  w.off = true;
+  await a.open(a.file("g"));
+  await a.open(a.file("f"));
+  await a.click("Restore");
+  assert.equal(a.text(), "# F\n\nFrom B.\n");
+  await c.open(c.file("f"));
+  while (c.banner()) await c.click("Discard");
+  assert.ok(w.words().includes("# F\n\nFrom A.\n"));
+});
+
+test("a script whose words can be neither saved nor kept stays open, and the line on screen says so", async () => {
+  const w = browser({ f: "# F\n", g: "# G\n" }), one = w.tab();
+  await one.open(one.file("f"));
+  w.full = true;
+  one.type("# F\n\nMine.\n");
+  w.files.set("f", "# F\n\nTheirs.\n");
+  await one.save();
+  assert.equal(one.state.conflict, true);
+  await one.open(one.file("g"));
+  assert.equal(one.text(), "# F\n\nMine.\n");
+  assert.match(one.banner(), /^The file changed on disk at.* · Couldn't open script\.md: this browser can't keep the unsaved words here/);
+  await one.click("Save mine");
+  await one.open(one.file("g"));
+  assert.equal(one.text(), "# G\n");
+  assert.equal(w.files.get("f"), "# F\n\nMine.\n");
+});
+
+test("with the browser's storage full, a script that can be saved is saved before another one opens; one that can't stays", async () => {
+  for (const off of [false, true]) {
+    const w = browser({ f: "# F\n", g: "# G\n" }), one = w.tab();
+    await one.open(one.file("f"));
+    w.full = true;
+    w.off = off;
+    one.type("# F\n\nMine.\n");
+    await one.open(one.file("g"));
+    assert.equal(one.text(), off ? "# F\n\nMine.\n" : "# G\n");
+    if (off) assert.match(one.banner(), /can't keep the unsaved words here/);
+    else assert.equal(w.files.get("f"), "# F\n\nMine.\n");
+  }
+});
+
+test("words on offer that the full storage could not take stay until the person chooses", async () => {
+  const w = browser({ f: "# F\n", g: "# G\n", "v:script": "# V\n" }), one = w.tab(), file = one.file("f");
+  await one.open(file);
+  w.full = true;
+  one.type("# F\n\nMine.\n");
+  w.files.set("f", "# F\n\nTheirs.\n");
+  await one.save();
+  await one.click("Open that version");
+  for (const next of [one.file("g"), file]) {
+    await one.open(next);
+    assert.equal(one.state.handle, file);
+    assert.ok(one.state.pendingDraft, "still on offer");
+  }
+  await one.video("v");
+  assert.equal(one.state.handle, file, "a Studio video does not take its place either");
+  assert.match(one.banner(), /^Couldn't open v\. Choose Restore or Discard first$/);
+  await one.click("Restore");
+  assert.equal(one.text(), "# F\n\nMine.\n");
+});
+
+test("a title that changes while the browser's storage is full leaves the script under the name its unsaved words are kept by", async () => {
+  const w = browser({ "old.md": "# Old\n" }), gone = w.tab(), one = w.tab();
+  await gone.open(gone.script("old.md"));
+  gone.type("# Old\n\nNot saved.\n");
+  gone.crash();
+  w.local.set("draft:old.md", JSON.stringify({ text: "# Old\n\nFrom before.\n", at: 1, asks: [] }));
+  const mine = one.script("old.md");
+  await one.open(mine);
+  one.state.pendingDraft = null; // typed in a tab opened before the other one crashed
+  w.full = true;
+  one.type("# New\n");
+  await one.save();
+  assert.equal(w.files.get(one.state.name), "# New\n", "saved all the same");
+  const next = w.tab();
+  await next.open(next.script(one.state.name));
+  assert.match(next.banner(), /^Unsaved changes from/, "still found under the script's name");
+  // With room again the next save gives the script its title's name, and the words go along.
+  w.full = false;
+  one.type("# New\n\nMore.\n");
+  await one.save();
+  assert.equal(one.state.name, "new.md");
+  const last = w.tab();
+  await last.open(last.script("new.md"));
+  assert.match(last.banner(), /^Unsaved changes from/);
+  assert.deepEqual([...w.local.keys()].filter((k) => k.endsWith("old.md")), []);
+});
+
+test("a rename the browser refuses leaves no copies of the words under the new name", async () => {
+  const w = browser({ "old.md": "# Old\n" }), one = w.tab();
+  w.local.set("draft:old.md", JSON.stringify({ text: null, at: 1, asks: [{ id: "q", scope: "script", action: "ask", status: "waiting" }] }));
+  await one.open(one.script("old.md"));
+  one.box.copies.rename = async () => false;
+  one.type("# New\n");
+  await one.save();
+  assert.equal(one.state.name, "old.md");
+  assert.deepEqual([...w.local.keys()].filter((k) => k.endsWith("new.md")), []);
+});
+
+test("words discarded while their save still ran do not come back when that save fails, nor reach the file", async () => {
+  for (const fails of [true, false]) {
+    const w = browser({ f: "# F\n", g: "# G\n" }), one = w.tab(), f = one.file("f"), g = one.file("g");
+    let go;
+    await one.open(g);
+    one.type("# G\n\nSlow.\n");
+    w.slow = new Promise((r) => { go = r; });
+    one.save();
+    await one.open(f); // f's own save waits behind g's
+    one.type("# F\n\nDropped.\n");
+    await one.open(g);
+    await one.open(f);
+    assert.match(one.banner(), /^Unsaved changes from/);
+    await one.click("Discard");
+    await one.open(g);
+    w.off = fails;
+    go();
+    await settle();
+    w.off = false;
+    assert.ok(!w.words().includes("# F\n\nDropped.\n"), "not kept again");
+    assert.equal(w.files.get("f"), "# F\n", "not written");
+    await one.open(f);
+    assert.equal(one.banner(), "");
+  }
+});
+
+test("a running save that fails after Discard brings nothing back; the same words typed again are kept", async () => {
+  const w = browser({ f: "# F\n", g: "# G\n" }), one = w.tab(), f = one.file("f");
+  let go;
+  await one.open(f);
+  one.type("# F\n\nDropped.\n");
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  await one.open(one.file("g"));
+  await one.open(f);
+  await one.click("Discard");
+  await one.open(one.file("g"));
+  w.off = true;
+  go();
+  await settle();
+  assert.deepEqual(w.words(), []);
+  await one.open(f);
+  assert.equal(one.banner(), "");
+  one.type("# F\n\nDropped.\n");
+  await one.open(one.file("g"));
+  assert.deepEqual(w.words(), ["# F\n\nDropped.\n"]);
+});
+
+test("an older save that fails never takes the place of newer words kept since", async () => {
+  const w = browser({ f: "# F\n", g: "# G\n" }), one = w.tab(), f = one.file("f");
+  let go;
+  await one.open(f);
+  one.type("# F\n\nOne.\n");
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  one.type("# F\n\nOne two.\n");
+  await one.open(one.file("g"));
+  w.failOnce = true; // the first write fails, the one after it lands
+  go();
+  await settle();
+  assert.equal(w.files.get("f"), "# F\n\nOne two.\n");
+  assert.deepEqual(w.words(), [], "the older words are not left behind as unsaved");
+});
+
+test("a background script's answer never replaces what was typed in the same video opened again and left", async () => {
+  const w = browser({ "v:script": "# V\n", "x:script": "# X\n" }), one = w.tab();
+  const kept = { handle: one.helper.makeHandle("v"), name: "script.md", doc: Doc.parse("# V\n\nThe answer.\n"), savedText: "# V\n", asks: [] };
+  await one.video("v");
+  one.type("# V\n\nTyped here.\n");
+  w.off = true;
+  await one.video("x");
+  one.box.persistKept(kept);
+  assert.deepEqual(w.words(), ["# V\n\nThe answer.\n", "# V\n\nTyped here.\n"]);
+  kept.savedText = "# V\n\nThe answer.\n";
+  one.box.persistKept(kept);
+  assert.deepEqual(w.words(), ["# V\n\nTyped here.\n"]);
+});
+
+test("words set aside go along when the script takes its title's name, and are still offered", async () => {
+  const w = browser({ "old.md": "# Old\n", g: "# G\n" }), one = w.tab(), two = w.tab(), mine = one.script("old.md");
+  await one.open(mine);
+  one.type("# Old\n\nFrom A.\n");
+  w.files.set("old.md", "# Old\n\nFrom outside.\n");
+  await one.save();
+  await one.open(one.file("g"));
+  w.now += 10;
+  two.saving.drafts.set("old.md", { text: "# Old\n\nFrom B.\n", at: w.now, asks: [] });
+  two.crash();
+  await one.open(mine);
+  await one.click("Restore");
+  await one.save();
+  one.state.doc = Doc.parse("# New\n\nFrom B.\n"); // saved before the pause that keeps a copy
+  await one.save();
+  assert.equal(one.state.name, "new.md");
+  one.type("# New\n\nFrom B, and on.\n");
+  await one.save();
+  one.hide();
+  await settle();
+  assert.deepEqual(w.words(), ["# Old\n\nFrom A.\n"]);
+  await one.open(one.file("g"));
+  await one.open(mine);
+  await one.click("Restore");
+  assert.equal(one.text(), "# Old\n\nFrom A.\n");
+});
+
+test("New script waits too while the words here can be neither saved nor kept", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab();
+  await one.open(one.file("f"));
+  Object.assign(w, { full: true, off: true });
+  one.type("# F\n\nMine.\n");
+  await one.box.newScript();
+  assert.equal(one.text(), "# F\n\nMine.\n");
+  assert.equal(one.banner(), "Couldn't open a new script: this browser can't keep the unsaved words here");
+});
+
+for (const opener of ["New script", "an agent's new script"]) {
+  test(`words typed while the browser makes the file of ${opener} are not lost when its storage is full`, async () => {
+    const w = browser(), one = w.tab(), { box } = one, dropped = [];
+    let made;
+    box.loadText("# Demo\n", { name: "demo.md" }); // clean, without a file
+    box.browserSaving = true;
+    box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: one.script(name), modified: 1 }; };
+    box.copies.discard = async (name) => { dropped.push(name); return true; };
+    w.full = true;
+    const opening = opener === "New script" ? box.newScript() : box.openScript({ markdown: "# Agent\n" });
+    await settle();
+    one.type("# Demo\n\nTyped meanwhile.\n");
+    made();
+    const answer = await opening;
+    assert.equal(one.text(), "# Demo\n\nTyped meanwhile.\n");
+    if (opener === "New script") {
+      assert.match(one.banner(), /can't keep the unsaved words here$/);
+      assert.deepEqual(dropped, ["untitled-script.md"], "the empty file made for it goes");
+    } else {
+      assert.match(answer.result, /^Saved as agent\.md in the person's browser, not opened: .*can't be saved/);
+      assert.equal(answer.kept.name, "agent.md", "the agent's words stay in their own file");
+    }
+  });
+}
+
+test("words on offer that the full storage refused stay on offer when another tab keeps newer ones", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab(), two = w.tab(), file = one.file("f");
+  await one.open(file);
+  w.full = true;
+  one.type("# F\n\nFrom A.\n");
+  w.files.set("f", "# F\n\nTheirs.\n");
+  await one.save();
+  await one.click("Open that version");
+  w.full = false; // room for the other tab's words only
+  w.now += 10;
+  two.saving.drafts.set("file:f", { text: "# F\n\nFrom B.\n", at: w.now, asks: [] });
+  w.full = true;
+  await one.open(file);
+  await one.click("Restore");
+  assert.equal(one.text(), "# F\n\nFrom A.\n", "the only copy of these words comes first");
+  await one.save();
+  assert.equal(w.files.get("f"), "# F\n\nFrom A.\n");
+  await one.open(file);
+  await one.click("Restore");
+  assert.equal(one.text(), "# F\n\nFrom B.\n", "the stored ones are offered after it");
+});
+
+test("a late answer kept beside the same video opened again keeps the open asks of its script", async () => {
+  const w = browser({ "v:script": "# V\n" }), one = w.tab();
+  await one.video("v");
+  one.type("# V\n\nTyped here.\n");
+  const doc = Doc.parse("# V\n\nThe answer.\n"), blockId = doc.blocks.at(-1).id;
+  const ask = { id: "a1", scope: "selection", action: "simpler", status: "waiting", blockId, quote: "answer", start: 4, end: 10 };
+  w.off = true;
+  one.box.saveKept({ handle: one.helper.makeHandle("v"), name: "script.md", doc, savedText: "# V\n", browser: false, asks: [ask] });
+  await settle();
+  one.type("# V\n");
+  one.hide();
+  one.crash();
+  const two = w.tab();
+  await two.video("v");
+  await two.click("Restore");
+  assert.equal(two.text(), "# V\n\nThe answer.\n");
+  assert.equal(two.state.asks.map((a) => a.id).join(), "a1");
+});
+
+test("a script the person opens while an agent's new one is made is not told that the new one couldn't open", async () => {
+  const w = browser({ f: "# F\n" }), one = w.tab(), { box } = one;
+  let made;
+  await one.open(one.file("f"));
+  box.browserSaving = true;
+  box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: one.script(name), modified: 1 }; };
+  const opening = box.openScript({ markdown: "# Agent\n" });
+  await settle();
+  box.loadText("# Demo\n", { name: "demo.md" });
+  Object.assign(w, { full: true, off: true });
+  one.type("# Demo\n\nTyped here.\n");
+  made();
+  assert.match((await opening).result, /not opened: another script opened meanwhile/);
+  assert.equal(one.banner(), "");
+  assert.equal(one.text(), "# Demo\n\nTyped here.\n");
+});
+
+/* ---------- TOOLS-655: saving never blocks or drops your text ---------- */
+
+test("the first save of a new Studio script writes the file, also when the script was left first (SCRIPT-EDITOR-3)", async () => {
+  for (const leave of [false, true]) {
+    const w = browser({ "x:script": "# X\n" }), one = w.tab();
+    await one.video("new");
+    one.type("# new\n\nFirst words.\n");
+    if (leave) await one.video("x"); else await one.save();
+    assert.equal(w.files.get("new:script"), "# new\n\nFirst words.\n");
+    assert.equal(one.state.conflict, false);
+    assert.equal(one.banner(), "");
+    if (leave) continue;
+    one.type("# new\n\nFirst words. More.\n");
+    await one.save();
+    assert.equal(w.files.get("new:script"), "# new\n\nFirst words. More.\n");
+  }
+});
+
+test("a new Studio script never writes over a file someone else just made, nor brings back one that was deleted", async () => {
+  const w = browser(), one = w.tab(), asks = /^The file changed on disk/;
+  await one.video("new");
+  one.type("# new\n\nMine.\n");
+  w.files.set("new:script", "# Theirs\n");
+  await one.save();
+  assert.match(one.banner(), asks);
+  assert.equal(w.files.get("new:script"), "# Theirs\n");
+  // Their file goes again: it has been there, so the question stays.
+  w.files.delete("new:script");
+  await one.save();
+  assert.match(one.banner(), asks);
+  assert.equal(w.files.has("new:script"), false);
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+  // Deleted after this script's own save: no save makes it again by itself.
+  w.files.delete("new:script");
+  one.type("# new\n\nMine, and on.\n");
+  await one.save();
+  assert.match(one.banner(), asks);
+  assert.equal(w.files.has("new:script"), false);
+});
+
+async function changedOnDisk() {
+  const w = browser({ f: "# F\n", g: "# G\n", "v:script": "# V\n" }), one = w.tab();
+  await one.open(one.file("f"));
+  one.type("# F\n\nMine.\n");
+  w.files.set("f", "# F\n\nTheirs.\n");
+  await one.save();
+  assert.deepEqual(one.choices(), ["Save mine", "Open that version"]);
+  return { w, one };
+}
+
+test("the changed-on-disk question stays when another line comes: a file that can't be opened, or a video not switched to (SCRIPT-EDITOR-6)", async () => {
+  const { w, one } = await changedOnDisk();
+  await one.open({ id: "gone", name: "gone.md", getFile: async () => { throw new Error("NotFoundError"); } });
+  assert.match(one.banner(), /^The file changed on disk.* · Couldn't open gone\.md$/);
+  assert.deepEqual(one.choices().slice(0, 2), ["Save mine", "Open that version"]);
+  one.box.typing = true;
+  await one.video("v");
+  await one.click("Stay here");
+  assert.match(one.banner(), /^The file changed on disk/);
+  assert.deepEqual(one.choices(), ["Save mine", "Open that version"]);
+  await one.click("Save mine");
+  assert.equal(w.files.get("f"), "# F\n\nMine.\n");
+  assert.equal(one.banner(), "", "answered: it does not come back");
+  one.box.hideBanner();
+  assert.equal(one.banner(), "");
+});
+
+test("a changed-on-disk question goes with its script, and with that version once it opens", async () => {
+  for (const next of ["another script", "that version"]) {
+    const { one } = await changedOnDisk();
+    if (next === "another script") await one.open(one.file("g")); else await one.click("Open that version");
+    one.box.hideBanner();
+    assert.equal(one.banner(), "", next);
+  }
+});
+
+test("\"Open that version\" of a file that can't be read asks again", async () => {
+  const { one } = await changedOnDisk();
+  one.state.handle.getFile = async () => { throw new Error("NotFoundError"); };
+  await one.click("Open that version");
+  assert.match(one.banner(), /^The file changed on disk.* · Couldn't open script\.md$/);
+  assert.deepEqual(one.choices().slice(0, 2), ["Save mine", "Open that version"]);
+});
+
+test("a save that fails after its video was opened again keeps the open asks of its words", async () => {
+  const w = browser({ "v:script": "# V\n", "x:script": "# X\n" }), one = w.tab();
+  let go;
+  await one.video("v");
+  one.type("# V\n\nThe words.\n");
+  one.state.asks.push({ id: "a1", scope: "selection", action: "simpler", status: "waiting", blockId: one.state.doc.blocks.at(-1).id, quote: "words", start: 4, end: 9 });
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  one.type("# V\n");
+  await one.video("x");
+  await one.video("v");
+  w.off = true;
+  go();
+  await settle();
+  one.crash();
+  const two = w.tab();
+  await two.video("v");
+  await two.click("Restore");
+  assert.equal(two.text(), "# V\n\nThe words.\n");
+  assert.equal(two.state.asks.map((a) => a.id).join(), "a1");
+});
+
+test("a file made for a new Studio script between its check and its write is not written over", async () => {
+  const w = browser(), one = w.tab();
+  let go;
+  await one.video("new");
+  one.type("# new\n\nMine.\n");
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  w.files.set("new:script", "# Theirs\n");
+  go();
+  await settle();
+  assert.match(one.banner(), /^The file changed on disk/);
+  assert.equal(w.files.get("new:script"), "# Theirs\n");
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+});
+
+test("a new Studio script's file that appears with exactly the starter text is saved into without a question", async () => {
+  const w = browser(), one = w.tab();
+  await one.video("new");
+  const starter = one.text();
+  one.type("# new\n\nMine.\n");
+  w.files.set("new:script", starter);
+  await one.save();
+  assert.equal(one.banner(), "");
+  assert.equal(one.state.conflict, false);
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+});
+
+test("a file that appears with the starter text and gets another word between the check and the write keeps its words", async () => {
+  const w = browser(), one = w.tab();
+  let go;
+  await one.video("new");
+  const starter = one.text();
+  one.type("# new\n\nMine.\n");
+  w.files.set("new:script", starter);
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  assert.equal(w.slow, null, "the check is done, the write waits");
+  w.files.set("new:script", `${starter}Theirs.\n`);
+  go();
+  await settle();
+  assert.match(one.banner(), /^The file changed on disk/);
+  assert.equal(w.files.get("new:script"), `${starter}Theirs.\n`);
+});
+
+test("Save mine never writes over words that could not be read: it asks again once they can", async () => {
+  const w = browser(), one = w.tab();
+  let go;
+  await one.video("new");
+  one.type("# new\n\nMine.\n");
+  w.slow = new Promise((r) => { go = r; });
+  one.save();
+  await settle();
+  w.files.set("new:script", "# Theirs\n");
+  w.unread = true; // the write is refused, and the read after it fails
+  go();
+  await settle();
+  assert.match(one.banner(), /^The file changed on disk/);
+  w.files.set("new:script", "# Theirs\n\nAnd more.\n");
+  w.unread = false;
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# Theirs\n\nAnd more.\n");
+  assert.match(one.banner(), /^The file changed on disk/, "asked again");
+  await one.click("Save mine");
+  assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
+  assert.equal(one.state.conflict, false);
+});

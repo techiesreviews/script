@@ -30,9 +30,10 @@ export function writtenStore(storage, prefix = "") {
 }
 
 /**
- * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, showSwitchBanner, exportPrompter, written })
+ * createStudioHelper({ client, getState, isDirty, isActivelyTyping, loadScript, mayLeave, showSwitchBanner, exportPrompter, written })
  * Coordinates loading the active video's `script` role and auto-saving edits back to `05 Script and notes/script.md`
  * (and `prompter` / `brollMd` roles when saving), without clobbering active typing or unsaved local edits.
+ * `mayLeave(title)`: whether the script open now may make way for the video `title` (its words are safe).
  * `written` ({ get(key), set(key, value) }) keeps the fingerprint of what this editor last wrote to those two files;
  * the app gives local storage, so it outlives a reload.
  */
@@ -42,6 +43,7 @@ export function createStudioHelper({
   isDirty,
   isActivelyTyping = () => false,
   loadScript,
+  mayLeave = async () => true,
   showSwitchBanner = () => {},
   exportPrompter = () => "",
   written = new Map(),
@@ -59,11 +61,14 @@ export function createStudioHelper({
     return videos.find((v) => v.id === id) || null;
   }
 
+  // `absent`: the video had no script when it opened here, and no file was seen or written since. Only then is a file
+  // that is still missing no change: one that was there and is gone was deleted by someone (saving.js diskConflict).
   // `version`: which text this handle last read or wrote, as the helper named it. A save sends it along, so the helper
   // refuses it (409) when another page or agent wrote in between. An older helper names none and refuses nothing.
-  function makeHandle(videoId, { title = "", role = "script", name = "script.md", version = "" } = {}) {
+  function makeHandle(videoId, { title = "", role = "script", name = "script.md", version = "", absent = false } = {}) {
     return {
       helper: true,
+      absent,
       videoId,
       role,
       name,
@@ -72,9 +77,11 @@ export function createStudioHelper({
       async getFile() {
         const res = await client.readRole(videoId, role);
         this.version = versionIn(res);
+        if (res) this.absent = false;
         const text = typeof res?.text === "string" ? res.text : "";
         return {
           lastModified: Date.now(),
+          unchanged: this.absent, // nothing there yet, as when the script opened
           async text() { return text; },
         };
       },
@@ -119,10 +126,12 @@ export function createStudioHelper({
     try {
       const res = await client.writeRole(handle.videoId, handle.role || "script", text, { base: handle.version });
       handle.version = res?.version || "";
+      handle.absent = false;
     } catch (e) {
       // The person now chooses. Keeping their own version replaces the words that are there at this moment.
-      // When that read fails too, the version is forgotten, so "Save mine" is not refused a second time.
-      if (e?.status === 409) await handle.getFile().catch(() => { handle.version = ""; });
+      // When that read fails, "Save mine" is refused and asked again: it never goes out without a version, over words
+      // nobody saw.
+      if (e?.status === 409) await handle.getFile().catch(() => {}); // safe to drop: the last version read stays
       throw e;
     }
     if ((handle.role || "script") === "script") {
@@ -143,11 +152,14 @@ export function createStudioHelper({
       return { action: "error", videoId };
     }
     if (load !== loads) return { action: "skip", reason: "newer-pick", videoId };
+    // The script open now stays when its words can be neither saved nor kept (the app says so).
+    if (!(await mayLeave(meta.title || meta.name || videoId))) return { action: "skip", reason: "unsaved", videoId };
+    if (load !== loads) return { action: "skip", reason: "newer-pick", videoId };
     if (res == null || typeof res.text !== "string") {
       if (!createIfMissing) return { action: "missing", videoId };
       const title = meta.title || meta.name || videoId;
       const initial = `# ${title}\n\n`;
-      const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none" });
+      const handle = makeHandle(videoId, { title, role: "script", name: "script.md", version: "none", absent: true });
       activeVideoId = videoId;
       loadScript(initial, { handle, name: handle.name, modified: 0, fresh: true, video: meta });
       return { action: "created", videoId };

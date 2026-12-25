@@ -78,7 +78,7 @@ function setup({ text = "# A\n\nOne.\n", handle = { name: "a.md" } } = {}) {
 test("saving: the interface is small, and app.js reaches saving only through it", () => {
   const { saving } = setup();
   assert.deepEqual(Object.keys(saving).sort(), ["allow", "drafts", "flush", "idle", "open", "queued", "save", "saveAs", "saveLeft", "saveMine", "schedule", "stop"]);
-  assert.deepEqual(Object.keys(saving.drafts).sort(), ["del", "get", "move", "set"]);
+  assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "discarded", "drop", "failed", "get", "keep", "movable", "move", "offer", "ready", "restore", "saved", "set", "step", "stored", "take", "wrote"]);
   assert.equal(AUTOSAVE_MS, 1500);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /save-queue\.js|(Q|SaveQueue)\.(queueSave|settleQueue|splitQueue|changedOnDisk)/, "the save queue is the module's own");
@@ -251,6 +251,25 @@ test("saving: Save as onto a file that has its key already keeps that key; the d
   assert.equal(t.s.store.has("draft:file:b"), false);
   assert.deepEqual(t.s.store.get("draft:file:a"), { text: null, at: 1, asks: [{ id: "mine" }] });
 });
+test("saving: Save as of a browser script takes a crashed tab's draft along to the file; an open tab's stays (TOOLS-654)", async () => {
+  const s = setup({ text: "# A\n\nOne.\n", handle: { name: "a.md" } });
+  s.script.inBrowser = true;
+  s.files.port.pickSave = async () => ({ name: "script.md", path: "b/script.md" });
+  s.ports.drafts.keys = (prefix) => [...s.store.keys()].filter((k) => k.startsWith(prefix));
+  s.ports.tab = "me";
+  s.ports.gone = async (tab) => tab === "crashed";
+  s.ports.keys = { of: (h, name) => (h?.path ? "file:b" : name), adopt: async () => "file:b" };
+  s.ports.on.renamed = (from, to, o) => s.saving.drafts.move(from, to, o); // as app.js moveKeys does
+  s.saving = createSaving(s.ports);
+  const words = (text) => ({ text, at: 1, asks: [] });
+  s.store.set("tabDraft:crashed:a.md", words("crashed"));
+  s.store.set("tabDraft:open:a.md", words("open"));
+  s.store.set("tabDraft:crashed:file:b", words("what the file held before"));
+  await s.saving.saveAs();
+  await until(() => s.store.has("tabDraft:crashed:file:b") && !s.store.has("tabDraft:crashed:a.md"));
+  assert.deepEqual([...s.store].map(([k, v]) => [k, v.text]).sort(), [["tabDraft:crashed:file:b", "crashed"], ["tabDraft:open:a.md", "open"]]);
+});
+
 // Second look on the release (PR #89, P1): the draft kept for what the picked file held before goes, but not when the
 // picked file is the script's own: its draft was kept as the person left it while the key was still on its way.
 // `adopt` waits here until the test lets it answer.
@@ -1542,4 +1561,62 @@ test("saving: a refused save of a script the person already left keeps its words
   assert.notEqual(script.conflict, true);
   assert.equal(events.some((e) => e[0] === "conflict"), false);
   assert.deepEqual(files.log, []);
+});
+
+/* ---------- TOOLS-655: saving never blocks or drops your text ---------- */
+
+test("saving: a script opened, changed and left while another one gets its browser file still reaches its own file (SCRIPT-EDITOR-9)", async () => {
+  const s = setup({ handle: null });
+  const make = s.ports.browser.create, b = { name: "b.md" }, c = { name: "c.md" };
+  let go;
+  s.files.outside("b.md", "# B\n");
+  s.files.outside("c.md", "# C\n");
+  s.ports.browser.create = async (...a) => { await new Promise((r) => { go = r; }); return make(...a); };
+  s.open(null, "# A\n");
+  s.ed.text = "# A\n\nNew.\n";
+  const run = s.saving.save();
+  await until(() => go);
+  s.open(b, "# B\n");
+  s.ed.text = "# B\n\nTyped.\n";
+  s.saving.save();
+  s.open(c, "# C\n");
+  go();
+  await run;
+  await until(() => !s.script.saving);
+  assert.equal(s.files.disk.get("from-title.md").text, "# A\n\nNew.\n");
+  assert.equal(s.files.disk.get("b.md").text, "# B\n\nTyped.\n");
+  assert.equal(s.files.disk.get("c.md").text, "# C\n");
+  assert.equal(s.script.handle, c);
+});
+
+test("saving: a save asked for twice while the script gets its browser file is not made again as another file", async () => {
+  const s = setup({ handle: null }), made = [];
+  const make = s.ports.browser.create;
+  let go;
+  s.ports.browser.create = async (...a) => { made.push(a[0]); await new Promise((r) => { go = r; }); return make(...a); };
+  s.open(null, "# A\n");
+  s.ed.text = "# A\n\nNew.\n";
+  const run = s.saving.save();
+  await until(() => go);
+  s.saving.save();
+  go();
+  await run;
+  await until(() => !s.script.saving);
+  assert.deepEqual(made, ["from-title.md"]);
+});
+
+test("app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)", () => {
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8"), page = new Map();
+  const $ = (sel) => page.get(sel) ?? page.set(sel, { dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {} }).get(sel);
+  const at = app.indexOf("\nfunction renderSaveState(") + 1, state = { handle: { name: "a.md" }, inBrowser: true, saving: false, autoSaving: false };
+  const render = new Function("$", "state", "isDirty", `${app.slice(at, app.indexOf("\n}\n", at) + 2)}; return renderSaveState;`)($, state, () => true);
+  for (const saving of [true, false]) {
+    Object.assign(state, { saving, autoSaving: saving });
+    render();
+    assert.equal($("#saveAsAction").attrs["aria-disabled"], String(saving));
+    assert.equal($("#saveAsNote").textContent, saving ? "· Saving…" : "(.md)");
+  }
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="saveAsAction"[^\n]*Markdown file <span id="saveAsNote">\(\.md\)</);
+  assert.match(app, /if \(!b \|\| b\.getAttribute\("aria-disabled"\) === "true"\) return;/, "a click then does nothing but leave the menu open");
 });

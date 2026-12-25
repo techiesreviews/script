@@ -69,12 +69,12 @@ test("new-script link: the page reads it at the end of startup and whenever the 
 
 // Runs the page's openNewLink with the address, the page state and openScript's answer given. `question` is a
 // question on screen (the file changed on disk, or an agent wants to open a script).
-function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false, pendingDraft = null, conflict = false, question = false }) {
+function linkFixture({ hash, answer, guest = false, room = false, sharing = false, doc = null, handle = null, dirty = false, pendingDraft = null, conflict = false, question = false, kept = true }) {
   const start = APP.indexOf("\nfunction openNewLink() {") + 1;
   const calls = [];
   const sandbox = {
     roomLink: room ? {} : null, state: { guest, doc, handle, pendingDraft, conflict }, together: sharing ? { sharing: true } : null, isDirty: () => dirty,
-    askingToOpen: null,
+    askingToOpen: null, persistDraft: () => kept,
     parseLink: (h) => (h.startsWith("#room=") ? {} : null), readNewLink, location: { hash, pathname: "/", search: "" },
     history: { replaceState: (_, __, url) => { calls.push(["address", url]); sandbox.location.hash = ""; } },
     // A line with its own button records the button's label and what a click on it does.
@@ -115,6 +115,8 @@ test("new-script link: a refused or failed open says so, with what the person ca
   // Unsaved changes waiting for Restore or Discard: the line keeps those buttons (quietLine) and says to choose.
   assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, pendingDraft: {} })).at(-1),
     ["line", "Couldn't open the new script. Choose Restore or Discard first, then send it again."]);
+  // Words the browser has no room for (TOOLS-654): sending it again alone would be refused the same way.
+  assert.match((await go({ hash: words, answer: refused, doc: {}, handle: {}, kept: false })).at(-1)[1], /can't keep the unsaved words here: save them as a file first/);
   // The file-changed answer still owed with its question gone ("Open that version" found no file): the line says so.
   assert.deepEqual((await go({ hash: words, answer: refused, doc: {}, handle: {}, conflict: true })).at(-1),
     ["line", "Couldn't open the new script. The file changed on disk: open another script, then send it again."]);
@@ -193,8 +195,9 @@ test("new-script link: a line shown over a question is not a question, so the li
 });
 
 test("new-script link: both questions are marked when they are shown", () => {
-  const conflict = APP.slice(APP.indexOf("conflict: (at) =>"), APP.indexOf("\n", APP.indexOf("conflict: (at) =>")));
-  assert.match(conflict, /showBanner\(`The file changed on disk at[^\n]*\); markQuestion\(\); \},$/);
+  const conflict = APP.slice(APP.indexOf("\nfunction askConflict("), APP.indexOf("\n}\n", APP.indexOf("\nfunction askConflict(")));
+  assert.match(conflict, /showBanner\(`The file changed on disk at[^]*\]\);\n  markQuestion\(\);/);
+  assert.match(APP, /\n    conflict: \(at\) => askConflict\(at\),\n/);
   assert.match(APP, /else emptyNote\(text, \[\["Open", open\], \["Not now", notNow\]\]\);\n  markQuestion\(\);\n  line = lineSeq;/);
 });
 
@@ -256,7 +259,7 @@ test("new script from words: a script the person opened meanwhile is never repla
   const branch = body.slice(body.indexOf("if (args.markdown != null) {"));
   assert.match(branch, /const was = openedNow\(\);/);
   const waits = branch.indexOf("await createBrowserScript(");
-  const keep = branch.indexOf("if (made && openedNow() !== was) {");
+  const keep = branch.indexOf("if (made && (!safe || openedNow() !== was)) {");
   const refuse = branch.indexOf("if (openedNow() !== was) return { error:");
   const loads = [branch.indexOf("loadText(args.markdown, { name, handle: made.handle"), branch.indexOf("loadText(args.markdown, { name });")];
   assert.ok(waits > 0 && keep > waits && refuse > keep, "checked after the waits: a browser copy is kept, an unsaved one refused");

@@ -33,7 +33,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 24 files, 622075 bytes; on first use: broll-app.js + broll.js, 164970 bytes
+ℹ startup: 25 files, 645933 bytes; on first use: broll-app.js + broll.js, 164970 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -344,6 +344,51 @@
 ✔ wholeText: the script's own line endings, null for the same text; the old copy stays exactly as it was
 ✔ keepIds: blocks left word for word keep their ids, once each
 ✔ titleFileName: a script in the browser takes its title's name; its own name counts as free (step J)
+✔ a Studio video's unsaved words are offered back after a crash, and Restore brings them back (SCRIPT-EDITOR-1)
+✔ a Studio video left with unsaved words offers them when it is picked again (SCRIPT-EDITOR-1)
+✔ "Open that version" offers your own words of a Studio video (SCRIPT-EDITOR-2)
+✔ "Open that version" offers your own words of a Studio video, also when the browser's storage is full (SCRIPT-EDITOR-2)
+✔ a tab that saves or hides never deletes or replaces another tab's unsaved words (SCRIPT-EDITOR-4)
+✔ a late answer in a Studio script kept aside leaves the unsaved words of a browser script.md alone (missed item)
+✔ a late answer never replaces the copy of the same video opened again in this tab
+✔ words kept by an older version of the editor are still found, however old, and go once they are in the file
+✔ Discard is final for the words of a closed tab, and offers the next closed tab's words
+✔ Discard in one tab leaves the words of a tab that is still open, and does not ask about them again there
+✔ open asks of a closed tab come back once: the tab that takes them over is the only one that keeps them
+✔ words that reached their file after the script was left are not offered later, when the file has moved on
+✔ a renamed script takes the copies of closed tabs along; an open tab's copy stays where that tab writes it
+✔ a copy that can't be told to be from a closed tab stays, and is still offered
+✔ app: each tab has an id of its own and holds it, and local storage can list the drafts
+✔ a late answer that can't be written keeps the typed words of the same video opened again, and is offered itself
+✔ Discard with another tab's words next: the open asks of the discarded copy come along, whatever the next choice is
+✔ Restore of another tab's newer words keeps the words this tab left itself, and offers them next
+✔ words set aside in a tab that is still open are not another tab's to delete
+✔ a script whose words can be neither saved nor kept stays open, and the line on screen says so
+✔ with the browser's storage full, a script that can be saved is saved before another one opens; one that can't stays
+✔ words on offer that the full storage could not take stay until the person chooses
+✔ a title that changes while the browser's storage is full leaves the script under the name its unsaved words are kept by
+✔ a rename the browser refuses leaves no copies of the words under the new name
+✔ words discarded while their save still ran do not come back when that save fails, nor reach the file
+✔ a running save that fails after Discard brings nothing back; the same words typed again are kept
+✔ an older save that fails never takes the place of newer words kept since
+✔ a background script's answer never replaces what was typed in the same video opened again and left
+✔ words set aside go along when the script takes its title's name, and are still offered
+✔ New script waits too while the words here can be neither saved nor kept
+✔ words typed while the browser makes the file of New script are not lost when its storage is full
+✔ words typed while the browser makes the file of an agent's new script are not lost when its storage is full
+✔ words on offer that the full storage refused stay on offer when another tab keeps newer ones
+✔ a late answer kept beside the same video opened again keeps the open asks of its script
+✔ a script the person opens while an agent's new one is made is not told that the new one couldn't open
+✔ the first save of a new Studio script writes the file, also when the script was left first (SCRIPT-EDITOR-3)
+✔ a new Studio script never writes over a file someone else just made, nor brings back one that was deleted
+✔ the changed-on-disk question stays when another line comes: a file that can't be opened, or a video not switched to (SCRIPT-EDITOR-6)
+✔ a changed-on-disk question goes with its script, and with that version once it opens
+✔ "Open that version" of a file that can't be read asks again
+✔ a save that fails after its video was opened again keeps the open asks of its words
+✔ a file made for a new Studio script between its check and its write is not written over
+✔ a new Studio script's file that appears with exactly the starter text is saved into without a question
+✔ a file that appears with the starter text and gets another word between the check and the write keeps its words
+✔ Save mine never writes over words that could not be read: it asks again once they can
 ✔ every old button is a typed command that makes the same ask
 ✔ anything else is an ask with the words as typed; nothing typed does nothing
 ✔ guests keep what they could do: asks and Suggest B-roll go through, adding a shot is the host's
@@ -479,7 +524,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 24 files, 622075 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 25 files, 645933 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -585,6 +630,7 @@
 ✔ saving: a script the person left that cannot be written keeps its text as a draft stamped by the clock
 ✔ saving: Save as to another file of the same name gives it this script's keys under its own key; the old key's draft goes
 ✔ saving: Save as onto a file that has its key already keeps that key; the draft kept for what the file held before goes
+✔ saving: Save as of a browser script takes a crashed tab's draft along to the file; an open tab's stays (TOOLS-654)
 ✔ saving: Save as onto the script's own file, left before its key is kept: the draft kept for it as it was left stays
 ✔ saving: Save as onto another file, left before its key is kept: only the draft kept for what that file held before goes
 ✔ saving: Save as of a browser script, left before the file's key is kept: its own draft and its browser copy stay (R7-17)
@@ -637,6 +683,11 @@
 ✔ saving, two tabs: a new script and a renamed one never land on a name another tab is taking at the same moment
 ✔ saving, two tabs: a new script left as it came is deleted only while it still holds those words and no other tab has it open or saves into it
 ✔ saving: app.js makes, renames and discards browser scripts only through the locked steps
+✔ saving: a save the Studio helper refuses asks the person which version to keep, and Save mine then writes
+✔ saving: a refused save of a script the person already left keeps its words as a draft and does not touch the open one
+✔ saving: a script opened, changed and left while another one gets its browser file still reaches its own file (SCRIPT-EDITOR-9)
+✔ saving: a save asked for twice while the script gets its browser file is not made again as another file
+✔ app: Export's Markdown file can't be chosen while a save runs, and says why (SCRIPT-EDITOR-10)
 ✔ script keys: a file gets a key of its own; the same file again gets it too; another file of that name gets another
 ✔ script keys: keyOf gives a looked-up file's key; any other script (in the browser, without a file) goes by its name
 ✔ script keys: the ids are kept, so the next page finds a file's key again
@@ -676,6 +727,7 @@
 ✔ script keys: a name whose copies fail at the move keeps everything and its files get no id; the other names go on; not marked done
 ✔ script keys: ids that can't be kept at the move: no name lets go, and it is not marked done
 ✔ script keys: a name that can't let go at the move: not marked done, its files keep their ids, and the next page finishes it
+✔ hand-over: the drafts this tab and closed tabs kept under a name go to the file too; an open tab keeps its own (TOOLS-654)
 ✔ hand-over (P0): a draft that can't be read stops it: never taken for "no draft", nothing is written and nothing is deleted
 ✔ hand-over: any other read that fails stops it the same way: the name's link or list, a file's own place, the browser folder
 ✔ hand-over: the copies come first and delete nothing; the name lets go only when asked, and then of everything
@@ -742,6 +794,7 @@
 ✔ follow: a link cut by the span keeps the words that are left; an ask before it stays on its own copy
 ✔ kit specs: the evidence has no times, so two runs in a row give the same file, also when a test fails
 ✔ kit specs: --affected (what kit pr runs) takes an optional --base REF and runs every test; other words are refused
+✔ the shared suite files are the ones techies-suite built, with no change by hand
 ✔ 6-folder routing: writeFolder routes all script, cue, B-roll, link and picture files into 05 Script and notes/
 ✔ 6-folder routing: existing 05 Script and notes/prompter.md is kept and used for prompter-link.txt
 ✔ 6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05 Script and notes/ and flat root
@@ -765,6 +818,11 @@
 ✔ studio helper: what it wrote outlives a reload, and a blocked storage still remembers in this tab
 ✔ studio helper fallback: offline helper probe fails silently and read errors do not throw
 ✔ index.html enables optional Studio Helper on techies-suite element
+✔ studio helper: a save is refused when another page wrote after this one looked, and the person can then keep theirs
+✔ studio helper: a refusal stays a refusal when the file cannot be read again, and Save mine works once it was read
+✔ studio helper: a prompter file that changes between the look and the save keeps the other words
+✔ studio helper: a new script never lands on one that appeared after the look
+✔ the vendored helper client sends the version it is given, and tells a refusal by its status
 ✔ adapter: a snapshot rebuilds the script exactly, LF and CRLF
 ✔ adapter: edits made with doc.js travel as operations and give the same file
 ✔ adapter: attrs from someone else can't put text outside the blocks
@@ -843,9 +901,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 841
+ℹ tests 899
 ℹ suites 0
-ℹ pass 841
+ℹ pass 899
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

@@ -128,6 +128,12 @@ async function openTab(browserContextId, width, height) {
     settled: (label = "the script is saved") => page.until(`!document.querySelector("#layout").hidden && document.querySelector("#saveState").dataset.state === ""`, label),
     script: () => page.eval(`document.querySelector("#script").textContent`),
     errors: () => page.eval(`window.__errors`),
+    // The renderer dies: nothing runs on the way out.
+    crash: async () => {
+      page.send("Page.crash").catch(() => {}); // safe to drop: a crashed tab never answers
+      await sleep(500);
+      await send("Target.closeTarget", { targetId });
+    },
   };
   await page.send("Page.enable");
   await page.send("Runtime.enable");
@@ -141,6 +147,8 @@ const read = (page, dir, name) => page.eval(`(async () => { try { const d = awai
 const list = (page, dir) => page.eval(`(async () => { const out = []; try { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle(${JSON.stringify(dir)}); for await (const [n, h] of d.entries()) if (h.kind === "file") out.push(n); } catch { /* none */ } return out.sort(); })()`);
 // Writes a file on "disk" as another program would (a newer time, other text).
 const writeOutside = (page, name, text) => page.eval(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk", { create: true }); const h = await d.getFileHandle(${JSON.stringify(name)}, { create: true }); const w = await h.createWritable(); await w.write(${JSON.stringify(text)}); await w.close(); return true; })()`);
+// The newest draft kept for a script (each tab keeps its own, drafts.js), as its text in local storage; null for none.
+const KEPT = `((key) => Object.entries(localStorage).filter(([k]) => k === "script-editor:draft:" + key || k.startsWith("script-editor:tabDraft:") && k.split(":").slice(3).join(":") === key).map(([, v]) => v).sort((a, b) => JSON.parse(b).at - JSON.parse(a).at)[0] ?? null)`;
 const banner = (page) => page.eval(`document.querySelector("#banner").hidden ? "" : document.querySelector("#banner").textContent`);
 const clickBanner = (page, label) => page.eval(`(() => { const b = [...document.querySelectorAll("#banner button")].find((x) => x.textContent === ${JSON.stringify(label)}); if (b) b.click(); return !!b; })()`);
 async function openDisk(page, name) {
@@ -249,8 +257,8 @@ async function runDraft() {
   await page.click("#emptySample");
   await page.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the demo");
   await page.typeAtEnd(" Draft words here.", "page.");
-  await page.until(`!!localStorage.getItem("script-editor:draft:demo-good-script.md")`, "the draft is kept", 3000);
-  const draft = await page.eval(`JSON.parse(localStorage.getItem("script-editor:draft:demo-good-script.md"))`);
+  await page.until(`!!${KEPT}("demo-good-script.md")`, "the draft is kept", 3000);
+  const draft = await page.eval(`JSON.parse(${KEPT}("demo-good-script.md"))`);
   check(draft?.text?.includes("Draft words here.") && draft.at > 0, "draft: kept in local storage with its time");
   check((await list(page, "scripts")).length === 0, "draft: the demo is not saved to a file by auto-save");
   await page.reload();
@@ -267,7 +275,7 @@ async function runDraft() {
   await clickBanner(page, "Discard");
   await sleep(300);
   check(!(await page.script()).includes("Draft words here.") && await banner(page) === "", "draft: Discard keeps the file's text");
-  check(await page.eval(`localStorage.getItem("script-editor:draft:demo-good-script.md") === null`), "draft: Discard removes the kept draft");
+  check(await page.eval(`${KEPT}("demo-good-script.md") === null`), "draft: Discard removes the kept draft");
   // Ctrl+S on the demo: into the browser, named after its title.
   await page.typeAtEnd(" Kept by key.", "page.");
   await page.saveKey();
@@ -354,7 +362,20 @@ async function runMoveToFile() {
   await page.typeAtEnd("A line to move.");
   await page.until(`document.querySelector("#fileName").textContent === "move-me.md"`, "named after its title", 6000);
   await page.settled();
-  await exportItem(page, "markdown");
+  // While an auto-save runs, the item can't be chosen and says why; the next click after it works.
+  await page.eval(`window.__slow["move-me.md"] = 2500; true`);
+  await page.typeAtEnd(" More.");
+  await page.click("#exportBtn");
+  await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu before the save");
+  const below = `document.querySelector('[data-export="broll"]').getBoundingClientRect().top`, was = await page.eval(`document.querySelector("#saveAsAction").focus(); ${below}`);
+  await page.until(`window.__writing > 0`, "the auto-save runs");
+  await page.click(`[data-export="markdown"]`);
+  check(await page.eval(`document.querySelector("#saveAsAction").textContent === "Markdown file · Saving…" && document.querySelector("#exportMenu").matches(":popover-open") && !window.__saveAsked`),
+    "Save as: during an auto-save the Markdown file item says Saving… and a click leaves the menu open");
+  check(await page.eval(`${below} === ${was} && document.activeElement.id === "saveAsAction"`), "Save as: the menu does not move, and the item keeps its focus");
+  await page.eval(`delete window.__slow["move-me.md"]; true`);
+  await page.until(`document.querySelector("#saveAsAction").textContent === "Markdown file (.md)"`, "the item is back after the save");
+  await page.click(`[data-export="markdown"]`);
   await page.until(`document.querySelector("#saveAsAction").hidden`, "the script is a file now");
   check(await page.eval(`window.__saveAsked`) === "move-me.md", "Save as: the picker suggests the script's name", await page.eval(`window.__saveAsked`));
   check((await read(page, "disk", "move-me.md"))?.includes("A line to move."), "Save as: the file on the computer holds the script");
@@ -651,8 +672,106 @@ async function runTwoTabs() {
   await two.until(`!document.querySelector("#banner").hidden`, "tab two's changed-on-disk line", 6000);
   check(/^The file changed on disk at/.test(await banner(two)), "two tabs: the second tab sees the first tab's save", await banner(two));
   check(await read(two, "disk", "shared.md") === FILE("Shared", "Both tabs. From tab one."), "two tabs: the first tab's words are not written over");
+  // The first tab saves again and hides; then the second one crashes. Its words are offered when the file opens next
+  // (TOOLS-654).
+  await one.send("Page.bringToFront");
+  await one.typeAtEnd(" More from one.");
+  await one.settled("tab one saved again");
+  await one.eval(`dispatchEvent(new PageTransitionEvent("pagehide")); true`);
   await noErrors(one, "two tabs (one)");
   await noErrors(two, "two tabs (two)");
+  await two.crash();
+  const three = await profile.tab();
+  await three.open();
+  await openDisk(three, "shared.md");
+  check(/^Unsaved changes from/.test(await banner(three)), "two tabs: a crashed tab's words are offered in the next one", await banner(three));
+  check(!(await three.script()).includes("From tab two."), "two tabs: they are not put back by themselves");
+  await clickBanner(three, "Restore");
+  await three.until(`document.querySelector("#script").textContent.includes("From tab two.")`, "Restore brings the crashed tab's words back");
+  await three.settled("saved after Restore");
+  check((await read(three, "disk", "shared.md")).includes("From tab two."), "two tabs: the restored words reach the file");
+  const key = await three.eval(`(async () => { const h = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("disk")).getFileHandle("shared.md"); const list = await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const q = r.result.transaction("handles").objectStore("handles").get("fileIds"); q.onsuccess = () => res(q.result || []); }; }); for (const r of list) if (await r.handle.isSameEntry(h)) return "file:" + r.id; return null; })()`);
+  check(!!key, "two tabs: the file has a key of its own");
+  await three.until(`${KEPT}(${JSON.stringify(key)}) === null`, "no copy is left once the words are in the file");
+  await noErrors(three, "two tabs (three)");
+  await profile.close();
+}
+
+// 7b. A Studio video, with a stand-in for the Studio helper that can be switched off: words that could not be saved are
+// offered after a crash, and "Open that version" offers the person's own words (TOOLS-654).
+const HELPER = String.raw`(() => {
+  const KEY = "smoke:studio", real = window.fetch;
+  const files = () => JSON.parse(localStorage.getItem(KEY)) ?? { v: "# Video\n\nOld line.\n" };
+  window.fetch = async (url, o = {}) => {
+    const at = /^http:\/\/127\.0\.0\.1:47830(.*)$/.exec(String(url))?.[1];
+    if (at === undefined) return real(url, o);
+    const json = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { "Content-Type": "application/json" } });
+    const [, id, role] = /^\/api\/videos\/([^/]+)\/role\/([^?]+)/.exec(at) || [];
+    if (!id) return json({}, 404);
+    if (localStorage.getItem("smoke:helperOff") && o.method === "PUT") throw new TypeError("Failed to fetch");
+    const all = files(), key = role === "script" ? id : id + ":" + role;
+    if (o.method !== "PUT") return key in all ? json({ text: all[key], version: "v" + all[key].length }) : json({}, 404);
+    all[key] = o.body;
+    localStorage.setItem(KEY, JSON.stringify(all));
+    return json({ version: "v" + o.body.length });
+  };
+})();`;
+async function runStudioVideo() {
+  const profile = await openProfile();
+  const openVideo = async (page) => {
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: HELPER });
+    await page.open();
+    await page.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "v", video: { id: "v", title: "Video" } } })); true`);
+    await page.until(`!document.querySelector("#layout").hidden && document.querySelector("#script").textContent.includes("line.")`, "the video's script");
+  };
+  const one = await profile.tab();
+  await openVideo(one);
+  await one.eval(`localStorage.setItem("smoke:helperOff", "1"); true`);
+  await one.typeAtEnd(" Typed while the helper is off.");
+  await one.until(`document.querySelector("#saveState").dataset.state === "error"`, "the save fails", 6000);
+  await one.crash();
+  const two = await profile.tab();
+  await openVideo(two);
+  check(/^Unsaved changes from/.test(await banner(two)), "Studio video: unsaved words are offered after a crash", await banner(two));
+  await two.eval(`localStorage.removeItem("smoke:helperOff"); true`);
+  await clickBanner(two, "Restore");
+  await two.settled("the video's script is saved after Restore");
+  check(await two.eval(`JSON.parse(localStorage.getItem("smoke:studio")).v.includes("Typed while the helper is off.")`), "Studio video: Restore saves them to the video's script");
+  // Another app changes the script; the person opens that version and gets their own words offered.
+  await two.eval(`localStorage.setItem("smoke:studio", JSON.stringify({ v: "# Video\\n\\nAnother app's line.\\n" })); true`);
+  await two.typeAtEnd(" My own words.");
+  await two.until(`document.querySelector("#banner").textContent.startsWith("The file changed")`, "the changed-on-disk line", 6000);
+  // Another line may cover the question; it is back when that line ends (TOOLS-655).
+  const pick = (id, title) => two.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: ${JSON.stringify(id)}, video: { id: ${JSON.stringify(id)}, title: ${JSON.stringify(title)} } } })); true`);
+  await two.typeAtEnd(" ");
+  await pick("w", "Next one");
+  await two.until(`document.querySelector("#banner").textContent.startsWith("Unsaved edits")`, "a video picked while typing asks first");
+  await clickBanner(two, "Stay here");
+  check(/^The file changed on disk at .*Save mineOpen that version$/.test(await banner(two)), "Studio video: the changed-on-disk question is back after Stay here", await banner(two));
+  // With the browser's storage full, those words are only on screen: no other script takes their place.
+  await two.eval(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("script-editor:tabDraft:")) localStorage.removeItem(k);
+    let n = 0; for (let size = 1 << 20; size;) { try { localStorage.setItem("smoke:fill" + n, "x".repeat(size)); n++; } catch { size >>= 1; } } return n; })()`);
+  await sleep(2100); // a video picked while someone types asks first
+  await two.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "w", video: { id: "w", title: "Next one" } } })); true`);
+  await two.until(`document.querySelector("#banner").textContent.includes("Couldn't open Next one")`, "the line says why the next video doesn't open");
+  check(await two.eval(`document.querySelector("#script").textContent.includes("My own words.") && document.querySelectorAll("#banner button").length === 2`),
+    "Storage full: the script with unsaved words stays open, and its question keeps its two answers", await banner(two));
+  await two.eval(`for (const k of Object.keys(localStorage)) if (k.startsWith("smoke:fill")) localStorage.removeItem(k); true`);
+  await clickBanner(two, "Open that version");
+  await two.until(`document.querySelector("#script").textContent.includes("Another app's line.")`, "that version opens");
+  check(/^Unsaved changes from/.test(await banner(two)), "Studio video: Open that version offers your own words", await banner(two));
+  await clickBanner(two, "Restore");
+  await two.until(`document.querySelector("#script").textContent.includes("My own words.")`, "Restore brings your own words back");
+  await two.settled("your own words are saved");
+  // A video without a script yet: its first save makes the file (TOOLS-655).
+  await sleep(2100); // a video picked while someone types asks first
+  await pick("n", "New one");
+  await two.until(`document.querySelector("#script").textContent.includes("New one")`, "the new video's script");
+  await two.eval(`(() => { const el = document.querySelector("#script .block"); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await two.send("Input.insertText", { text: " first words" });
+  await two.until(`JSON.parse(localStorage.getItem("smoke:studio")).n?.includes("New one first words")`, "Studio video: the first save writes the file");
+  check(await banner(two) === "", "Studio video: the first save asks nothing", await banner(two));
+  await noErrors(two, "Studio video");
   await profile.close();
 }
 
@@ -681,7 +800,7 @@ async function runShare() {
   check((await read(page, "disk", "joint.md")).includes("Host line. Guest words."), "share: the guest's words are saved to the host's file");
   check(!(await list(guest, "scripts")).length && !(await list(guest, "disk")).length, "share: the guest's browser keeps no copy");
   check(!(await guest.eval(`window.__writes`)).length, "share: the guest's Ctrl+S writes nothing");
-  check(await guest.eval(`Object.keys(localStorage).every((k) => !k.startsWith("script-editor:draft:"))`), "share: the guest keeps no draft");
+  check(await guest.eval(`Object.keys(localStorage).every((k) => !/^script-editor:(draft|tabDraft):/.test(k))`), "share: the guest keeps no draft");
   await noErrors(page, "share (host)");
   await noErrors(guest, "share (guest)");
   await guestProfile.close();
@@ -689,7 +808,7 @@ async function runShare() {
 }
 
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
-for (const run of [runNewScript, runDraft, runDiskFile, runMoveToFile, runMoveCopyStays, runMoveOpenElsewhere, runSameMoment, runSwitch, runBrollLink, runPageHide, runTwoTabs, runShare]) {
+for (const run of [runNewScript, runDraft, runDiskFile, runMoveToFile, runMoveCopyStays, runMoveOpenElsewhere, runSameMoment, runSwitch, runBrollLink, runPageHide, runTwoTabs, runStudioVideo, runShare]) {
   if (only && !only.includes(run.name)) continue;
   try { await run(); } catch (e) { check(false, `${run.name} stopped`, e.message); }
 }

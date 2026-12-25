@@ -84,6 +84,7 @@ const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(LS + k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k) { try { localStorage.removeItem(LS + k); } catch { /* storage off */ } },
+  keys(prefix) { try { return Object.keys(localStorage).filter((k) => k.startsWith(LS + prefix)).map((k) => k.slice(LS.length)); } catch { return []; } },
 };
 // Local storage as it is stored, with its errors kept: for the hand-over of old keys (script-keys.js), where a read
 // that fails must never be taken for "nothing stored".
@@ -795,6 +796,10 @@ function renderSaveState() {
   allow.hidden = !(state.needsPermission && state.handle);
   if (!allow.hidden) allow.textContent = `Allow saving to ${state.handle.name}`;
   $("#saveAsAction").hidden = !!state.handle && !state.inBrowser;
+  // The browser opens its file picker only shortly after a click, so a click does not wait for the save that runs: the
+  // item says so in its own line and keeps its place and focus, and the next click works.
+  $("#saveAsAction").setAttribute("aria-disabled", String(!!state.saving));
+  $("#saveAsNote").textContent = state.saving ? "· Saving…" : "(.md)";
   if (state.saving && !state.autoSaving) { s.dataset.state = "saving"; s.textContent = "Saving…"; s.removeAttribute("aria-label"); s.title = ""; }
   else if (state.saveError) { s.dataset.state = "error"; s.textContent = "Not saved"; s.title = state.saveError; s.removeAttribute("aria-label"); }
   else if (dirty) { s.dataset.state = "dirty"; s.textContent = ""; s.setAttribute("aria-label", "Unsaved changes"); s.title = "Unsaved changes"; s.setAttribute("role", "img"); }
@@ -2607,9 +2612,8 @@ const browserSaving = !!navigator.storage?.getDirectory && typeof FileSystemFile
 // File handles, B-roll links and lists, and the files' ids, kept in the browser (handle-store.js).
 const { get: idbGet, read: idbRead, put: idbPut, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
 
-function persistDraft() {
-  clearTimeout(draftTimer);
-  if (!state.doc || state.pendingDraft || state.guest) return;
+// What this tab keeps of the open script as it is now (drafts.js), or null when the file holds everything.
+function draftNow() {
   // Open asks, and the agent's changes still marked, each with its exact place (so their mark and Undo come back
   // after a reload only there).
   // Waiting pictures (step K) stay out: local storage is small. After a reload a sketch ask's shot waits for its
@@ -2617,18 +2621,49 @@ function persistDraft() {
   const open = Changes.carriedAsks(state.asks, state.doc);
   const dirty = isDirty();
   const flags = brollFlags();
-  if (!dirty && !open.length && !flags) { saving.drafts.del(scriptKey()); return; }
-  saving.drafts.set(scriptKey(), { text: dirty ? saveText() : null, at: Date.now(), asks: open, ...(flags ? { broll: flags } : {}) });
+  if (!dirty && !open.length && !flags) return null;
+  return { text: dirty ? saveText() : null, at: Date.now(), asks: open, ...(flags ? { broll: flags } : {}) };
+}
+// Whether the words on screen are safe: in their file, or kept here (a full storage takes no more).
+function persistDraft() {
+  clearTimeout(draftTimer);
+  if (!state.doc || state.guest) return true;
+  if (state.pendingDraft) return saving.drafts.stored(state.pendingDraft.copy);
+  return saving.drafts.keep(scriptKey(), draftNow(), state.handle);
+}
+// Before another script takes this one's place (TOOLS-654): words the storage refuses get one more save to their file
+// first. False: they are nowhere but on screen, so the script stays open and the line says so. `next`: what to open.
+async function wordsKept(next) {
+  if (persistDraft()) return true;
+  saving.flush();
+  await saving.idle();
+  if (persistDraft()) return true;
+  if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
+  else {
+    const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;
+    addToQuestion(text) || quietLine(text, ["Save as a file", () => saving.saveAs()]);
+  }
+  return false;
+}
+// Another script takes the open one's place, checked right here: nothing can be typed between the check and the change.
+// False: the open one stays (wordsKept says why).
+async function replaceScript(next, text, how) {
+  if (!(await wordsKept(next))) return false;
+  loadText(text, how);
+  return true;
 }
 
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
-// `draft`: this script's own draft, handed over (a script kept aside whose file changed), instead of the one by its name.
-function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: given = null }) {
+// `draft`: this tab's own draft of it, handed over (a script kept aside whose file changed), instead of the one stored.
+function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: own = null }) {
   opens++;
   // Leaving a script: keep its place (and the script itself while its agent works in it), write what is still waiting
   // to its own file, and keep a draft as a safety net, under the script's own key (TOOLS-361), also for a script
   // kept aside: its asks and the agent's marked changes then come back after a reload.
   if (state.doc) {
+    // Read again over unsaved words ("Open that version"): handed over, so they are offered also when storage is full.
+    // So are words still on offer that a full storage refused.
+    if (handle && handle === state.handle) own ??= !state.pendingDraft ? draftNow() : persistDraft() ? null : state.pendingDraft.copy.draft;
     leaveScript(handle);
     persistDraft();
     saving.flush();
@@ -2661,16 +2696,10 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   state.pendingDraft = null;
   state.frontOpen = false;
   state.hint = null;
-  const draft = given ?? saving.drafts.get(scriptKey());
-  setBrollFlags(kept ? keptFlags(kept) : draft?.broll);
+  setBrollFlags(kept && keptFlags(kept));
   hideBanner();
   if (kept) adoptKept(kept);
-  else if (draft?.text != null && draft.text !== text && (draft.at || 0) > modified) {
-    state.pendingDraft = draft;
-    showBanner(`Unsaved changes from ${clock(draft.at)}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
-  } else {
-    adoptAsks(draft?.asks);
-  }
+  else if (!offerDraft(own)) adoptCopies(own);
   renderTop();
   renderAll();
   renderDerived();
@@ -2681,6 +2710,29 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   recogniseHelperFiles();
   together?.local();
   offerAsks(); // a waiting agent hears of asks left waiting in the script just left (or in this one)
+}
+// Words kept for the open script that its file does not hold are always offered, the newest first, whichever tab kept
+// them and however old they are (TOOLS-654); never put back by themselves. False when there are none.
+function offerDraft(own = null) {
+  const copy = saving.drafts.offer(scriptKey(), state.savedText, own);
+  if (!copy) return false;
+  state.pendingDraft = { ...copy.draft, copy };
+  setBrollFlags(copy.draft.broll);
+  showBanner(`Unsaved changes from ${clock(copy.draft.at)}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
+  return true;
+}
+// The asks and "Check" flags kept for the open script beside words its file holds. This tab goes on with them, so what
+// a closed tab kept goes once they are in this tab's own copy.
+function adoptCopies(own = null) {
+  const copies = saving.drafts.saved(scriptKey(), state.savedText, own);
+  if (!copies.length) return;
+  const flags = Object.assign({}, ...copies.map((c) => c.draft.broll).reverse(), brollFlags());
+  if (Object.keys(flags).length) setBrollFlags(flags);
+  for (const c of copies) {
+    if (Array.isArray(c.draft.asks)) adoptAsks(c.draft.asks.filter((a) => !state.asks.some((b) => b.id === a?.id)));
+    saving.drafts.take(c);
+  }
+  persistDraft();
 }
 function adoptAsks(asks) {
   if (!Array.isArray(asks)) return;
@@ -2841,7 +2893,7 @@ function saveKept(s) {
     .then(() => {
       persistKept(s);
       const text = Doc.serialize(s.doc);
-      return s.gone || text === s.savedText ? null : saving.saveLeft({ handle: s.handle, name: s.name, text, browser: s.browser, savedText: s.savedText });
+      return s.gone || text === s.savedText ? null : saving.saveLeft({ handle: s.handle, name: s.name, text, browser: s.browser, savedText: s.savedText, draft: keptDraft(s) });
     })
     .then((w) => {
       // What the file holds now, also for a script taken off the list meanwhile (on.left no longer finds it there).
@@ -2850,12 +2902,13 @@ function saveKept(s) {
     })
     .catch(() => {});
 }
-// The draft of a script kept aside, under its own key; none once it was deleted.
+// The draft of a script kept aside, under its own key; none once it was deleted. A Studio video picked again meanwhile
+// is open under the same key: the copy there is the open script's.
 function persistKept(s) {
   if (s.gone) return;
-  const key = scriptKeys.keyOf(s.handle, s.name), draft = keptDraft(s);
-  if (draft) saving.drafts.set(key, draft);
-  else saving.drafts.del(key);
+  const key = keyFor(s.handle, s.name);
+  if (state.doc && key === scriptKey()) return;
+  saving.drafts.keep(key, keptDraft(s), s.handle);
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
@@ -2883,7 +2936,21 @@ function showBanner(text, actions) {
   }
   banner.hidden = false;
 }
-function hideBanner() { replaced = null; askingToOpen = null; $("#banner").hidden = true; $("#banner").replaceChildren(); }
+function clearBanner() { replaced = null; askingToOpen = null; $("#banner").hidden = true; $("#banner").replaceChildren(); }
+// A line that ends uncovers the changed-on-disk question while it still waits for its answer: auto-save is off until then.
+function hideBanner() {
+  clearBanner();
+  if (state.doc && state.conflict) askConflict();
+}
+// The file changed on disk `at` (a time to show). `extra`: more words, and a button of their own.
+let conflictAt = 0;
+function askConflict(at = conflictAt, extra = null) {
+  conflictAt = at;
+  showBanner(`The file changed on disk at ${clock(at)}`, [
+    ["Save mine", () => { saving.saveMine(); hideBanner(); }], ["Open that version", () => reloadFromDisk()], ...(extra ? [extra.button] : [])]);
+  markQuestion();
+  if (extra) addToQuestion(extra.text);
+}
 function restoreDraft() {
   const draft = state.pendingDraft;
   if (!draft) return hideBanner();
@@ -2891,8 +2958,12 @@ function restoreDraft() {
   checkpoint("restore", null);
   state.doc = Doc.parse(draft.text);
   state.pendingDraft = null;
+  const had = state.asks; // of words discarded just before (discardDraft)
   state.asks = [];
   adoptAsks(draft.asks);
+  adoptAsks(had.filter((a) => !state.asks.some((b) => b.id === a.id)));
+  saving.drafts.restore(draft.copy);
+  adoptCopies();
   brollApi?.dropGone();
   brollIfAsks();
   hideBanner();
@@ -2905,11 +2976,12 @@ function discardDraft() {
   const draft = state.pendingDraft;
   state.pendingDraft = null;
   hideBanner();
+  if (draft) saving.drafts.discard(draft.copy);
   // The agent's marked changes come back only where the file itself has them, at their exact place (adoptAsks).
-  if (draft?.asks) adoptAsks(draft.asks.filter((a) => a.scope === "script" || Changes.isMarked(a) || Doc.findQuote(state.doc, a.quote)));
+  if (draft?.asks) adoptAsks(draft.asks.filter((a) => !state.asks.some((b) => b.id === a.id) && (a.scope === "script" || Changes.isMarked(a) || Doc.findQuote(state.doc, a.quote))));
+  if (!offerDraft()) adoptCopies(); // the words another closed tab left are a choice of their own
   brollApi?.dropGone();
   brollIfAsks();
-  saving.drafts.del(scriptKey());
   renderAll(getCaret());
   changed();
   offerAsks();
@@ -2967,6 +3039,10 @@ async function openOne(handle, was) {
     const place = kept ? kept.place : await takePlace(handle);
     if (kept?.gone) throw new Error("deleted while it opened"); // the person deleted it meanwhile: it stays gone
     if (browser && deleting.some((d) => d.name === handle.name)) return false; // being deleted: it does not open
+    if (handle !== state.handle && !(await wordsKept(handle.name))) {
+      if (kept) { kept.opening.resolve(false); delete kept.opening; }
+      return false;
+    }
     if (kept) dropKept(handle);
     // From its file after all: its own words that could not be written come along as its draft ("Unsaved changes").
     const own = kept && !asIs ? keptDraft(kept) : null;
@@ -2995,6 +3071,7 @@ function openProblem(name) {
 function quietLine(text, [label, fn] = ["Open a script", openFile]) {
   // While the Restore/Discard choice is open, keep it: the script stays locked until the person chooses.
   if (state.doc && state.pendingDraft) return showBanner(`${text.replace(/\.$/, "")} · Unsaved changes are still waiting`, [["Restore", restoreDraft], ["Discard", discardDraft], [label, fn]]);
+  if (state.doc && state.conflict) return askConflict(conflictAt, { text, button: [label, fn] });
   if (state.doc) return showBanner(text, [[label, () => { hideBanner(); fn(); }]]);
   emptyNote(text, [[label, fn]]);
 }
@@ -3039,7 +3116,10 @@ $("#fileInput").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   e.target.value = "";
   if (!file) return;
-  try { loadText(await file.text(), { name: file.name, modified: file.lastModified }); }
+  try {
+    const text = await file.text();
+    await replaceScript(file.name, text, { name: file.name, modified: file.lastModified });
+  }
   catch { openProblem(file.name); }
 });
 
@@ -3053,6 +3133,7 @@ const studioHelper = createStudioHelper({
   getState: () => ({ doc: state.doc, handle: state.handle, guest: state.guest, hasRoomLink: !!roomLink }),
   isDirty,
   isActivelyTyping: () => Date.now() - lastTypedAt < 2000,
+  mayLeave: (title) => wordsKept(title),
   loadScript: (text, { handle, name, modified, fresh }) => {
     loadText(text, { name, handle, modified, fresh, browser: false });
   },
@@ -3076,9 +3157,10 @@ function recogniseHelperFiles() {
 
 // Saving lives in saving.js (TOOLS-308): it gets the file system, local storage and the clock, and writes the save
 // fields of `state`; what the person sees follows through `on`.
+const tabId = Doc.newId(10);
 const saving = createSaving({
   script: state,
-  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), dirty: () => isDirty(), paused: () => !!commandNow() },
+  editor: { ready: () => !!state.doc && !state.guest, doc: () => state.doc, text: () => saveText(), extras: () => (isHelperHandle(state.handle) ? helperSaveExtras() : undefined), draft: () => draftNow(), dirty: () => isDirty(), paused: () => !!commandNow() },
   files: {
     write: (handle, text, extras) => (isHelperHandle(handle) ? studioHelper.writeHandle(handle, text, extras) : writeHandle(handle, text)),
     file: (handle) => handle.getFile(),
@@ -3090,19 +3172,24 @@ const saving = createSaving({
   // Scripts saved in the browser (step J), named after their title.
   browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(from)), create: (name, text) => createBrowserScript(name, text) } : null,
   drafts: store,
+  // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
+  // asked, no other tab counts as closed.
+  tab: tabId,
+  gone: async (id) => !!navigator.locks?.query && !(await filesInUse.elsewhere(`tab:${id}`)),
   keys: {
-    of: (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name)),
+    of: (handle, name) => keyFor(handle, name),
     adopt: (handle) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.adopt(handle)),
   },
   clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id) },
   on: {
     status: () => renderSaveState(),
-    conflict: (at) => { showBanner(`The file changed on disk at ${clock(at)}`, [["Save mine", () => { hideBanner(); saving.saveMine(); }], ["Open that version", () => reloadFromDisk()]]); markQuestion(); },
-    async written(handle) {
-      if ($("#banner").textContent.startsWith("The file changed")) hideBanner();
-      await followTitle(handle);
+    conflict: (at) => askConflict(at),
+    written: (handle) => followTitle(handle),
+    done(moved) {
+      if (!state.conflict && $("#banner").textContent.startsWith("The file changed")) hideBanner(); // answered, also by Save as
+      renderTop(); if (moved) renderDerived();
+      persistDraft();
     },
-    done(moved) { renderTop(); if (moved) renderDerived(); persistDraft(); },
     // A script left behind reached its file: a script kept aside (or opened again meanwhile) compares with these words.
     left({ handle, text, modified }) {
       const s = asides.find((x) => x.handle === handle);
@@ -3119,7 +3206,7 @@ const saving = createSaving({
   },
 });
 async function reloadFromDisk() {
-  hideBanner();
+  clearBanner();
   if (!state.handle) return;
   // Keep what is on screen as a draft, so "Restore" brings it back.
   if (isDirty()) saving.drafts.set(scriptKey(), { text: saveText(), at: Date.now(), asks: state.asks.filter(isOpen), ...(brollFlags() ? { broll: brollFlags() } : {}) });
@@ -3233,12 +3320,13 @@ async function openSample() {
   try {
     const res = await fetch(SAMPLE.url, { cache: "no-store" });
     if (!res.ok) throw new Error(res.statusText);
-    loadText(await res.text(), { name: SAMPLE.name });
+    await replaceScript("the demo script", await res.text(), { name: SAMPLE.name });
   } catch { openProblem("the demo script"); }
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
   if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) return selectTitle();
+  if (!(await wordsKept("a new script"))) return;
   const doc = { blocks: [], tail: "\n", eol: "\n" };
   const t = Doc.insertBlock(doc, null, "title", "Untitled script");
   t.sep = "";
@@ -3252,11 +3340,15 @@ async function newScript() {
     try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { openProblem("a new script"); return; }
     try { made = await createBrowserScript(name, text); } catch { made = null; }
   }
+  // Words typed here while the file was made count too; the empty file goes when they have to stay.
+  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }))) {
+    if (made) copies.discard(made.handle.name, text).catch(() => {}); // left there, it is an empty script in the switcher
+    return;
+  }
   if (made) {
-    loadText(text, { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true });
     state.blank = text;
     remember(made.handle, true).catch(() => {});
-  } else loadText("", { name, fresh: true });
+  }
   state.doc = doc;
   state.hint = hint;
   state.savedText = text;
@@ -3282,7 +3374,7 @@ $("#emptySample").addEventListener("click", openSample);
 $("#allowSave").addEventListener("click", () => saving.allow());
 $("#exportMenu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-export]");
-  if (!b) return;
+  if (!b || b.getAttribute("aria-disabled") === "true") return; // the menu stays open
   exportFile(b.dataset.export);
   $("#exportMenu").hidePopover();
 });
@@ -3384,6 +3476,7 @@ const fileIdLocks = navigator.locks ?? tabLocks();
 // The tabs tell each other which files they have in use (a Web Lock per id): a full id list never lets go of one, and
 // the hand-over of old keys never writes a draft under the key of a file another tab has in use.
 const filesInUse = createInUse(fileIdLocks);
+filesInUse.hold(`tab:${tabId}`); // this tab is open: its drafts are its own (drafts.js)
 const scriptKeys = createScriptKeys({
   store: { get: idbRead, put: idbPut },
   sameFile,
@@ -3394,7 +3487,8 @@ const scriptKeys = createScriptKeys({
   live: () => [state.handle, ...asides.map((s) => s.handle)],
   inUse: filesInUse,
 });
-const scriptKey = () => (isHelperHandle(state.handle) ? helperKeyOf(state.handle) : scriptKeys.keyOf(state.handle, state.name));
+const keyFor = (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name));
+const scriptKey = () => keyFor(state.handle, state.name);
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
 // each gets a copy of the B-roll link and list, the newest the draft, and the name lets go of them, unless a script in
 // the browser has that name (then they are its own; only the files on the list at the move get a copy). The demo
@@ -3404,6 +3498,7 @@ const overTo = createHandOver({
   idb: { read: idbRead, put: idbPut, fill: idbFill },
   local: localRaw,
   key: { draft: draftKey, link: (k) => brollKey(k), list: (k) => listKey(k) },
+  tabDrafts: (from, to) => saving.drafts.movable(from, to),
   browserHas,
   keeps: (name) => name === SAMPLE.name,
   inUse: filesInUse,
@@ -3448,7 +3543,7 @@ async function nameTaken(own = "") {
     const l = n.toLowerCase();
     if (names.has(l)) return true;
     if (l === mine) return false;
-    return saving.drafts.get(n) != null || (!!state.doc && l === state.name.toLowerCase());
+    return saving.drafts.all(n).length > 0 || (!!state.doc && l === state.name.toLowerCase());
   };
 }
 let keepAsked = false;
@@ -3465,7 +3560,7 @@ async function createBrowserScript(name, text) {
 // when none is stored (the demo links its list by itself).
 async function moveKeys(from, to, { clear = false, link = null } = {}) {
   if (from === to) return;
-  saving.drafts.move(from, to);
+  saving.drafts.move(from, to, { clear });
   // The new name belongs to this script now: it takes this script's link, or none (never one left there before).
   await keyed(async () => {
     const stored = await idbGet(brollKey(from));
@@ -3485,7 +3580,13 @@ async function followTitle(handle) {
   if (Doc.scriptFileName("", doc).toLowerCase() === from.toLowerCase()) return; // the title's own name: nothing to look up
   const name = Doc.titleFileName(from, doc, await nameTaken(from));
   if (!name || handle !== state.handle) return;
-  if (!(await copies.rename(handle, name))) return; // the name was taken meanwhile: tried again at the next save
+  // The unsaved words kept by the old name go along. With no room for them the script keeps its name, so they are still
+  // found; the next save tries again, as when the name was taken meanwhile.
+  const undo = await saving.drafts.ready(from, name);
+  if (!undo) return;
+  let renamed = false;
+  try { renamed = await copies.rename(handle, name); } finally { if (!renamed) undo(); }
+  if (!renamed) return;
   // The move is queued before the name changes: a link or unlink made before it went to the old name and moves with
   // it; one made after goes to the new name, after it.
   const moved = moveKeys(from, name, { clear: true });
@@ -3504,7 +3605,7 @@ async function nameShared(name, handle) {
     ...asides.map((s) => ({ name: s.name, handle: s.handle })),
     ...places.map((p) => ({ name: p.handle?.name, handle: p.handle })),
     ...(await recentScripts()).filter((x) => x.browser).map((x) => ({ name: x.name, handle: x.handle })),
-  ].filter((k) => scriptKeys.keyOf(k.handle, k.name) === name);
+  ].filter((k) => keyFor(k.handle, k.name) === name);
   for (const k of known) if (k.handle && !(await sameFile(k.handle, handle))) return true;
   return false;
 }
@@ -3529,7 +3630,7 @@ async function deleteBrowserScript(r) {
   }
 }
 function dropKeys(name) {
-  saving.drafts.del(name);
+  saving.drafts.drop(name);
   delKept(name);
   setLinkKey(null, name);
 }
@@ -3691,9 +3792,9 @@ document.addEventListener("keydown", (e) => {
   hideBar(); closeCard(); brollApi?.escape();
 });
 addEventListener("beforeunload", (e) => {
-  persistDraft();
+  const kept = persistDraft();
   saving.flush();
-  if (isDirty() && !state.guest) { e.preventDefault(); e.returnValue = ""; }
+  if ((isDirty() || !kept) && !state.guest) { e.preventDefault(); e.returnValue = ""; }
 });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { persistDraft(); saving.flush(); } });
 addEventListener("pagehide", () => { persistDraft(); saving.flush(); });
@@ -4410,6 +4511,7 @@ async function scriptList() {
   }
   return { open: state.doc ? state.name : null, recent };
 }
+const notKept = () => `The words in the script open now (${state.name}) can't be saved, and the browser can't keep them. Ask the person to save it as a file first.`;
 async function openScript(args, by) {
   const blockers = openBlockers();
   if (blockers.asking) return { error: busyChoice(blockers) };
@@ -4421,20 +4523,23 @@ async function openScript(args, by) {
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
     if (problem) return { error: problem };
+    if (!(await wordsKept("the new script"))) return { error: notKept() };
     // The waits below leave the person time to open a script themselves (New script, Reopen); theirs then stays open.
     const was = openedNow();
     const name = Doc.scriptFileName(args.fileName, Doc.parse(args.markdown), await nameTaken());
     // Saved in the browser at once (step J), where the browser can.
     let made = null;
     if (browserSaving) { try { made = await createBrowserScript(name, args.markdown); } catch { made = null; } }
-    if (made && openedNow() !== was) {
+    const safe = openedNow() !== was || (await wordsKept("the new script")); // also words typed here while the file was made
+    if (made && (!safe || openedNow() !== was)) {
       // The recent scripts are the only way to it now, so the answer says when they couldn't keep it.
       const listed = await remember(made.handle, true).then(() => true, () => false);
       const where = listed ? "It is in their recent scripts." : "Their recent scripts couldn't list it.";
       // `kept` is for the new-script link's own line and its Open button; the relay passes only result and error to the agent.
-      return { result: `Saved as ${name} in the person's browser, not opened: another script opened meanwhile. ${where}`, kept: { name, listed, handle: made.handle } };
+      return { result: `Saved as ${name} in the person's browser, not opened: ${openedNow() !== was ? "another script opened meanwhile." : notKept()} ${where}`, kept: { name, listed, handle: made.handle } };
     }
     if (openedNow() !== was) return { error: "Another script opened meanwhile. Try again." };
+    if (!safe) return { error: notKept() };
     if (made) {
       loadText(args.markdown, { name, handle: made.handle, modified: made.modified, browser: true });
       remember(made.handle, true).catch(() => {});
@@ -4456,6 +4561,7 @@ async function openScript(args, by) {
     // The person may have opened it meanwhile (a script kept aside, from its menu row): it is not read again.
     if (state.doc && (await sameFile(r.handle, state.handle))) return { result: `${r.name} is already open.` };
     if (await openHandle(r.handle)) return { result: `Opened ${r.name}. get_script reads it.` };
+    if (!persistDraft()) return { error: notKept() };
     return { error: `The editor couldn't open ${r.name}: it may have been moved or deleted.` };
   }
   // The browser asks the person before reading a file again; that takes their click.
@@ -4955,15 +5061,15 @@ function openNewLink() {
   const say = (text, action) => addToQuestion(text) || quietLine(text, action);
   if (link.error) return say(link.error);
   // What the person can do about it, read from the page as it is now (openScript's own errors are worded for an agent).
-  // The file-changed answer can still be owed with no question on screen ("Open that version" found no file, so saving
-  // can't read it either); opening another script is the step that clears it.
+  // The file-changed answer can still be owed while another line covers its question; opening another script clears it.
   const failed = () => {
     const blockers = openBlockers();
     say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
       : blockers.conflict ? "The file changed on disk: open another script, then send it again."
       : blockers.draft ? "Choose Restore or Discard first, then send it again."
       : blockers.sharing ? "Stop sharing first, then send it again."
-      : blockers.unsaved ? "Save the script open now first (Ctrl/Cmd+S), then send it again." : "Send it again."}`);
+      : blockers.unsaved ? "Save the script open now first (Ctrl/Cmd+S), then send it again."
+      : !persistDraft() ? "This browser can't keep the unsaved words here: save them as a file first (Export), then send it again." : "Send it again."}`);
   };
   openScript({ markdown: link.markdown }).then((r) => {
     if (r.error) failed();

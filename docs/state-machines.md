@@ -1,0 +1,515 @@
+# State machines
+
+Every part of this app that moves through a fixed set of states: what the states are, what must always hold, and which moves exist. The Code column names the file and the function that makes the move.
+
+An **explicit** machine is defined in one place in the code. An **implicit** one is spread over flags, timers or files, so nothing in the code stops a wrong move.
+
+Keep this file up to date: a change that adds, removes or guards a move also changes its table here, and names the test that covers it.
+
+## Overview
+
+12 machines: 5 explicit, 7 implicit.
+
+| Machine | Type | Risk | What it does |
+| --- | --- | --- | --- |
+| Saving a script | implicit | high | Follows one open script from typed words to words safely on disk, including a file that changed elsewhere, a refused permission and a save asked for while another runs. |
+| Unsaved-words draft (Restore or Discard) | explicit | high | Keeps words that are not in the file yet, and offers them back when the script is opened again. |
+| Opening scripts | implicit | medium | Makes sure that of several scripts asked for, the last one ends up open. |
+| Scripts kept aside while the agent works | implicit | medium | Remembers a script you left while your agent was still answering in it, so the answer lands in the right script. |
+| Agent asks and suggestion marks | implicit | medium | Follows one request to the agent: waiting, taken, answered, put into the text with a mark, then kept or undone. |
+| B-roll list | implicit | medium | Loads, shows and saves the list of extra shots that belongs to a script. |
+| Scripts saved in the browser | explicit | medium | Names, renames and deletes scripts kept in the browser, with a lock so two tabs do not write one file at once. |
+| Shared script room | explicit | medium | Keeps one script in step between a host and guests, also after a dropped connection. |
+| Agent link (page side) | implicit | low | Shows whether your AI agent can reach this page. |
+| Undo history across text and B-roll | implicit | low | Lets Undo step back through text and B-roll moves in the right order. |
+| Relay pairing (server side) | explicit | low | The server's record of which page and which agent belong together. |
+| Agent asks to open another script | explicit | low | Decides whether a script the agent wants to open may replace yours, or must wait for your click. |
+
+## Saving a script
+
+Follows one open script from typed words to words safely on disk, including a file that changed elsewhere, a refused permission and a save asked for while another runs.
+
+Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.test.mjs; the new Studio script and the changed-on-disk question in tests/drafts.test.mjs; `scripts/smoke-saving.mjs` in a real browser.
+
+**Kept in**
+
+- `public/app.js` - handle
+- `public/app.js` - savedText
+- `public/app.js` - saving
+- `public/app.js` - autoSaving
+- `public/app.js` - saveError
+- `public/app.js` - needsPermission
+- `public/app.js` - conflict
+- `public/saving.js` - queue
+- `public/saving.js` - timer
+- `public/saving.js` - opened
+- `public/saving.js` - idleWaits, directLeft
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| no file | handle is null: the script lives only in the tab and its draft |
+| saved | handle set, text equals savedText, saving false |
+| dirty | text differs from savedText. An auto-save is due in 1.5 seconds, but not while conflict is true, a "/" command is being typed or there is no file |
+| saving | saving true, queue.waiting empty |
+| saving with one waiting | saving true and queue.waiting set |
+| not saved | saveError holds a reason |
+| needs permission | needsPermission true: auto-save may not ask |
+| changed on disk | conflict true: auto-save is off until the person chooses |
+
+**Must always hold**
+
+- Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
+- Saves into a script in the browser run one at a time across tabs, under a lock on its name. A file on the computer has no such lock: the check for other words before each write guards it.
+- Words typed after a save began are still dirty after it ends.
+- While conflict is true nothing overwrites the file without a choice.
+- Words that cannot be written are kept as a draft that is offered again (next section).
+- The changed-on-disk question stays until it is answered: another line keeps its buttons, or shows it again when that line ends. It goes after a good save, and with its script.
+- A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself. One that appeared with exactly the starter text holds nothing to lose: the save goes through with the version just read, and is refused when a word was added since.
+- A save into a Studio file always names the last version that was really read. When the read after a refusal fails, "Save mine" is refused too and the question comes again.
+- When a save ends, every request that came in meanwhile still runs for its own script, also after a first save into the browser.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| saved | typing | dirty | none | `public/saving.js` schedule |
+| dirty | 1.5 seconds pass, the page hides or a script is left | saving | handle set, no conflict, still dirty | `public/saving.js` schedule, flush |
+| saving | another save is asked for | saving with one waiting | same script | `public/saving.js` save |
+| saving | write done | saved | text unchanged meanwhile | `public/saving.js` save |
+| saving | file holds other words | changed on disk | not forced | `public/saving.js` save |
+| saved (new Studio script) | first save | saving | the file was never seen and is still missing | `public/saving.js` diskConflict, `public/studio-helper.js` getFile |
+| changed on disk | Save mine, but the file was not read since the refusal | changed on disk | the helper refuses the old version | `public/studio-helper.js` writeHandle |
+| changed on disk | another line shows, or ends | changed on disk | the question or its buttons are on screen | `public/app.js` quietLine, hideBanner, askConflict |
+| changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
+| changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
+| saving | write fails | not saved | none | `public/saving.js` save |
+| dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
+| needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
+| no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
+| no file | first save into the browser | saving | none | `public/saving.js` saveInBrowser |
+
+## Unsaved-words draft (Restore or Discard)
+
+Keeps words that are not in the file yet, and offers them back when the script is opened again. Each tab keeps a copy of its own (`public/drafts.js`, TOOLS-654).
+
+Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own steps in tabs that share one storage; `tests/script-keys.test.mjs` covers the hand-over of old keys; `scripts/smoke-saving.mjs` (`runDraft`, `runTwoTabs`, `runStudioVideo`) covers a reload, a crashed tab and a Studio video in a real browser.
+
+**Kept in**
+
+- local storage `tabDraft:<tab>:<script key>` - the copy a tab writes: `{ text, at, asks, broll? }`, `text` null when the file holds the words. `<tab>` is new at every page load; the tab holds a Web Lock on it while it lives
+- local storage `tabDraft:<tab>-<n>:<script key>` - other words of the same tab and script, set aside: the tab goes on writing at a new number, so setting aside writes nothing and a full storage can't stop it
+- local storage `draft:<script key>` - the one copy per script that versions before TOOLS-654 kept: still read, offered and moved, never written with new words
+- `public/drafts.js` - `taken`: copies this tab took over, waiting to go
+- `public/drafts.js` - `refused`: words discarded here that an open tab still has
+- `public/drafts.js` - `places`, `writers`: where this tab writes for a script, and the file handle whose words are there
+- `public/drafts.js` - `settled`, `dropped`: the step of a script's last keep and of a discard. Each save carries the step it was asked for at (`since`)
+- `public/app.js` - `state.pendingDraft`: the copy on offer
+
+**States of one copy**
+
+| State | Meaning |
+| --- | --- |
+| none | nothing stored |
+| words kept | `text` holds words that were not in the file |
+| asks only | `text` is null: open asks, marks or "Check" flags |
+| offered | `pendingDraft` is this copy: the script is locked until the person chooses |
+| set aside | words of this tab at a numbered place, offered like the others; for another tab it is an open tab's copy until this one closes |
+| on screen only | the storage refused the words: they are in no copy |
+| taken over | another tab goes on with it; it goes once that tab has kept its own and the copy's tab is closed |
+
+**Must always hold**
+
+- Words that differ from the opened file are always offered when the script is read from its file, however old the copy is and whichever tab kept it. The time is only for the label and the order.
+- A copy is never put back by itself.
+- A tab writes only its own copy. It deletes another tab's copy only when that tab is closed and the copy has not changed since it was read. Where it can't be told whether a tab is closed, the copy stays.
+- A copy goes only when its words are in the file or in the copy of the tab that took it over, when the person discards it, or when its script is deleted or its file is written over with Save as.
+- A tab never writes over words of its own that were not offered yet: they are set aside first.
+- A script makes way for another one only when its words are in its file or in storage. Otherwise it stays open and the line on screen says so. The check runs at the moment of replacing, after every wait.
+- Words on offer that are in no copy are offered before any stored copy, however new that one is.
+- A browser script takes a new name only when every copy that goes along fits under it. Otherwise it keeps its name until a later save.
+- A save asked for before a discard of its words neither writes them nor keeps them again. A write the disk is already busy with can't be called back.
+- Discard is final for a closed tab's words. Words of a tab that is still open stay that tab's; the tab that discarded them does not offer them again while it lives.
+- Every draft goes by the script's own key (`keyFor`), also for a Studio video in the background.
+
+**Moves** (the tests named are in `tests/drafts.test.mjs`)
+
+| From | Event | To | Guard | Code | Test |
+| --- | --- | --- | --- | --- | --- |
+| none | typing pauses, page hides, script left or save done while dirty | words kept | no pending choice, not a guest | `public/app.js` persistDraft | "a tab that saves or hides never deletes or replaces another tab's unsaved words" |
+| none | a late answer in a background script | words kept | not the key of the open script | `public/app.js` persistKept | "a late answer in a Studio script kept aside…", "a late answer never replaces the copy of the same video…" |
+| none or words kept | a save of a script left behind fails | words kept | not discarded, and no newer words kept, since the save was asked for | `public/drafts.js` failed | "words discarded while their save still ran…", "a running save that fails after Discard…", "an older save that fails never takes the place of newer words…" |
+| words kept | the same, while the script is open again under another handle | words kept, beside the open one's copy | this tab does not hold them already | `public/drafts.js` failed | "a late answer that can't be written keeps the typed words of the same video…", "a late answer kept beside the same video opened again keeps the open asks…" |
+| words kept | another handle of the same script has words to keep | set aside | the words differ | `public/drafts.js` keep | "a background script's answer never replaces what was typed…" |
+| words kept | Restore of another copy | set aside, offered the next time | the words differ | `public/drafts.js` restore | "Restore of another tab's newer words keeps the words this tab left itself…" |
+| on screen only | typed while a new script's file is being made | stays open | the same check, after the file is made; New script's empty file goes, an agent's new script waits in the recent scripts | `public/app.js` replaceScript, openScript | "words typed while the browser makes the file of…" |
+| offered, but refused by the storage | the same file is read again, and another tab kept newer words | offered, before the newer ones | none | `public/drafts.js` all | "words on offer that the full storage refused stay on offer…" |
+| on screen only | another script is asked for | stays open | the storage refuses the words, and one more save fails or waits for a choice | `public/app.js` wordsKept | "a script whose words can be neither saved nor kept stays open…", "with the browser's storage full…", "words on offer that the full storage could not take…" |
+| words kept | script read from its file | offered | words differ from the file, not discarded in this tab; newest first | `public/app.js` offerDraft | "a Studio video's unsaved words are offered back…", "a Studio video left with unsaved words…", "words kept by an older version of the editor…" |
+| words kept | Open that version | offered | the words on screen are handed over, also when storage is full | `public/app.js` loadText | "'Open that version' offers your own words of a Studio video" |
+| words kept or asks only | script read, and its file holds the words | taken over | none | `public/app.js` adoptCopies | "open asks of a closed tab come back once…" |
+| words kept | script left, and its save lands | asks only, or none | the same words | `public/drafts.js` wrote | "words that reached their file after the script was left…" |
+| offered | Restore | taken over (this tab's own copy: words kept) | none | `public/app.js` restoreDraft | "a Studio video's unsaved words are offered back…" |
+| offered | Discard, its tab is closed | none | its open asks come along; the next differing copy is then offered | `public/app.js` discardDraft | "Discard is final for the words of a closed tab…" |
+| offered | Discard, its tab is open or can't be asked | words kept | not offered again in this tab | `public/drafts.js` discard | "Discard in one tab leaves the words of a tab that is still open…", "a copy that can't be told to be from a closed tab…" |
+| offered | page hides, or another script opens | words kept | no choice was made | `public/app.js` persistDraft | "a Studio video's unsaved words are offered back…" |
+| words kept | this tab's script is clean at the next hide or save | none | own copy only | `public/drafts.js` keep | "a tab that saves or hides never deletes…" |
+| taken over | this tab keeps its own copy | none | its tab is closed and it did not change | `public/drafts.js` keep | "open asks of a closed tab come back once…" |
+| words kept | script renamed, or moved out of the browser | words kept, under the new key | own copy and closed tabs' copies | `public/drafts.js` move | "a renamed script takes the copies of closed tabs along…" |
+| words kept | the title changes and the storage has no room | words kept, the script keeps its name | none | `public/drafts.js` ready, `public/app.js` followTitle | "a title that changes while the browser's storage is full…", "a rename the browser refuses…" |
+| set aside | script renamed | set aside, under the new key | this tab goes on writing at its own number | `public/drafts.js` move | "words set aside go along when the script takes its title's name…" |
+
+## Opening scripts
+
+Makes sure that of several scripts asked for, the last one ends up open.
+
+Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers newest Studio pick.
+
+**Kept in**
+
+- `public/app.js` - openQueue
+- `public/app.js` - opens
+- `public/app.js` - deleting
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| idle | openQueue settled |
+| opening | a file or browser script is being read inside the queue |
+| open | state.doc and state.handle belong together |
+| being deleted | handle is in deleting |
+
+**Must always hold**
+
+- Files open one after the other, in the order asked for; of several Studio picks the newest opens.
+- A script being deleted never opens.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| idle | file, recent script or agent asks | opening | none | `public/app.js` openHandle |
+| opening | file read | open | not deleted meanwhile | `public/app.js` openOne |
+| opening | file cannot be read | idle | quiet line | `public/app.js` openOne |
+| open | demo script read | open | none | `public/app.js` openSample |
+| open | Studio video read | open | newest Studio pick only | `public/studio-helper.js` loadVideo |
+
+## Scripts kept aside while the agent works
+
+Remembers a script you left while your agent was still answering in it, so the answer lands in the right script.
+
+Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answering and opening again.
+
+**Kept in**
+
+- `public/app.js` - asides, places
+- `public/aside.js` - status(): working, done or empty
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| not kept | no entry in asides |
+| working | an ask in it is waiting or taken |
+| done | an answer landed and was not seen |
+| opening | kept.opening while it is opened again |
+
+**Must always hold**
+
+- An answer lands in the newest copy of the words.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| not kept | script left with open asks | working | none | `public/app.js` leaveScript |
+| working | agent answers | done | text still fits | `public/app.js` answerKept |
+| done | opened again | not kept | through openOne only | `public/app.js` openOne |
+
+## Agent asks and suggestion marks
+
+Follows one request to the agent: waiting, taken, answered, put into the text with a mark, then kept or undone.
+
+Type: implicit. Risk: medium. Tests: tests/changes.test.mjs, tests/review-fixes.test.mjs and tests/bold-links.test.mjs cover most moves.
+
+**Kept in**
+
+- `public/app.js` - asks[].status and asks[].change
+- `public/doc.js` - OPEN_STATUSES
+- `public/app.js` - RETAKE_AFTER_MS
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| waiting | status waiting |
+| taken | status taken, offered again after 2 minutes |
+| answered | status answered: needs Keep or Undo |
+| kept with mark | status kept and change present |
+| kept | status kept, no change |
+| undone | status undone |
+| cancelled | status cancelled: its text is gone |
+
+**Must always hold**
+
+- An ask is answered once.
+- Undo puts back exactly the words that were there.
+- A mark ends after 60 minutes, never by losing its Undo silently on a change of place.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| waiting | agent takes it | taken | none | `public/app.js` takeAsk |
+| waiting | text of the ask removed | cancelled | none | `public/app.js` reanchorBlock |
+| taken | answer that waits for a choice | answered | none | `public/app.js` receiveAnswer |
+| taken | answer that goes straight in | kept with mark | text still fits | `public/app.js` landAnswer |
+| answered | Keep | kept | none | `public/app.js` keepAnswer |
+| answered | Undo | undone | none | `public/app.js` undoAnswer |
+| kept with mark | Undo | undone | words still match | `public/app.js` undoChange |
+| kept with mark | 60 minutes pass | kept | none | `public/changes.js` endExpired |
+
+## B-roll list
+
+Loads, shows and saves the list of extra shots that belongs to a script.
+
+Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.mjs and broll-history.test.mjs.
+
+**Kept in**
+
+- `public/broll-app.js` - status, token, link, text
+- `public/broll-app.js` - brollWrites
+- `public/app.js` - brollPre (stand-in before the part loads)
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| none | status none |
+| loading | status loading |
+| needs permission | status permission |
+| error | status error |
+| ready | status ok |
+| writing | a job in brollWrites |
+
+**Must always hold**
+
+- A save changes only the shot it is about.
+- A late read never replaces the list of a script opened since.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| none | script opened | loading | none | `public/broll-app.js` loadBroll |
+| loading | read done | ready | same token | `public/broll-app.js` readBroll |
+| ready | link another list | loading | none | `public/broll-app.js` setLink |
+| ready | unlink | none | none | `public/broll-app.js` unlinkBroll |
+| ready | shot changed | writing | writes go one at a time in this tab | `public/broll-app.js` brollWrites |
+| writing | browser list written | ready | writes go one at a time in this tab | `public/broll-app.js` changeList |
+
+## Scripts saved in the browser
+
+Names, renames and deletes scripts kept in the browser, with a lock so two tabs do not write one file at once.
+
+Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename and discard, and the locks between tabs.
+
+**Kept in**
+
+- `public/saving.js` - createLeftCopies
+- `public/saving.js` - unused lock
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| free | no file with this name |
+| in use | a tab holds the name's lock |
+| closed | file present, no tab holds it |
+| left behind | listed for clean-up |
+
+**Must always hold**
+
+- A clean-up never removes a script another tab has open.
+- A new or renamed script never lands on a name that is taken.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| free | create | in use | name not taken | `public/saving.js` create |
+| in use | title changes | in use | the new name is free | `public/saving.js` rename |
+| closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
+| in use | deleted from the recent list | free | the person confirms; this tab's saves end first | `public/app.js` deleteBrowserScript |
+
+## Shared script room
+
+Keeps one script in step between a host and guests, also after a dropped connection.
+
+Type: explicit. Risk: medium. Tests: tests/room.test.mjs, worker-room.test.mjs, together-ops.test.mjs and together-adapter.test.mjs are thorough.
+
+**Kept in**
+
+- `public/together/room.js` - status
+- `public/together/room.js` - pending
+- `public/together/room.js` - resyncing
+- `worker/room.js` - stored room meta
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| connecting | status connecting |
+| live | status live |
+| away | status away: reconnecting |
+| ended | status ended |
+| refused | status refused |
+| full | status full |
+
+**Must always hold**
+
+- A guest has at most one batch in flight.
+- A lost batch is sent again once, never applied twice.
+- An ended room stays ended.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| connecting | connection closes | away | not a final code | `public/together/room.js` connect |
+| live | connection closes | away | none | `public/together/room.js` connect |
+| live | host stops | ended | none | `public/together/room.js` stop |
+| connecting | wrong key | refused | none | `public/together/room.js` connect |
+| connecting | 20 guests present | full | none | `public/together/room.js` connect |
+| live | version gap | live | asks for a fresh copy | `public/together/room.js` resync |
+
+## Agent link (page side)
+
+Shows whether your AI agent can reach this page.
+
+Type: implicit. Risk: low. Tests: tests/connection-prompt.test.mjs and tests/new-link.test.mjs cover pairing.
+
+**Kept in**
+
+- `public/app.js` - agent { key, offer, ready, ws, state, retry, timer }
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| off | no pairing |
+| offered | a link from an agent waits for a click |
+| waiting | paired, no agent heard yet |
+| on | an agent has been heard |
+| elsewhere | another tab took the link |
+
+**Must always hold**
+
+- Only the newest tab answers.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| off | Connect or pair link | waiting | none | `public/app.js` `#mcpAction` click |
+| off | pair link in a browser that paired before | offered | needs a click | `public/app.js` takePairLink |
+| offered | click | waiting | none | `public/app.js` takeOffer |
+| waiting | relay reports an agent | on | none | `public/app.js` onRelayMessage |
+| on | another tab connects | elsewhere | none | `public/app.js` connectRelay |
+| on | Disconnect or pairing over | off | none | `public/app.js` forgetAgent |
+| on | connection drops | on | reconnects with growing pauses | `public/app.js` connectRelay |
+
+## Undo history across text and B-roll
+
+Lets Undo step back through text and B-roll moves in the right order.
+
+Type: implicit. Risk: low. Tests: tests/broll-history.test.mjs.
+
+**Kept in**
+
+- `public/app.js` - undo
+- `public/app.js` - redo
+- `public/app.js` - historyTurn, historyBusy
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| idle | historyBusy is 0 |
+| stepping | a step that writes the B-roll list runs |
+
+**Must always hold**
+
+- Steps run one at a time and in order.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| idle | Undo or Redo | stepping | none | `public/app.js` queueBrollHistory |
+| stepping | step done | idle | none | `public/app.js` queueBrollHistory |
+
+## Relay pairing (server side)
+
+The server's record of which page and which agent belong together.
+
+Type: explicit. Risk: low. Tests: tests/worker-relay.test.mjs covers these moves.
+
+**Kept in**
+
+- `worker/relay.js` - stored meta { tabHash, agentHash, expiresAt, agent }
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| none | no meta |
+| paired | meta present and not expired |
+| ended | meta gone, reason kept |
+
+**Must always hold**
+
+- Only the newest tab receives calls.
+- An ended pairing never works again.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| none | first tab connects | paired | none | `worker/relay.js` fetch |
+| paired | second tab | paired | older tab closed with 4001 | `worker/relay.js` fetch |
+| paired | Disconnect or expiry | ended | none | `worker/relay.js` end |
+| paired | alarm with a tab open | paired | time extended | `worker/relay.js` alarm |
+
+## Agent asks to open another script
+
+Decides whether a script the agent wants to open may replace yours, or must wait for your click.
+
+Type: explicit. Risk: low. Tests: tests/open-blockers.test.mjs.
+
+**Kept in**
+
+- `public/app.js` - openBlockers
+- `public/app.js` - openScript
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| free | no blocker |
+| asking | banner shows and the agent waits |
+| done | choice made or given up |
+
+**Must always hold**
+
+- Your unsaved words are never replaced without a click.
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| free | agent opens | done | no blockers | `public/app.js` openScript |
+| free | agent opens over a blocker | asking | none | `public/app.js` openScript |
+| asking | person clicks Open | done | blockers checked again after the browser asks | `public/app.js` openScript |
