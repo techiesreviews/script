@@ -69,7 +69,7 @@ function makeTab(w) {
     settleVoice: nothing, markBase: nothing, reanchorAll: nothing, checkpoint: nothing, changed: () => box.persistDraft(), getCaret: () => null,
     askedSeq: 0, numbers: 0, making: 0, LS: "", writtenStore, localStorage: kept, slash: {}, brollStatus: () => "none", deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && (a.helper || b.helper ? sameHelperHandle(a, b) : a.id === b.id && a.name === b.name)),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, placeFor: async () => null, remember: async () => {},
-    openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", selectTitle: nothing, renderSaveState: nothing,
+    openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, askingSeq: 0, scriptProblem: () => "", selectTitle: nothing, renderSaveState: nothing,
     nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], brollKey: String, listKey: String, store,
     idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
@@ -1430,15 +1430,16 @@ test("a script kept aside takes its agent's answer from the moment another scrip
 
 test("the agent's open_script requests keep the order they were asked in, and a question on screen stays", async () => {
   const w = browser({ a: "# a\n", b: "# b\n", c: "# c\n" });
-  for (const locked of [false, true]) for (const firstEnds of [true, false]) {
-    const t = await tabForOpening(w, false), g1 = gate(), g2 = gate(), ask = (id, g, more) => { t.box.picked = Object.assign(t.handle(id, null), more); t.slowLookup(g); return t.box.openScript({ name: `${id}.md` }, { name: "Claude" }); };
-    const first = ask("b", g1, {}), last = ask("c", g2, { locked });
+  // Which of the two needs the person's OK: none, the first, the last or both.
+  for (const locked of ["", "b", "c", "bc"]) for (const firstEnds of [true, false]) {
+    const t = await tabForOpening(w, false), g1 = gate(), g2 = gate(), ask = (id, g) => { t.box.picked = Object.assign(t.handle(id, null), { locked: locked.includes(id) }); t.slowLookup(g); return t.box.openScript({ name: `${id}.md` }, { name: "Claude" }); };
+    const first = ask("b", g1), last = ask("c", g2), waits = locked.includes("c");
     for (const g of firstEnds ? [g1, g2] : [g2, g1]) { g.finish(); await settle(); }
-    const said = await last, before = await first, label = `${locked} ${firstEnds}`;
-    assert.match(said.result, locked ? /needs the person's OK/ : /^Opened c\.md/, label);
-    assert.equal(t.text(), !locked ? "# c\n" : firstEnds ? "# b\n" : "# a\n\nTyped here.\n", label);
-    assert.match(before.result ?? before.error, firstEnds ? /^Opened b\.md/ : locked ? /waiting for the person/ : /Another script/, label);
-    if (locked) assert.equal(t.banner(), "Claude wants to open c.md", label);
+    const said = await last, before = await first, label = `${locked || "none"} needs the OK, ${firstEnds ? "b" : "c"} is found first`;
+    assert.match(said.result, waits ? /needs the person's OK/ : /^Opened c\.md/, label);
+    assert.equal(t.text(), !waits ? "# c\n" : firstEnds && locked === "c" ? "# b\n" : "# a\n\nTyped here.\n", label);
+    if (!firstEnds) assert.match(before.error, waits ? /waiting for the person/ : /Another script/, label);
+    assert.deepEqual([t.banner(), t.box.askingToOpen], waits ? ["Claude wants to open c.md", "c.md"] : ["", null], label);
   }
 });
 
