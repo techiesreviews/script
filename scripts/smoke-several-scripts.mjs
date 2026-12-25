@@ -1309,7 +1309,7 @@ async function runStudioReturn() {
     await sleep(800);
     await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the page after the reload");
     await pick("v", "Typed last.");
-    await sleep(400);
+    if (locked) await sleep(400); else await page.until(`document.querySelector("#saveState").textContent === ""`, "Not saved goes by itself", 5000);
     check(await page.eval(`document.querySelector("#saveState").textContent`) === (locked ? "Not saved" : ""), locked ? "after a reload the video still says Not saved" : "opened once it can be written: Not saved is gone, without typing");
     check((await file("v:prompter")).includes("Typed last.") === !locked, locked ? "its prompter file is still the old one" : "and the prompter file has the last words", await file("v:prompter"));
   }

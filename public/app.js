@@ -829,7 +829,7 @@ let replaced = null;
 // Counts the lines shown at the top (and on the start screen), so an old line's buttons never hide a newer line.
 let lineSeq = 0;
 // The file a "wants to open" line asks about, until the person answers or another line takes its place.
-let askingToOpen = null;
+let askingToOpen = null, askingSeq = 0; // askingSeq: the number of that request of the agent's
 let opens = 0; // counts the scripts opened in this tab (loadText)
 // Every way to open a script takes a number at the moment the person or their agent asks, before anything is waited
 // for, and compares it right before it replaces the open script: the newest one asked for wins. Number 0 is for what
@@ -4681,7 +4681,7 @@ async function openScript(args, by) {
   const may = await permitted(r.handle, false);
   const here = !!state.doc && (await sameFile(r.handle, state.handle)); // also when the person opened it meanwhile: it is not read again
   if (mine < askedSeq) return here ? { result: `${r.name} is already open.` } : { error: OVERTAKEN };
-  if (askingToOpen) return { error: busyChoice() }; // another request of the agent's asks the person meanwhile
+  if (askingToOpen && mine < askingSeq) return { error: busyChoice() }; // a newer request of the agent's asks the person meanwhile
   if (here || may) {
     askedSeq = mine;
     if (here) return { result: `${r.name} is already open.` };
@@ -4728,6 +4728,7 @@ async function openScript(args, by) {
   markQuestion();
   line = lineSeq;
   askingToOpen = r.name;
+  askingSeq = mine;
   return { result: `The browser needs the person's OK to open ${r.name}: an Open button shows in the editor. Call get_script later to see which script is open.` };
 }
 // The agent's whole text goes in as one change: one Ctrl/Cmd+Z step when alone, the agent's in a shared script.
