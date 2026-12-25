@@ -780,7 +780,7 @@ async function runStudioVideo() {
 async function runAskedLast() {
   const profile = await openProfile();
   const page = await profile.tab();
-  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const real = window.fetch; window.fetch = async (url, o) => { if (String(url).includes("demo-good-script.md")) await new Promise((go) => { window.__demo = go; }); return real(url, o); }; })();` });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const real = window.fetch; window.fetch = async (url, o) => { if (String(url).includes("demo-good-script.md")) await new Promise((go) => { window.__demo = go; }); if (String(url).includes("/videos/slow/")) { if (!window.__answers) await new Promise((go) => { window.__video = go; }); return Response.json({ text: "# Slow video\\n", version: "v1" }); } return real(url, o); }; })();` });
   await page.open();
   await page.eval(`(() => { const b = document.querySelector("#emptyNew"); b.click(); b.click(); })()`);
   await page.until(`!document.querySelector("#layout").hidden`, "the new script");
@@ -800,6 +800,14 @@ async function runAskedLast() {
   await sleep(700);
   check(await page.eval(`document.querySelector("#fileName").textContent`) === "clicked-twice.md", "a demo that arrives late leaves the open script alone", await page.eval(`document.querySelector("#fileName").textContent`));
   check(await banner(page) === "", "and says nothing", await banner(page));
+  // A Studio video that is slow to answer holds up nothing, and does not come over the script asked for after it.
+  await page.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "slow", video: { id: "slow", title: "Slow video" } } })); true`);
+  await page.until(`!!window.__video`, "the video is on its way");
+  await page.eval(`document.querySelector("#menuNew").click(); true`);
+  check(await page.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "New script opens while the video hangs", 3000), "a script asked for after a slow Studio video opens at once");
+  await page.eval(`window.__answers = true; window.__video(); true`);
+  await sleep(700);
+  check(await page.eval(`document.querySelector("#fileName").textContent`) === "untitled-script.md" && await banner(page) === "", "and stays when the video answers", `${await page.eval(`document.querySelector("#fileName").textContent`)} ${await banner(page)}`);
   await noErrors(page, "The script asked for last");
   await profile.close();
 }
