@@ -1033,3 +1033,47 @@ test("of two quick Studio picks only the last one opens, also when the first wai
   assert.equal(t.state.handle.videoId, "x");
   assert.deepEqual([t.box.asides.length, t.box.asides[0].opening], [1, undefined], "the kept copy still takes its answer");
 });
+
+test("an agent's answer in a video the person left goes into its prompter file too (missed item)", async () => {
+  const w = browser(VIDEOS), t = tabWithAgent(w);
+  await t.video("v");
+  t.type("# V\n\nSome words here!\n");
+  await t.save();
+  assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))));
+  askTaken(t);
+  await t.video("x");
+  await t.answer("q", "Few words");
+  assert.equal(w.files.get("v:script"), "# V\n\nFew words here!\n");
+  assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))), "the prompter reads the same words");
+  assert.equal(w.files.has("x:prompter"), false);
+});
+
+test("a prompter file changed by hand stays as it is, and the person is told nothing", async () => {
+  const w = browser({ ...VIDEOS, "v:prompter": "Cues by hand" }), t = tabWithAgent(w);
+  await t.video("v");
+  askTaken(t);
+  await t.video("x");
+  await t.answer("q", "Few words");
+  assert.deepEqual([w.files.get("v:prompter"), t.banner(), t.box.prompterMissed.size], ["Cues by hand", "", 0]);
+});
+
+test("a prompter file that can't be written shows, for the open script and for one the person left, until a save writes it", async () => {
+  const w = browser(VIDEOS), t = tabWithAgent(w);
+  await t.video("v");
+  t.type("# V\n\nSome words here!\n");
+  await t.save();
+  askTaken(t);
+  await t.video("x");
+  w.locked = "prompter";
+  await t.answer("q", "Few words");
+  assert.equal(w.files.get("v:script"), "# V\n\nFew words here!\n", "the script itself is saved");
+  assert.equal(t.banner(), "Not saved: the prompter file of v");
+  await t.click("Open it");
+  assert.equal(t.state.handle.videoId, "v");
+  assert.equal(t.box.prompterMissed.has("helper:v:script"), true, "the save state says Not saved");
+  w.locked = "";
+  await t.saving.save();
+  await settle();
+  assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))));
+  assert.equal(t.box.prompterMissed.size, 0);
+});
