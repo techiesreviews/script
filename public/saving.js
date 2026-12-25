@@ -142,7 +142,7 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
       if (mine.has(name)) continue;
       let leave;
       const until = new Promise((r) => { leave = r; });
-      mine.set(name, { leave, left: locks.request(key(name), { mode: "shared" }, () => until).catch(() => {}) });
+      mine.set(name, { leave, left: locks.request(key(name), { mode: "shared" }, () => until).catch(() => {}) }); // no lock to be had: the script opens all the same, as before
     }
     return Promise.all(left).then(() => {});
   }
