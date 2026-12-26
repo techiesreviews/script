@@ -10,7 +10,7 @@ Lex asked for this cleanup. One agent found each item and a second one tried to 
 - CSS that changes nothing is gone.
 - The browser checks share `scripts/lib/` (the Chrome connection, the agent's calls, the demo word, a new script). The unit tests share `tests/helpers.mjs`, `tests/startup-graph.mjs` and `tests/fixtures/cloudflare-workers.mjs`.
 
-The version number between the page and its B-roll part went from 8 to 9, because the page no longer hands over an unused function. A tab opened before the release that loads B-roll after it says to reload the page, as with every change there.
+The version number between the page and its B-roll part stays 8. The page no longer hands over one unused function, and tabs on the live version still have everything the new part uses, so nobody has to reload.
 
 ## Tests taken out
 
@@ -18,7 +18,7 @@ Each was broken on purpose in a copy; another test failed on its first run.
 
 - "bold words are read from the start, with no switch": covered by the cue tests in `tests/cues.test.mjs`, such as "agent: list_cues lists each cue with its id, section and the words around it".
 - "the prompter file holds plain words": covered by "export: the prompter file strips cues".
-- "resolveFolderFilePath maps known roles, pictures, and receipt cleanly": covered by "6-folder routing: writeFolder routes all script, cue, B-roll, link and picture files into 05 Script and notes/" and by the flat-folder tests.
+- "resolveFolderFilePath maps known roles, pictures, and receipt cleanly": covered by "6-folder routing: writeFolder routes all script, cue, B-roll, link and picture files into 05 Script and notes/", which now checks the exact place of each picture, and by the flat-folder tests.
 
 ## Checks
 
