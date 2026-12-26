@@ -1416,6 +1416,42 @@ async function runBarPanned(width, height) {
   await page.close();
 }
 
+// The agent changes one passage in its chat: words the person typed after it read the script are never lost.
+async function runPassage(width, height) {
+  const tag = `${width}px passage`;
+  const { page, agent } = await openDemo(width, height);
+  const read = async () => JSON.parse(await agent("get_script", {}));
+  const first = await read(), line = "So, three things.";
+  check(first.markdown.includes(line) && /^[0-9a-f]{16}$/.test(first.revision), `${tag}: get_script gives the text's revision`, first.revision);
+  await page.eval(`(() => { const el = [...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("A blank page.")); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await page.send("Input.insertText", { text: " Typed meanwhile." });
+  await sleep(350);
+  const refused = await agent("set_script", { markdown: first.markdown.replace(line, "Three things."), revision: first.revision }).then(() => "", (e) => e.message);
+  const now = await read();
+  check(refused.includes("changed after you read it"), `${tag}: an older revision is refused`, refused);
+  check(now.markdown.includes("Typed meanwhile.") && now.markdown.includes(line), `${tag}: the typed words stay`);
+  await agent("set_script", { markdown: now.markdown.replace(line, "Three things."), revision: now.revision });
+  const after = await read();
+  check(after.markdown === now.markdown.replace(line, "Three things."), `${tag}: read again, only the passage changes`);
+  check(after.revision !== now.revision, `${tag}: and the text has a new revision`);
+  // A word still being composed (accents, Chinese or Japanese input) is on screen, but not in the script yet.
+  await page.eval(`(() => { const el = [...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("Typed meanwhile.")); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await page.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+  await sleep(200);
+  const waits = await agent("set_script", { markdown: after.markdown.replace("Three things.", line), revision: after.revision }).then(() => "", (e) => e.message);
+  check(waits.includes("typing a word right now"), `${tag}: refused while a word is being composed`, waits);
+  check(await page.eval(`document.querySelector("#script").textContent.includes("にほん")`), `${tag}: the word stays on screen`);
+  await page.send("Input.insertText", { text: "日本" });
+  await sleep(350);
+  const composed = await read();
+  check(composed.markdown.includes("日本") && composed.markdown.includes("Three things."), `${tag}: and is in the script once it is done`);
+  await agent("set_script", { markdown: composed.markdown.replace("Three things.", line), revision: composed.revision });
+  const done = (await read()).markdown;
+  check(done.includes(line) && done.includes("日本"), `${tag}: then the agent's change goes in`);
+  await agent("set_script", { markdown: first.markdown });
+  check((await read()).markdown === first.markdown, `${tag}: a whole new text without a revision still goes in`);
+}
+
 // How bold looks (step S): orange and bold by default, in the prompter's orange in dark mode; the menu holds only the colours,
 // and they can be chosen. An older "off" switch left in the browser means nothing and goes away.
 async function runBoldLook(width, height) {
@@ -2172,6 +2208,8 @@ try {
     await runGuestSelection(1280, 800);
     await runGuestSelection(390, 760);
     await runBarPanned(390, 760);
+  } else if (only === "passage") {
+    await runPassage(1280, 800);
   } else if (only === "menu") {
     await runMenuHeight(1280, 420);
     await runMenuHeight(390, 480);
@@ -2227,6 +2265,7 @@ try {
     await runSlimGuest(320, 640);
     await runNarrowBar(360, 740);
     await runNarrowBar(320, 640);
+    await runPassage(1280, 800);
     await runBoldLook(1280, 800);
     await runBoldPop(1280, 800);
     await runBoldPop(1280, 420);

@@ -362,12 +362,17 @@ test("open_script and set_script: arguments", () => {
     [{ markdown: "# A", name: "a.md" }, /Unknown argument: name/],
   ]) assert.match(checkArgs("set_script", args), re);
   assert.equal(checkArgs("set_script", { markdown: "# A\n\nHello." }), "");
+  assert.equal(checkArgs("set_script", { markdown: "# A", revision: "0123456789abcdef" }), "");
+  for (const revision of [7, "", "x".repeat(200)]) assert.match(checkArgs("set_script", { markdown: "# A", revision }), /revision/);
+  assert.doesNotMatch(INSTRUCTIONS, /Only when the person asks you for a whole script[^.]*set_script/);
   const set = TOOLS.find((t) => t.name === "set_script");
   assert.deepEqual(set.inputSchema.required, ["markdown"]);
   assert.equal(set.annotations.destructiveHint, true);
   assert.equal(TOOLS.find((t) => t.name === "list_scripts").annotations.readOnlyHint, true);
   assert.match(INSTRUCTIONS, /Only when the person asks you for a whole script/);
   for (const name of ["list_scripts", "open_script", "set_script"]) assert.match(INSTRUCTIONS, new RegExp(name));
+  assert.match(set.description, /change to one passage: then keep every other line word for word/);
+  assert.match(INSTRUCTIONS, /to change one passage, make the change in the editor.*Do not ask them to paste it\./);
 });
 
 test("open_script, set_script and list_scripts go to the tab with their arguments", async () => {
@@ -381,9 +386,9 @@ test("open_script, set_script and list_scripts go to the tab with their argument
   assert.deepEqual([call.tool, call.args], ["open_script", { markdown: "# My video", fileName: "my-video.md" }]);
   const md = "# A\r\n\r\nWhole text, as sent.";
   const set = fakeRelay({ results: { set_script: "Done: the whole text is in the editor now. The person can undo it." } });
-  const s = await rpc({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "set_script", arguments: { markdown: md } } }, { relay: set });
+  const s = await rpc({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "set_script", arguments: { markdown: md, revision: "0123456789abcdef" } } }, { relay: set });
   assert.match(s.body.result.content[0].text, /whole text is in the editor/);
-  assert.deepEqual(set.ops.find((o) => o.op === "call").args, { markdown: md });
+  assert.deepEqual(set.ops.find((o) => o.op === "call").args, { markdown: md, revision: "0123456789abcdef" });
   const list = fakeRelay({ results: { list_scripts: { open: null, recent: [] } } });
   const l = await rpc({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "list_scripts", arguments: {} } }, { relay: list });
   assert.deepEqual(JSON.parse(l.body.result.content[0].text), { open: null, recent: [] });

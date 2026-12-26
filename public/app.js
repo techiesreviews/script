@@ -437,6 +437,9 @@ function refreshLinks(snap = false) {
   }
 }
 scriptEl.addEventListener("compositionstart", () => { composingLinks = true; });
+// A block drawn anew while composing may never say it ended: leaving the script or plain typing ends it too.
+scriptEl.addEventListener("focusout", () => { composingLinks = false; });
+scriptEl.addEventListener("input", (e) => { if (!e.isComposing) composingLinks = false; });
 scriptEl.addEventListener("compositionend", () => { composingLinks = false; });
 // Ctrl/Cmd+click opens a link in a new tab; a plain click only places the caret.
 scriptEl.addEventListener("click", (e) => {
@@ -4521,6 +4524,7 @@ function scriptInfo() {
     fileName: state.name,
     title: Doc.titleOf(state.doc),
     markdown: Doc.serialize(state.doc),
+    revision: Doc.revisionOf(Doc.serialize(state.doc)),
     sections: sections.map((sec) => ({ heading: sec.heading ? Doc.contentOf(sec.heading).trim() : "", spoken: sec.spoken })),
     words: st.words,
     spoken: st.spoken,
@@ -4561,6 +4565,9 @@ function handleCall(call, ws = agent.ws) {
     if (tool === "set_script") {
       const problem = scriptProblem(args.markdown) || busyChoice();
       if (problem) return send({ error: problem });
+      // Words still being composed (accents, Chinese or Japanese input) are on screen, but not in state.doc yet.
+      if (composingLinks) return send({ error: Doc.STILL_TYPING });
+      if (args.revision != null && args.revision !== Doc.revisionOf(Doc.serialize(state.doc))) return send({ error: Doc.REVISION_MOVED });
       if (!setScript(args.markdown, agentBy())) return send({ result: "That is the script's text already: nothing changed." });
       return send({ result: "Done: the whole text is in the editor now. The person can undo it." });
     }

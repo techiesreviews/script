@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  ACTIONS, parse, serialize, contentOf, setContent, splitBlock, mergeWithPrevious, removeBlock, insertBlock,
+  revisionOf, ACTIONS, parse, serialize, contentOf, setContent, splitBlock, mergeWithPrevious, removeBlock, insertBlock,
   outline, parseHeading, exportCamera, exportPrompter, sentences, stats, countWords, snapToWords, reanchor,
   makeAsk, findQuote, cleanAnswer, applyAnswer, cloneDoc, titleOf, moveAsks, unmoveAsks, placeAsks, locate, checkAnswer,
   prompterLink, PROMPTER_SITE, PROMPTER_MAX_CHARS, scriptFileName, titleFileName, keepIds, wholeText,
@@ -906,4 +906,12 @@ test("titleFileName: a script in the browser takes its title's name; its own nam
   assert.equal(titleFileName("video-2024.md", titled("Video")), "video.md");
   assert.equal(titleFileName("video.md", titled("Video 2024")), "video-2024.md");
   assert.equal(titleFileName("untitled-script.md", parse("Just words.\n")), null);
+});
+
+test("revisionOf: the same text gives the same name, any other text another", () => {
+  const text = "# My video\n\nSo, three things.\n";
+  assert.match(revisionOf(text), /^[0-9a-f]{16}$/);
+  assert.equal(revisionOf(text), revisionOf(serialize(parse(text))));
+  const others = ["", text + " ", text.replace("three", "Three"), text.replace("So, three", "three So,"), text.trim()];
+  assert.equal(new Set([text, ...others].map(revisionOf)).size, others.length + 1);
 });
