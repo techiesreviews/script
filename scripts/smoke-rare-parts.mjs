@@ -17,6 +17,8 @@
 // rooms) and a headless Chrome (with `--blink-settings=primaryHoverType=2,primaryPointerType=4,availableHoverTypes=2,
 // availablePointerTypes=4` it has a mouse that hovers, as a desktop does; without them the hover checks are left out), then: node scripts/smoke-rare-parts.mjs <base URL> <Chrome debugging port>
 import { setMaxListeners } from "node:events";
+import { attach, click, connectChrome, untilOn } from "./lib/cdp.mjs";
+import { newScript } from "./lib/new-script.mjs";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -28,26 +30,8 @@ const check = (ok, label, extra = "") => {
 };
 const COLLECT = `window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));`;
 
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
+const { cdp, send } = await connectChrome(PORT);
 setMaxListeners(64, cdp); // one listener per page this check opens
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
-cdp.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
-});
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 
 // The parts that load on first use, and the small startup files that stand in for them.
 const RARE = ["/together/room.js", "/export-pack.js", "/video-folder.js", "/zip.js"];
@@ -57,28 +41,12 @@ const PACK = ["/export-pack.js", "/video-folder.js", "/zip.js"];
 // fail / hold: URL patterns whose requests are refused (as a network blip would) or held until page.release().
 async function openPage(width, height, { fail = [], hold = [] } = {}) {
   const { browserContextId } = await send("Target.createBrowserContext");
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
+  const { sessionId } = target;
   const page = {
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 8000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        if (await page.eval(expression).catch(() => false)) return true;
-        if (Date.now() > end) { check(false, `timed out: ${label}`); return false; }
-        await sleep(60);
-      }
-    },
-    async click(selector) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
-    },
+    ...target,
+    until: untilOn(target, (label) => check(false, `timed out: ${label}`)),
+    click: (selector) => click(target, selector),
     async key(key, code, keyCode, text) {
       for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, ...(type === "keyDown" && text ? { text } : {}) });
     },
@@ -117,23 +85,17 @@ async function openPage(width, height, { fail = [], hold = [] } = {}) {
   return page;
 }
 async function clean(page, tag, what) {
-  const seen = [...(await page.eval(`window.__csp.splice(0)`).catch(() => [])), ...page.log.splice(0)];
+  const seen = [...(await page.eval(`window.__csp.splice(0)`)), ...page.log.splice(0)];
   // A request refused on purpose is the check's doing, not the page's.
   if (page.failing) seen.splice(0, seen.length, ...seen.filter((t) => !/room\.js|export-pack\.js|ERR_FAILED/.test(t)));
   check(seen.length === 0, `${tag} ${what}: no CSP violation or error`, [...new Set(seen)].join(" | ").slice(0, 400));
 }
+// Waits up to 5 seconds for something this check sees itself, as a request the page made.
+async function waitFor(fn) { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); }
 const asked = (page, files) => files.every((f) => page.asked.includes(f));
 async function startScreen(page, url = `${BASE}/`) {
   await page.send("Page.navigate", { url });
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the start screen");
-}
-async function newScript(page, title) {
-  await page.click("#emptyNew");
-  await page.until(`!document.querySelector("#layout").hidden`, "the new script");
-  await page.send("Input.insertText", { text: title });
-  await page.key("Enter", "Enter", 13, "\r");
-  await page.send("Input.insertText", { text: "Hello there my friend." });
-  await sleep(300);
 }
 // The clipboard and downloads, stood in for: the copied link lands in window.__link, each download's name and first
 // bytes (and its text, as stored zips keep it) in window.__downloads.
@@ -141,6 +103,8 @@ const STANDINS = `Object.defineProperty(navigator, "clipboard", { configurable: 
   window.__downloads = []; const blobs = new Map(), make = URL.createObjectURL;
   URL.createObjectURL = (b) => { const u = make(b); blobs.set(u, b); return u; };
   HTMLAnchorElement.prototype.click = function () { const name = this.download; blobs.get(this.href).arrayBuffer().then((b) => { const text = [...new Uint8Array(b)].map((c) => String.fromCharCode(c)).join(""); window.__downloads.push({ name, head: text.slice(0, 2), text }); }); }; true`;
+// The folder picker, stood in for: it hands back a folder in the browser's private file system.
+const PICKER = `window.showDirectoryPicker = async () => { window.__picked = true; const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle("video", { create: true }); }; true`;
 // How the share button looks: marked failed or not, its icon (and whether it shows), its text colour, and the colour of
 // the save line's error state (the theme's warning look) for comparison.
 const LOOK = `(() => {
@@ -186,7 +150,8 @@ async function run(width, height) {
   // Opening the Export menu loads the export pack; Export all downloads a zip.
   await page.eval(STANDINS);
   await openExport(page);
-  check(await page.until(`true`, "") && (await (async () => { for (let i = 0; i < 50 && !asked(page, PACK); i++) await sleep(100); return asked(page, PACK); })()), `${tag} opening the Export menu loads export-pack.js, video-folder.js and zip.js`, page.asked.join(", "));
+  await waitFor(() => asked(page, PACK));
+  check(asked(page, PACK), `${tag} opening the Export menu loads export-pack.js, video-folder.js and zip.js`, page.asked.join(", "));
   check(!page.asked.includes("/together/room.js"), `${tag} the Export menu fetches no share room`);
   await page.click('[data-export="all"]');
   check(await page.until(`window.__downloads.length === 1`, "the zip"), `${tag} Export all downloads one file`);
@@ -200,14 +165,14 @@ async function run(width, height) {
   // Share to edit: the pointer reaching it fetches the room's part; the link is copied in the click; a guest's link loads
   // the part before the join.
   if (width >= 500) {
-    const at = await page.eval(`(() => { const r = document.querySelector("#shareBtn").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    const at = await centre(page, "#shareBtn");
     await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
-    for (let i = 0; i < 50 && !page.asked.includes("/together/room.js"); i++) await sleep(100);
+    await waitFor(() => page.asked.includes("/together/room.js"));
     check(page.asked.includes("/together/room.js") && await page.eval(`!window.__link`), `${tag} the pointer over Share to edit fetches together/room.js before any click`);
   }
   await page.click("#shareBtn");
   check(await page.until(`/#room=[\\w-]{22}&k=[\\w-]{43}$/.test(window.__link || "")`, "the share link"), `${tag} Share to edit copies an edit link`);
-  for (let i = 0; i < 50 && !page.asked.includes("/together/room.js"); i++) await sleep(100);
+  await waitFor(() => page.asked.includes("/together/room.js"));
   check(page.asked.includes("/together/room.js"), `${tag} Share to edit loads together/room.js`);
   check(await page.until(`window.__scriptEditor.room()?.role === "host" && window.__scriptEditor.room().link === window.__link`, "the host's room"), `${tag} the room started is the one in the copied link`);
   check(await page.until(`document.querySelector("#shareLabel").textContent === "Link copied" && !document.querySelector("#stopShare").hidden`, "the button"), `${tag} the button says Link copied, with Stop sharing beside it`);
@@ -215,7 +180,7 @@ async function run(width, height) {
   const guest = await openPage(width, height);
   await guest.send("Page.navigate", { url: link });
   await guest.until(`!document.querySelector("#joinForm").hidden`, "the Join form");
-  for (let i = 0; i < 50 && !guest.asked.includes("/together/room.js"); i++) await sleep(100);
+  await waitFor(() => guest.asked.includes("/together/room.js"));
   check(guest.asked.includes("/together/room.js"), `${tag} a guest's edit link loads together/room.js while the Join form shows`);
   check(!PACK.some((f) => guest.asked.includes(f)), `${tag} the guest fetches no export pack`);
   await guest.eval(`document.querySelector("#joinName").value = "Guest"`);
@@ -240,7 +205,7 @@ async function run(width, height) {
   await page.key("Escape", "Escape", 27);
   await page.click("#shareBtn");
   await page.until(`!!window.__link`, "the share link after a reload");
-  for (let i = 0; i < 50 && page.got.filter((r) => RARE.includes(r.url)).length < 4; i++) await sleep(100);
+  await waitFor(() => page.got.filter((r) => RARE.includes(r.url)).length >= 4);
   const again = page.got.filter((r) => RARE.includes(r.url));
   check(again.length === 4 && again.every((r) => r.status === 304), `${tag} after a reload each part answers 304`, JSON.stringify(again));
   await page.click("#stopShare");
@@ -254,7 +219,7 @@ async function run(width, height) {
   await held.eval(STANDINS);
   await held.click("#shareBtn");
   check(await held.until(`!!window.__link`, "the link while the room is held"), `${tag} with the room's part held, the link is still copied in the click`);
-  for (let i = 0; i < 50 && !held.held.length; i++) await sleep(100);
+  await waitFor(() => held.held.length);
   check(held.held.length > 0 && await held.eval(`!document.querySelector("#stopShare").hidden && window.__scriptEditor.room() === null`), `${tag} sharing shows as on while the part is held, with no room yet`);
   // The person's own Undo works while the part is on its way.
   const caretAtEnd = `(() => { const l = [...document.querySelectorAll('#script .block')].at(-1); l.focus(); const r = document.createRange(); r.selectNodeContents(l); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`;
@@ -286,7 +251,7 @@ async function run(width, height) {
   await blocked.eval(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new DOMException("blocked", "NotAllowedError"); } } }); true`);
   await blocked.click("#shareBtn");
   check(await blocked.until(`document.querySelector("#shareMenu").matches(":popover-open") && document.querySelector("#shareLink").value.includes("#room=")`, "the copy-by-hand box"), `${tag} copying blocked while the room's part is held: the box to copy the link by hand shows`);
-  for (let i = 0; i < 50 && !blocked.held.length; i++) await sleep(100);
+  await waitFor(() => blocked.held.length);
   await blocked.refuse();
   check(await blocked.until(`!document.querySelector("#shareMenu").matches(":popover-open") && document.querySelector("#shareLink").value === "" && document.querySelector("#shareLabel").textContent === "Couldn't share. Click to try again."`, "the box closing"), `${tag} the part then fails: the box closes, its link is cleared and the button says so`);
   await clean(blocked, tag, "copy blocked, part failed");
@@ -298,7 +263,7 @@ async function run(width, height) {
   await newScript(waitPack, "Held export A");
   await waitPack.eval(STANDINS);
   await openExport(waitPack);
-  for (let i = 0; i < 50 && !waitPack.held.length; i++) await sleep(100);
+  await waitFor(() => waitPack.held.length);
   check(waitPack.held.length > 0, `${tag} the export pack's download is held`);
   await waitPack.click('[data-export="all"]');
   // The menu may still be placing itself when it opens: the click is tried again until the other script is open.
@@ -325,9 +290,9 @@ async function run(width, height) {
   lateFail.failing = true;
   await startScreen(lateFail);
   await newScript(lateFail, "Late failure");
-  await lateFail.eval(`window.showDirectoryPicker = async () => { window.__picked = true; const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle("video", { create: true }); }; true`);
+  await lateFail.eval(PICKER);
   await openExport(lateFail);
-  for (let i = 0; i < 50 && !lateFail.held.length; i++) await sleep(100);
+  await waitFor(() => lateFail.held.length);
   await lateFail.click('[data-export="folder"]');
   await lateFail.until(`window.__picked === true`, "the folder picker");
   await sleep(200);
@@ -346,13 +311,13 @@ async function run(width, height) {
   const snap = await openPage(width, height, { hold: ["*export-pack.js*"] });
   await startScreen(snap);
   await newScript(snap, "Snapshot check");
-  await snap.eval(`window.showDirectoryPicker = async () => { window.__picked = true; const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle("video", { create: true }); }; true`);
+  await snap.eval(PICKER);
   await openExport(snap);
-  for (let i = 0; i < 50 && !snap.held.length; i++) await sleep(100);
+  await waitFor(() => snap.held.length);
   await snap.click('[data-export="folder"]');
   await snap.until(`window.__picked === true`, "the folder picker");
   await sleep(200);
-  await snap.eval(`(() => { const l = [...document.querySelectorAll('#script .block')].at(-1); l.focus(); const r = document.createRange(); r.selectNodeContents(l); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+  await snap.eval(caretAtEnd);
   await snap.send("Input.insertText", { text: " Typed later." });
   await snap.until(`(window.__scriptEditor.markdown() || "").includes("Typed later.")`, "the later typing");
   await snap.release();
@@ -410,7 +375,7 @@ async function run(width, height) {
   await failing.click('[data-export="all"]');
   await sleep(400);
   check(await failing.eval(`window.__downloads.length === 0`), `${tag} Export all then downloads nothing`);
-  await failing.click("#exportBtn").catch(() => {});
+  await failing.click("#exportBtn");
   // The network is back: a click on the failed share button tries the room's part again, and sharing starts.
   await failing.send("Fetch.enable", { patterns: [{ urlPattern: "*export-pack.js*" }] });
   const before = failing.asked.filter((f) => f === "/together/room.js").length;

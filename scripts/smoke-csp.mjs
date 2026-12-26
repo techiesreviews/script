@@ -7,6 +7,9 @@
 // Chrome, then: node scripts/smoke-csp.mjs <base URL> <Chrome debugging port>
 // Its traffic goes to the base URL and the debugging port only (the refused request never leaves the browser).
 import { newPairing } from "../public/agent-link.js";
+import { attach, click, connectChrome, untilOn } from "./lib/cdp.mjs";
+import { doubleClick, wordSpot } from "./lib/demo-selection.mjs";
+import { textCaller } from "./lib/mcp.mjs";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -18,50 +21,15 @@ const check = (ok, label, extra = "") => {
 };
 const COLLECT = `window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));`;
 
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
-cdp.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
-});
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
+const { cdp, send } = await connectChrome(PORT);
 async function openPage(width, height) {
   const { browserContextId } = await send("Target.createBrowserContext");
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
+  const { sessionId } = target;
   const page = {
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 8000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        // A page still navigating has no elements yet: keep waiting.
-        if (await page.eval(expression).catch(() => false)) return true;
-        if (Date.now() > end) { check(false, `timed out: ${label}`); return false; }
-        await sleep(60);
-      }
-    },
-    async click(selector) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
-    },
+    ...target,
+    until: untilOn(target, (label) => check(false, `timed out: ${label}`)),
+    click: (selector) => click(target, selector),
     close: () => send("Target.disposeBrowserContext", { browserContextId }),
   };
   await page.send("Page.enable");
@@ -82,21 +50,7 @@ async function openPage(width, height) {
 }
 
 
-let rpcId = 0;
-async function mcp(token, name, args) {
-  const res = await fetch(`${BASE}/mcp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const body = await res.json();
-  const text = body?.result?.content?.[0]?.text ?? "";
-  if (body?.result?.isError || body?.error) throw new Error(`${name}: ${text || JSON.stringify(body.error)}`);
-  return text;
-}
-const doubleClick = async (page, at) => { for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount }); await sleep(250); };
-const wordSpot = `(() => { const l = [...document.querySelectorAll("#script .line__text, #script .line")].find((x) => x.textContent.includes("A blank page.")), w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const at = n.textContent.indexOf("deadline"); if (at < 0) continue; const r = document.createRange(); r.setStart(n, at); r.setEnd(n, at + 8); const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; } return null; })()`;
+const mcp = textCaller(BASE);
 // The page's violations and errors so far, then cleared.
 async function clean(page, tag, what) {
   const seen = [...(await page.eval(`window.__csp.splice(0)`)), ...page.log.splice(0)];

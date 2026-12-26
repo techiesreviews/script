@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Browser check for TOOLS-308: every way the editor saves a script, as it works on `dev` before saving moved into one
-// module (and after: these checks must pass unchanged). Real typing and clicks over CDP at 1280 px.
+// Browser check for TOOLS-308: every way the editor saves a script. Real typing and clicks over CDP at 1280 px.
 // Files on the computer are stood in for by a folder "disk" in the browser's private file system: the page's
 // `showOpenFilePicker` and `showSaveFilePicker` hand back real FileSystemFileHandles there, which the check reads back.
 // Writes can be slowed down or refused per file name (window.__slow / window.__fail) to catch saves that cross, and
@@ -9,6 +8,8 @@
 // Start the Worker with its assets first (`npx --yes wrangler@4 dev --port <port>`; Share to edit needs its rooms) and a
 // headless Chrome, then: node scripts/smoke-saving.mjs <base URL> <Chrome debugging port>
 // Its traffic goes to the base URL and the debugging port only.
+import { attach, click, connectChrome, untilOn } from "./lib/cdp.mjs";
+
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -18,36 +19,18 @@ const check = (ok, label, extra = "") => {
   if (!ok) failures++;
 };
 
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
-cdp.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
-});
+const { cdp, send } = await connectChrome(PORT);
 // "Leave site?" (an unsaved script on reload) is answered Leave, as a person reloading on purpose would.
 cdp.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
   if (m.method === "Page.javascriptDialogOpening" && m.sessionId) send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
 });
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 // Installed before the app's own scripts on every load (DevTools scripts are not subject to the page's CSP).
 const STUBS = `(() => {
   const disk = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("disk", { create: true });
   window.__pick = null; // the "disk" file the open picker hands back
   window.showOpenFilePicker = async () => { if (!window.__pick) throw new DOMException("", "AbortError"); return [await (await disk()).getFileHandle(window.__pick, { create: true })]; };
-  window.showSaveFilePicker = async (o) => { window.__saveAsked = o?.suggestedName; return (await disk()).getFileHandle(window.__saveAs || o.suggestedName, { create: true }); };
+  window.showSaveFilePicker = async (o) => { window.__saveAsked = o?.suggestedName; return (await disk()).getFileHandle(o.suggestedName, { create: true }); };
   window.__slow = {}; window.__fail = {}; window.__writes = []; window.__slowTime = {};
   window.__writing = 0; // writes on their way (an auto-save shows nothing while it runs)
   let closed = null; // the file this tab just wrote: its next read is the save's read of the file's time
@@ -77,33 +60,16 @@ const STUBS = `(() => {
 async function openProfile() {
   const { browserContextId } = await send("Target.createBrowserContext");
   return {
-    tab: (width = 1280, height = 800) => openTab(browserContextId, width, height),
+    tab: () => openTab(browserContextId),
     close: () => send("Target.disposeBrowserContext", { browserContextId }),
   };
 }
-async function openTab(browserContextId, width, height) {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+async function openTab(browserContextId) {
+  const target = await attach(send, browserContextId);
   const page = {
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 8000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        try { if (await page.eval(expression)) return true; } catch { /* the page is navigating */ }
-        if (Date.now() > end) { check(false, `timed out: ${label}`); return false; }
-        await sleep(60);
-      }
-    },
-    async click(selector) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
-    },
+    ...target,
+    until: untilOn(target, (label) => check(false, `timed out: ${label}`)),
+    click: (selector) => click(target, selector),
     // Waits until the element stays put for a quarter of a second: the start screen adds "Reopen …" once it has looked up
     // the recent scripts, a moment after it shows, which moves the other buttons of its row.
     steady: (selector) => page.until(`new Promise((done) => { const at = () => JSON.stringify(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect() ?? null), was = at(); setTimeout(() => done(was !== "null" && at() === was), 250); })`, `${selector} in place`),
@@ -132,13 +98,13 @@ async function openTab(browserContextId, width, height) {
     crash: async () => {
       page.send("Page.crash").catch(() => {}); // safe to drop: a crashed tab never answers
       await sleep(500);
-      await send("Target.closeTarget", { targetId });
+      await send("Target.closeTarget", { targetId: target.targetId });
     },
   };
   await page.send("Page.enable");
   await page.send("Runtime.enable");
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: STUBS });
-  await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   return page;
 }
 
@@ -163,6 +129,11 @@ async function openDisk(page, name) {
     await page.click("#emptyOpen");
   }
   await page.until(`document.querySelector("#fileName")?.textContent === ${JSON.stringify(name)} && !document.querySelector("#layout").hidden`, `${name} is open`);
+}
+async function menuNew(page) {
+  await page.click("#docSwitch");
+  await page.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
+  await page.eval(`document.querySelector("#menuNew").click(); true`); // the menu may still be settling under a pointer click
 }
 async function switchTo(page, name) {
   await page.click("#docSwitch");
@@ -197,6 +168,8 @@ async function reopenIn(page, name) {
   await page.click("#emptyReopen");
   await page.until(`document.querySelector("#fileName")?.textContent === ${JSON.stringify(name)} && !document.querySelector("#layout").hidden`, `${name} is open in the other tab`);
 }
+// No browser copy with this name is left.
+const gone = (name) => `(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts"); for await (const n of d.keys()) if (n === ${JSON.stringify(name)}) return false; return true; })()`;
 // The tags of the switcher's rows for one name ("Browser", or "file"), once this open's list is drawn.
 const rowTags = (name) => `[...document.querySelectorAll("#scriptList .scripts__open")].filter((b) => b.querySelector(".scripts__name").textContent === ${JSON.stringify(name)}).map((b) => b.querySelector(".scripts__tag")?.textContent || "file").sort()`;
 
@@ -230,9 +203,7 @@ async function runNewScript() {
   await sleep(400);
   check((await read(page, "scripts", "saving-plan.md")).includes("Saved by key."), "Ctrl+S: written at once, before the auto-save pause");
   // A new script left as it came is not kept when another one opens.
-  await page.click("#docSwitch");
-  await page.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
-  await page.eval(`document.querySelector("#menuNew").click(); true`); // the menu may still be settling under a pointer click
+  await menuNew(page);
   await page.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "a second new script");
   await switchTo(page, "saving-plan.md");
   await sleep(300);
@@ -443,7 +414,7 @@ async function runMoveCopyStays() {
   await noErrors(page, "copy stays");
   // The next visit deletes the copy (the browser lets it now) and keeps the new script.
   await page.reload();
-  check(await page.until(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts"); for await (const n of d.keys()) if (n === "stuck-copy.md") return false; return true; })()`, "the copy goes"), "copy stays: a later visit deletes the browser copy", (await list(page, "scripts")).join());
+  check(await page.until(gone("stuck-copy.md"), "the copy goes"), "copy stays: a later visit deletes the browser copy", (await list(page, "scripts")).join());
   check((await read(page, "scripts", "stuck-copy-2.md"))?.includes("The second script."), "copy stays: the new script stays in the browser", (await list(page, "scripts")).join());
   check((await read(page, "disk", "stuck-copy.md"))?.includes("A line to move."), "copy stays: the file on the computer holds the moved script");
   await noErrors(page, "copy deleted later");
@@ -478,9 +449,7 @@ async function runMoveOpenElsewhere() {
   check((await read(one, "scripts", "two-tabs.md"))?.includes("Tab two's words."), "open elsewhere: a later visit does not delete the copy in use", (await list(one, "scripts")).join());
   // Tab two leaves the script: its own switcher shows the copy again, as a browser script, beside the file.
   await two.send("Page.bringToFront");
-  await two.click("#docSwitch");
-  await two.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
-  await two.eval(`document.querySelector("#menuNew").click(); true`);
+  await menuNew(two);
   await two.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "a new script in tab two");
   await two.click("#docSwitch");
   await two.until(`document.querySelector("#scriptMenu").matches(":popover-open") && [...document.querySelectorAll("#scriptList .scripts__open")].some((b) => b.querySelector(".scripts__name").textContent === "two-tabs.md")`, "the switcher");
@@ -500,7 +469,7 @@ async function runMoveOpenElsewhere() {
   check((await list(one, "scripts")).includes("just-open.md"), "open elsewhere: an unchanged copy stays too while the other tab has it open", (await list(one, "scripts")).join());
   await two.send("Page.bringToFront");
   await two.open(); // tab two leaves it: its start screen lists the scripts and cleans up
-  check(await two.until(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts"); for await (const n of d.keys()) if (n === "just-open.md") return false; return true; })()`, "the unchanged copy goes"), "open elsewhere: an unchanged copy goes once the other tab has left it", (await list(two, "scripts")).join());
+  check(await two.until(gone("just-open.md"), "the unchanged copy goes"), "open elsewhere: an unchanged copy goes once the other tab has left it", (await list(two, "scripts")).join());
   check((await read(two, "scripts", "two-tabs.md"))?.includes("Tab two's words."), "open elsewhere: the copy with words stays");
   await noErrors(one, "open elsewhere (one)");
   await noErrors(two, "open elsewhere (two)");
@@ -538,9 +507,7 @@ async function runSameMoment() {
   check(!(await one.eval(`window.__writes`)).some((w) => w.text.includes("Tab one's words.")), "same moment: tab one wrote nothing over them");
   // Tab two leaves the script; tab one moves its own version to a file.
   await two.send("Page.bringToFront");
-  await two.click("#docSwitch");
-  await two.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
-  await two.eval(`document.querySelector("#menuNew").click(); true`);
+  await menuNew(two);
   await two.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "a new script in tab two");
   await one.send("Page.bringToFront");
   await one.eval(`window.__slowTime = {}; true`);
@@ -637,8 +604,7 @@ async function runBrollLink() {
   await profile.close();
 }
 
-// 6b. Hiding the page (switching apps, closing the tab) saves at once, without the auto-save pause. Added after GPT's
-// second look; it passed on the code from before the move too (evidence).
+// 6b. Hiding the page (switching apps, closing the tab) saves at once, without the auto-save pause.
 async function runPageHide() {
   const profile = await openProfile();
   const page = await profile.tab();
@@ -752,7 +718,7 @@ async function runStudioVideo() {
   await two.eval(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("script-editor:tabDraft:")) localStorage.removeItem(k);
     let n = 0; for (let size = 1 << 20; size;) { try { localStorage.setItem("smoke:fill" + n, "x".repeat(size)); n++; } catch { size >>= 1; } } return n; })()`);
   await sleep(2100); // a video picked while someone types asks first
-  await two.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "w", video: { id: "w", title: "Next one" } } })); true`);
+  await pick("w", "Next one");
   await two.until(`document.querySelector("#banner").textContent.includes("Couldn't open Next one")`, "the line says why the next video doesn't open");
   check(await two.eval(`document.querySelector("#script").textContent.includes("My own words.") && document.querySelectorAll("#banner button").length === 2`),
     "Storage full: the script with unsaved words stays open, and its question keeps its two answers", await banner(two));
@@ -865,9 +831,7 @@ async function runScriptGone() {
   check((await read(two, "scripts", "shared-name.md")).includes("From tab two."), "title changed: tab two still saves into it");
   // Tab one opens another script and asks to delete this one.
   await one.send("Page.bringToFront");
-  await one.click("#docSwitch");
-  await one.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
-  await one.eval(`document.querySelector("#menuNew").click(); true`);
+  await menuNew(one);
   await one.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "a new script in tab one");
   await one.click("#docSwitch");
   const X = `[...document.querySelectorAll("#scriptList .scripts__row")].find((li) => li.textContent.includes("shared-name.md"))?.querySelector(".scripts__remove, .scripts__delete")`;
@@ -887,9 +851,7 @@ async function runScriptGone() {
   check(await two.eval(`document.querySelector("#saveState").textContent`) === "Not saved" && (await two.script()).includes("After it went."), "file gone: the words stay on screen, marked Not saved");
   check(!(await list(two, "scripts")).includes("shared-name.md"), "file gone: it is not made again by itself", (await list(two, "scripts")).join());
   if (process.env.SHOTS) await shot(two, "file-gone");
-  await two.click("#docSwitch");
-  await two.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
-  await two.eval(`document.querySelector("#menuNew").click(); true`);
+  await menuNew(two);
   check(await two.until(`document.querySelector("#banner").textContent.includes("save a copy of shared-name.md first")`, "why nothing opens"), "file gone: another script doesn't take its words' place", await banner(two));
   await clickBanner(two, "Save a copy");
   await two.settled("the copy is saved");

@@ -142,7 +142,7 @@ try {
   console.log("FAIL", e?.stack || e);
   failures++;
 } finally {
-  for (const c of clients) { try { c.finish(c.status); } catch { /* closed */ } }
+  for (const c of clients) c.finish(c.status);
 }
 console.log(`RESULT: ${failures ? "fail" : "ok"} smoke-room`);
 process.exit(failures ? 1 : 0);

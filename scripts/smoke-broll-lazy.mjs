@@ -11,6 +11,9 @@
 // Its traffic goes to the base URL and the debugging port only.
 import { setMaxListeners } from "node:events";
 import { newPairing } from "../public/agent-link.js";
+import { attach, connectChrome, pressAt, spotOf, untilOn } from "./lib/cdp.mjs";
+import { toolCaller } from "./lib/mcp.mjs";
+import { newScript } from "./lib/new-script.mjs";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -23,52 +26,20 @@ const check = (ok, label, extra = "") => {
 const COLLECT = `window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));`;
 const BROLL_FILES = /\/broll(?:-app)?\.js(?:\?|$)/;
 
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
+const { cdp, send } = await connectChrome(PORT);
 setMaxListeners(64, cdp); // one listener per page this check opens
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
-cdp.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
-});
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 async function openPage(width, height, { failBroll = false, holdBroll = false } = {}) {
   const { browserContextId } = await send("Target.createBrowserContext");
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
+  const { sessionId } = target;
   const page = {
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 8000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        // A page still navigating has no elements yet: keep waiting.
-        if (await page.eval(expression).catch(() => false)) return true;
-        if (Date.now() > end) { check(false, `timed out: ${label}`); return false; }
-        await sleep(60);
-      }
-    },
+    ...target,
+    until: untilOn(target, (label) => check(false, `timed out: ${label}`)),
     // `late`: ms between finding the spot and pressing it, as a slow machine or a busy page would take.
     async click(selector, { late = 0 } = {}) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
+      const box = await spotOf(target, selector);
       if (late) await sleep(late);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
+      await pressAt(target, box);
     },
     async key(key, code, keyCode, text) {
       for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, ...(type === "keyDown" && text ? { text } : {}) });
@@ -105,7 +76,7 @@ async function openPage(width, height, { failBroll = false, holdBroll = false } 
   return page;
 }
 async function clean(page, tag, what) {
-  const seen = [...(await page.eval(`window.__csp.splice(0)`).catch(() => [])), ...page.log.splice(0)];
+  const seen = [...(await page.eval(`window.__csp.splice(0)`)), ...page.log.splice(0)];
   // The module's request refused on purpose (failBroll) is the check's doing, not the page's.
   if (page.failBroll) seen.splice(0, seen.length, ...seen.filter((t) => !/broll-app\.js/.test(t)));
   check(seen.length === 0, `${tag} ${what}: no CSP violation or error`, [...new Set(seen)].join(" | ").slice(0, 400));
@@ -126,15 +97,9 @@ async function startScreen(page, pairing = null) {
     await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the start screen");
   }
 }
-let rpcId = 0;
+const callTool = toolCaller(BASE);
 async function mcp(token, name, args) {
-  const res = await fetch(`${BASE}/mcp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const body = await res.json();
+  const body = await callTool(token, name, args);
   return { error: !!(body?.result?.isError || body?.error), text: body?.result?.content?.[0]?.text ?? JSON.stringify(body.error) };
 }
 // Selects the word in the demo's line "A blank page." and waits for the selection bar.
@@ -225,14 +190,6 @@ async function run(width, height) {
 }
 
 // Opens a new script in the browser and types a title and one spoken line.
-async function newScript(page, title) {
-  await page.click("#emptyNew");
-  await page.until(`!document.querySelector("#layout").hidden`, "the new script");
-  await page.send("Input.insertText", { text: title });
-  await page.key("Enter", "Enter", 13, "\r");
-  await page.send("Input.insertText", { text: "Hello there my friend." });
-  await sleep(300);
-}
 
 // Opens the script menu and waits for this open's list. The list is drawn just after the menu opens (a frame later, or
 // longer on a slow disk), which moves "Open a script…" and "New script" down a row: a press found before that lands on
@@ -321,7 +278,6 @@ async function runEdges(width, height) {
   let on = false;
   for (let i = 0; i < 40 && !on; i++) { on = !(await mcp(t2, "get_script", {})).error; if (!on) await sleep(150); }
   const sent = mcp(t2, "answer_broll", { changes: [{ op: "add", kind: "broll", what: "Held shot", how: "Stock clip", quote: "Hello there my friend." }] });
-  await holdPage.until(`true`, "the page");
   for (let i = 0; i < 50 && !holdPage.held.length; i++) await sleep(100);
   check(holdPage.held.length > 0, `${tag} the module's download is held while the agent's suggestion waits`);
   await openScriptMenu(holdPage);

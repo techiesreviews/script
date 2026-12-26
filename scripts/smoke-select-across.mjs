@@ -11,53 +11,23 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setMaxListeners } from "node:events";
+import { attach, connectChrome, spotOf, untilOn } from "./lib/cdp.mjs";
 const BASE = process.argv[2];
 const PORT = process.argv[3];
 assert.ok(BASE && ["127.0.0.1", "localhost"].includes(new URL(BASE).hostname), "Use a local copy only");
 assert.ok(PORT, "Supply the local Chrome debugging port");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
+const { cdp, send } = await connectChrome(PORT);
 setMaxListeners(64, cdp);
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
-cdp.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
-});
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 async function openPage(width, height) {
   const { browserContextId } = await send("Target.createBrowserContext");
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
+  const { sessionId } = target;
   const page = {
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 15000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        if (await page.eval(expression).catch(() => false)) return true;
-        if (Date.now() > end) throw new Error(`timed out: ${label}`);
-        await sleep(60);
-      }
-    },
+    ...target,
+    until: untilOn(target, (label) => { throw new Error(`timed out: ${label}`); }, 15000),
     async click(selector) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
+      const box = await spotOf(target, selector);
       for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
     },
     async key(key, code, keyCode, { modifiers = 0, commands } = {}) {
@@ -96,10 +66,7 @@ const pointJs = (needle, word, scroll = false) => `(() => {
   return null;
 })()`;
 
-async function drag(page, from, to) {
-  const a = await page.eval(pointJs(from[0], from[1], true));
-  const b = await page.eval(pointJs(to[0], to[1]));
-  assert.ok(a && b, `points to drag between: ${from} → ${to}`);
+async function dragPoints(page, a, b) {
   await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...a, buttons: 0 });
   await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...a, button: "left", buttons: 1, clickCount: 1 });
   for (let i = 1; i <= 10; i++) {
@@ -109,8 +76,35 @@ async function drag(page, from, to) {
   await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...b, button: "left", buttons: 0, clickCount: 1 });
   await sleep(80);
 }
+async function drag(page, from, to) {
+  const a = await page.eval(pointJs(from[0], from[1], true));
+  const b = await page.eval(pointJs(to[0], to[1]));
+  assert.ok(a && b, `points to drag between: ${from} → ${to}`);
+  await dragPoints(page, a, b);
+}
+// The bold marks are hidden, so the drag ends just after the space of "Gone " (before the hidden "**").
+async function dragPastGone(page, from) {
+  const a = await page.eval(pointJs(from[0], from[1], true));
+  const b = await page.eval(`(() => {
+    const el = [...document.querySelectorAll("#script .block")].find((e) => e.textContent.startsWith("Gone"));
+    const n = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+    const r = document.createRange(); r.setStart(n, 4); r.setEnd(n, 5);
+    const box = r.getClientRects()[0];
+    return { x: box.right - 1, y: box.top + box.height / 2 };
+  })()`);
+  await dragPoints(page, a, b);
+}
 
 const md = (page) => page.eval(`window.__scriptEditor.markdown()`);
+const blockIndex = (page, start) => page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(start)}))`);
+const line = (page, start) => page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(start)}))`);
+// The agent rewrites the paragraph that starts with `from`.
+async function write(page, from, text) {
+  const id = await page.eval(`window.__scriptEditor.ask(${await blockIndex(page, from)}, 0, ${(await line(page, from)).length}, "simpler")`);
+  assert.ok(id && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(id)}, { kind: "replace", text: ${JSON.stringify(text)} })`), `the agent writes "${text}"`);
+  await page.until(`window.__scriptEditor.markdown().includes(${JSON.stringify(`\n${text}\n`)})`, `"${text}" in the script`);
+  await page.key("Escape", "Escape", 27);
+}
 const shot = (page, id) => page.eval(`window.__scriptEditor.broll().find((s) => s.id === ${JSON.stringify(id)})`);
 const undo = (page) => page.key("z", "KeyZ", 90, { modifiers: 2 });
 const spanState = (page) => page.eval(`(() => {
@@ -120,6 +114,26 @@ const spanState = (page) => page.eval(`(() => {
 
 const P1 = "A blank page. A deadline.", P2 = "Most of us write a video", P3 = "Hi, I'm Sam";
 const COPIED = "Why does it sound so stiff on camera?\n\nMost of us write a video like a blog post. Long sentences. Big words. Then we wonder why nobody stays past the first minute.\n\nHi, I'm Sam, and on this demo channel we make video a little less scary. ";
+
+// An ask and a "Sounds like me" mark on words in the third paragraph, and where both are now (`anchors`) and were at the start.
+async function askAndMark(page) {
+  const p3 = await page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(P3)}))`);
+  const content = await page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(P3)}))`);
+  const at = content.indexOf("sounds like you");
+  const askId = await page.eval(`window.__scriptEditor.ask(${p3}, ${at}, ${at + "sounds like you".length}, "simpler")`);
+  assert.ok(askId, "an ask on \"sounds like you\" in the third paragraph");
+  await page.key("Escape", "Escape", 27);
+  const voiceId = await page.eval(`window.__scriptEditor.voiceCheck()`);
+  assert.ok(voiceId && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(voiceId)}, { kind: "marks", marks: [{ quote: "before you press record", why: "test" }] })`), "a Sounds like me mark on \"before you press record\"");
+  const anchors = () => page.eval(`(() => {
+    const asks = window.__scriptEditor.asks(), a = asks.find((x) => x.id === ${JSON.stringify(askId)}), v = asks.find((x) => x.id === ${JSON.stringify(voiceId)});
+    const m = v.answer.marks[0], text = (id) => [...document.querySelectorAll("#script .block")].find((el) => el.dataset.id === id)?.textContent || "";
+    return { ask: a.status, askIn: text(a.blockId).slice(0, 12), askWords: a.quote, mark: m.state, markIn: text(m.blockId).slice(0, 12), markWords: m.quote };
+  })()`);
+  const before = await anchors();
+  assert.deepEqual(before, { ask: "waiting", askIn: "Hi, I'm Sam,", askWords: "sounds like you", mark: "open", markIn: "Hi, I'm Sam,", markWords: "before you press record" }, `both on the third paragraph: ${JSON.stringify(before)}`);
+  return { anchors, before };
+}
 
 const results = [];
 try {
@@ -430,21 +444,7 @@ for (const width of [1280, 390]) {
     // 16b. An open ask and a "Sounds like me" mark on words after the span, in its last paragraph: Delete takes them to
     // the joined paragraph, one Undo puts them back on their words, still open; Redo and Undo again do the same (TOOLS-483).
     {
-      const p3 = await page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(P3)}))`);
-      const content = await page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(P3)}))`);
-      const at = content.indexOf("sounds like you");
-      const askId = await page.eval(`window.__scriptEditor.ask(${p3}, ${at}, ${at + "sounds like you".length}, "simpler")`);
-      assert.ok(askId, "an ask on \"sounds like you\" in the third paragraph");
-      await page.key("Escape", "Escape", 27);
-      const voiceId = await page.eval(`window.__scriptEditor.voiceCheck()`);
-      assert.ok(voiceId && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(voiceId)}, { kind: "marks", marks: [{ quote: "before you press record", why: "test" }] })`), "a Sounds like me mark on \"before you press record\"");
-      const anchors = () => page.eval(`(() => {
-        const asks = window.__scriptEditor.asks(), a = asks.find((x) => x.id === ${JSON.stringify(askId)}), v = asks.find((x) => x.id === ${JSON.stringify(voiceId)});
-        const m = v.answer.marks[0], text = (id) => [...document.querySelectorAll("#script .block")].find((el) => el.dataset.id === id)?.textContent || "";
-        return { ask: a.status, askIn: text(a.blockId).slice(0, 12), askWords: a.quote, mark: m.state, markIn: text(m.blockId).slice(0, 12) };
-      })()`);
-      const before = await anchors();
-      assert.deepEqual(before, { ask: "waiting", askIn: "Hi, I'm Sam,", askWords: "sounds like you", mark: "open", markIn: "Hi, I'm Sam," }, "both on the third paragraph");
+      const { anchors, before } = await askAndMark(page);
       await drag(page, [P1, "Why"], [P3, "Today:"]);
       assert.ok((await spanState(page)).on, "the span is drawn");
       const withMarks = await md(page);
@@ -468,21 +468,7 @@ for (const width of [1280, 390]) {
     // 16f. The same ask and mark with Enter over the span (review round 3): Enter takes them to the new paragraph the
     // split makes, not to the first one; Undo, Redo and Undo keep them open on their words.
     {
-      const p3 = await page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(P3)}))`);
-      const content = await page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(P3)}))`);
-      const at = content.indexOf("sounds like you");
-      const askId = await page.eval(`window.__scriptEditor.ask(${p3}, ${at}, ${at + "sounds like you".length}, "simpler")`);
-      assert.ok(askId, "an ask on \"sounds like you\" in the third paragraph (Enter)");
-      await page.key("Escape", "Escape", 27);
-      const voiceId = await page.eval(`window.__scriptEditor.voiceCheck()`);
-      assert.ok(voiceId && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(voiceId)}, { kind: "marks", marks: [{ quote: "before you press record", why: "test" }] })`), "a Sounds like me mark on \"before you press record\" (Enter)");
-      const anchors = () => page.eval(`(() => {
-        const asks = window.__scriptEditor.asks(), a = asks.find((x) => x.id === ${JSON.stringify(askId)}), v = asks.find((x) => x.id === ${JSON.stringify(voiceId)});
-        const m = v.answer.marks[0], text = (id) => [...document.querySelectorAll("#script .block")].find((el) => el.dataset.id === id)?.textContent || "";
-        return { ask: a.status, askIn: text(a.blockId).slice(0, 12), askWords: a.quote, mark: m.state, markIn: text(m.blockId).slice(0, 12), markWords: m.quote };
-      })()`);
-      const before = await anchors();
-      assert.deepEqual(before, { ask: "waiting", askIn: "Hi, I'm Sam,", askWords: "sounds like you", mark: "open", markIn: "Hi, I'm Sam,", markWords: "before you press record" }, `both on the third paragraph (Enter): ${JSON.stringify(before)}`);
+      const { anchors, before } = await askAndMark(page);
       await drag(page, [P1, "Why"], [P3, "Today:"]);
       assert.ok((await spanState(page)).on, "the span is drawn (Enter)");
       const withMarks = await md(page);
@@ -585,23 +571,15 @@ for (const width of [1280, 390]) {
     // like me" mark after the bold stay on their words through Delete, Undo, Redo and Undo, not moved twice (TOOLS-483
     // review round 2).
     {
-      const blockIndex = (start) => page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(start)}))`);
-      const line = (start) => page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(start)}))`);
       // The mark is made while "wombat" is only in the second paragraph, so its quote is found there.
-      const write = async (from, text) => {
-        const id = await page.eval(`window.__scriptEditor.ask(${await blockIndex(from)}, 0, ${(await line(from)).length}, "simpler")`);
-        assert.ok(id && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(id)}, { kind: "replace", text: ${JSON.stringify(text)} })`), `the agent writes "${text}"`);
-        await page.until(`window.__scriptEditor.markdown().includes(${JSON.stringify(`\n${text}\n`)})`, `"${text}" in the script`);
-        await page.key("Escape", "Escape", 27);
-      };
       const B = "Gone **zebra** quokka wombat";
-      await write(P2, B);
-      const askId = await page.eval(`window.__scriptEditor.ask(${await blockIndex("Gone")}, ${B.indexOf("quokka")}, ${B.indexOf("quokka") + 6}, "simpler")`);
+      await write(page, P2, B);
+      const askId = await page.eval(`window.__scriptEditor.ask(${await blockIndex(page, "Gone")}, ${B.indexOf("quokka")}, ${B.indexOf("quokka") + 6}, "simpler")`);
       assert.ok(askId, "an ask on \"quokka\" in the second paragraph");
       await page.key("Escape", "Escape", 27);
       const voiceId = await page.eval(`window.__scriptEditor.voiceCheck()`);
       assert.ok(voiceId && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(voiceId)}, { kind: "marks", marks: [{ quote: "wombat", why: "test" }] })`), "a Sounds like me mark on \"wombat\"");
-      await write(P1, "zebra quokka wombat");
+      await write(page, P1, "zebra quokka wombat");
       const anchors = () => page.eval(`(() => {
         const asks = window.__scriptEditor.asks(), a = asks.find((x) => x.id === ${JSON.stringify(askId)}), m = asks.find((x) => x.id === ${JSON.stringify(voiceId)}).answer.marks[0];
         const text = (id) => [...document.querySelectorAll("#script .block")].find((el) => el.dataset.id === id)?.textContent.slice(0, 4) || "";
@@ -611,22 +589,7 @@ for (const width of [1280, 390]) {
       assert.deepEqual(before, { ask: "waiting", askIn: "Gone", askWords: "quokka", askAt: [15, 21], mark: "open", markIn: "Gone", markWords: "wombat", markAt: [22, 28] }, `both on the second paragraph: ${JSON.stringify(before)}`);
       const withMarks = await md(page);
       let now;
-      // The bold marks are hidden, so the drag ends just after the space of "Gone " (before the hidden "**").
-      {
-        const a = await page.eval(pointJs("zebra quokka", "zebra", true));
-        const b = await page.eval(`(() => {
-          const el = [...document.querySelectorAll("#script .block")].find((e) => e.textContent.startsWith("Gone"));
-          const n = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
-          const r = document.createRange(); r.setStart(n, 4); r.setEnd(n, 5);
-          const box = r.getClientRects()[0];
-          return { x: box.right - 1, y: box.top + box.height / 2 };
-        })()`);
-        await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...a, buttons: 0 });
-        await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...a, button: "left", buttons: 1, clickCount: 1 });
-        for (let i = 1; i <= 10; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: a.x + (b.x - a.x) * i / 10, y: a.y + (b.y - a.y) * i / 10, button: "left", buttons: 1 }); await sleep(25); }
-        await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...b, button: "left", buttons: 0, clickCount: 1 });
-        await sleep(80);
-      }
+      await dragPastGone(page, ["zebra quokka", "zebra"]);
       assert.ok((await spanState(page)).on, "the span is drawn");
       await page.key("Delete", "Delete", 46);
       await page.until(`!window.__scriptEditor.markdown().includes("Gone")`, "the span went");
@@ -657,15 +620,8 @@ for (const width of [1280, 390]) {
     // (typed in front of the bold, so the ask follows by its offsets). Undo puts the ask back; Redo puts it where the
     // composed text left it, on the second "keep", not the first.
     {
-      const blockIndex = (start) => page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(start)}))`);
-      const line = (start) => page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(start)}))`);
-      for (const [from, text] of [[P2, "Gone **keep keep**"], [P1, "Lead gone"]]) {
-        const id = await page.eval(`window.__scriptEditor.ask(${await blockIndex(from)}, 0, ${(await line(from)).length}, "simpler")`);
-        assert.ok(id && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(id)}, { kind: "replace", text: ${JSON.stringify(text)} })`), `the agent writes "${text}"`);
-        await page.until(`window.__scriptEditor.markdown().includes(${JSON.stringify(`\n${text}\n`)})`, `"${text}" in the script`);
-        await page.key("Escape", "Escape", 27);
-      }
-      const askId = await page.eval(`window.__scriptEditor.ask(${await blockIndex("Gone")}, 12, 16, "simpler")`);
+      for (const [from, text] of [[P2, "Gone **keep keep**"], [P1, "Lead gone"]]) await write(page, from, text);
+      const askId = await page.eval(`window.__scriptEditor.ask(${await blockIndex(page, "Gone")}, 12, 16, "simpler")`);
       assert.ok(askId, "an ask on the second \"keep\"");
       await page.key("Escape", "Escape", 27);
       const anchor = () => page.eval(`(() => {
@@ -676,22 +632,7 @@ for (const width of [1280, 390]) {
       const before = await anchor();
       assert.deepEqual(before, { ask: "waiting", in: "Gone", words: "keep", at: [12, 16] }, `the ask is on the second "keep": ${JSON.stringify(before)}`);
       const withAsk = await md(page);
-      // The bold marks are hidden, so the drag ends just after the space of "Gone " (before the hidden "**").
-      {
-        const a = await page.eval(pointJs("Lead gone", "gone", true));
-        const b = await page.eval(`(() => {
-          const el = [...document.querySelectorAll("#script .block")].find((e) => e.textContent.startsWith("Gone"));
-          const n = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
-          const r = document.createRange(); r.setStart(n, 4); r.setEnd(n, 5);
-          const box = r.getClientRects()[0];
-          return { x: box.right - 1, y: box.top + box.height / 2 };
-        })()`);
-        await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...a, buttons: 0 });
-        await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...a, button: "left", buttons: 1, clickCount: 1 });
-        for (let i = 1; i <= 10; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: a.x + (b.x - a.x) * i / 10, y: a.y + (b.y - a.y) * i / 10, button: "left", buttons: 1 }); await sleep(25); }
-        await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...b, button: "left", buttons: 0, clickCount: 1 });
-        await sleep(80);
-      }
+      await dragPastGone(page, ["Lead gone", "gone"]);
       assert.ok((await spanState(page)).on, "the span is drawn (composed text)");
       const typed = "你好你好你好你好";
       await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", code: "KeyN", windowsVirtualKeyCode: 229 });
@@ -699,7 +640,7 @@ for (const width of [1280, 390]) {
       await page.send("Input.insertText", { text: typed });
       await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "n", code: "KeyN", windowsVirtualKeyCode: 78 });
       await page.until(`window.__scriptEditor.markdown().includes(${JSON.stringify(typed)})`, "the composed text replaces the span");
-      const joined = await line("Lead ");
+      const joined = await line(page, "Lead ");
       assert.equal(joined, `Lead **${typed}keep keep**`, `the joined paragraph: ${JSON.stringify(joined)}`);
       const composed = { ask: "waiting", in: "Lead", words: "keep", at: [20, 24] };
       let now = await anchor();
@@ -726,16 +667,8 @@ for (const width of [1280, 390]) {
     // 16h–16j. Asks on a repeated word (TOOLS-484). The delete takes bold marks, so every copy of the word shifts: an ask
     // or a "Sounds like me" mark goes with its own copy by its offsets, never to the nearest copy found by a search.
     {
-      const blockIndex = (start) => page.eval(`[...document.querySelectorAll("#script .block")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(start)}))`);
-      const line = (start) => page.eval(`window.__scriptEditor.markdown().split("\\n").find((l) => l.startsWith(${JSON.stringify(start)}))`);
-      const write = async (from, text) => {
-        const id = await page.eval(`window.__scriptEditor.ask(${await blockIndex(from)}, 0, ${(await line(from)).length}, "simpler")`);
-        assert.ok(id && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(id)}, { kind: "replace", text: ${JSON.stringify(text)} })`), `the agent writes "${text}"`);
-        await page.until(`window.__scriptEditor.markdown().includes(${JSON.stringify(`\n${text}\n`)})`, `"${text}" in the script`);
-        await page.key("Escape", "Escape", 27);
-      };
       const askOn = async (start, from, to, label) => {
-        const id = await page.eval(`window.__scriptEditor.ask(${await blockIndex(start)}, ${from}, ${to}, "simpler")`);
+        const id = await page.eval(`window.__scriptEditor.ask(${await blockIndex(page, start)}, ${from}, ${to}, "simpler")`);
         assert.ok(id, `an ask on ${label}`);
         await page.key("Escape", "Escape", 27);
         return id;
@@ -773,8 +706,8 @@ for (const width of [1280, 390]) {
       // 16h. "**go go go live**" and "Other paragraph.", an ask and a "Sounds like me" mark on the first "go", the span
       // from "live" through "Other ": the joined paragraph reads "go go go paragraph.", and both are on its first "go"
       // through Delete, Undo, Redo and Undo.
-      await write(P2, "Other paragraph.");
-      await write(P1, "**go go go live**");
+      await write(page, P2, "Other paragraph.");
+      await write(page, P1, "**go go go live**");
       const ids = { ask: await askOn("**go", 2, 4, "the first \"go\"") };
       ids.mark = await page.eval(`window.__scriptEditor.voiceCheck()`);
       assert.ok(ids.mark && await page.eval(`window.__scriptEditor.answer(${JSON.stringify(ids.mark)}, { kind: "marks", marks: [{ quote: "go", why: "test" }] })`), "a Sounds like me mark on the first \"go\"");
@@ -789,7 +722,7 @@ for (const width of [1280, 390]) {
       await page.key("Delete", "Delete", 46);
       await page.until(gone, "the span went");
       const deleted = await md(page);
-      assert.equal(await line("go go go"), "go go go paragraph.", `the joined paragraph lost its bold marks: ${JSON.stringify(deleted.replace(withAsks.slice(0, withAsks.indexOf("**go go go live**")), "").slice(0, 60))}`);
+      assert.equal(await line(page, "go go go"), "go go go paragraph.", `the joined paragraph lost its bold marks: ${JSON.stringify(deleted.replace(withAsks.slice(0, withAsks.indexOf("**go go go live**")), "").slice(0, 60))}`);
       const onFirst = { is: "waiting", in: "go g", words: "go", at: [0, 2] };
       const joined = { ask: onFirst, mark: { ...onFirst, is: "open" }, after: { is: "waiting", in: "go g", words: "paragraph", at: [9, 18] } };
       now = await all(ids);
@@ -830,8 +763,8 @@ for (const width of [1280, 390]) {
 
       // 16j. The same after the span: "Intro words" and "**live go** go go end", an ask on the second "go", the span from
       // "words" through "**live ". The delete takes the bold marks in front of the ask, so a plain shift is two off.
-      await write(P2, "**live go** go go end");
-      await write(P1, "Intro words");
+      await write(page, P2, "**live go** go go end");
+      await write(page, P1, "Intro words");
       const later = await askOn("**live", 12, 14, "the second \"go\" after the span");
       const there = { is: "waiting", in: "**li", words: "go", at: [12, 14] };
       now = await where(later);
@@ -840,7 +773,7 @@ for (const width of [1280, 390]) {
       await select(["Intro words", "words"], ["live go", "go"]);
       await page.key("Delete", "Delete", 46);
       await page.until(`!window.__scriptEditor.markdown().includes("live")`, "the span went (after it)");
-      assert.equal(await line("Intro "), "Intro go go go end", "the joined paragraph lost the bold marks");
+      assert.equal(await line(page, "Intro "), "Intro go go go end", "the joined paragraph lost the bold marks");
       const second = { is: "waiting", in: "Intr", words: "go", at: [9, 11] };
       now = await where(later);
       assert.deepEqual(now, second, `after Delete the ask is on the second "go" (9–11), not the third (12–14): ${JSON.stringify(now)}`);
