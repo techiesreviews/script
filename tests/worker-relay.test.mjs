@@ -1,14 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { createHash } from "node:crypto";
+import "./fixtures/cloudflare-workers.mjs";
+import { fakeCtx } from "./helpers.mjs";
 
-// worker/index.js and the relay import "cloudflare:workers"; a tiny stand-in lets Node load them.
-register("data:text/javascript," + encodeURIComponent(`
-export async function resolve(specifier, context, next) {
-  if (specifier === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }", shortCircuit: true };
-  return next(specifier, context);
-}`));
 
 /* ---------- Stand-ins for the Workers runtime ---------- */
 class FakeSocket {
@@ -43,28 +38,6 @@ const P = newPairing();
 const TH = sha(P.tabKey), AH = sha(P.agentKey);
 const secretOf = (key) => key.split(".")[2];
 
-function fakeCtx() {
-  const data = new Map();
-  const sockets = [];
-  const ctx = {
-    alarm: null,
-    puts: 0,
-    storage: {
-      get: async (k) => structuredClone(data.get(k)),
-      put: async (k, v) => { ctx.puts++; data.set(k, structuredClone(v)); },
-      setAlarm: async (t) => { ctx.alarm = t; },
-      getAlarm: async () => ctx.alarm,
-      deleteAlarm: async () => { ctx.alarm = null; },
-      deleteAll: async () => { data.clear(); },
-      data,
-    },
-    sockets,
-    acceptWebSocket(ws, tags) { ws.tags = tags; sockets.push(ws); },
-    getWebSockets(tag) { return sockets.filter((s) => !s.closed && (!tag || s.tags.includes(tag))); },
-    setWebSocketAutoResponse() {},
-  };
-  return ctx;
-}
 function relayWith(now) {
   const ctx = fakeCtx();
   const relay = new Relay(ctx, {});

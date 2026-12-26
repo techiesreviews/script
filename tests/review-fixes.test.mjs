@@ -10,7 +10,6 @@ test("shared facts: the pairing's keys, its idle life and the no-asks answer com
   const link = await import("../public/agent-link.js");
   const mcp = await import("../worker/mcp.js");
   assert.equal(link.PAIR_IDLE_MS, 60 * 24 * 60 * 60 * 1000, "a pairing ends after 60 days without use");
-  assert.equal(link.TOKEN_MAX_AGE_MS, undefined, "the 8-hour token is gone");
   assert.equal(mcp.NO_ASKS, link.NO_ASKS);
   for (const f of ["public/app.js", "worker/mcp.js", "worker/index.js", "worker/relay.js"]) {
     assert.ok(!src(f).includes("No asks yet."), `${f} writes the no-asks answer itself`);

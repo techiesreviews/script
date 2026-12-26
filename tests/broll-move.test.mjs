@@ -43,7 +43,7 @@ function movement() {
     },
     syncFlags() {}, renderBroll() {}, renderBrollMarks() {}, dropGoneSuggestions() {}, openShotCard() {}, shotFrameAnchor() {}, failShotCard() {},
     // A selection across paragraphs (TOOLS-470) is never drawn here.
-    setSpan() {}, brollApi: null, Span: null,
+    setSpan() {}, brollApi: null,
   };
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const history = app.slice(app.indexOf("function checkpoint("), app.indexOf("/* ---------- Ask anchors follow edits"));

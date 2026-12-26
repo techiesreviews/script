@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import * as D from "../public/doc.js";
+import { startupGraph } from "./startup-graph.mjs";
 
 // TOOLS-311 (pick 4 of the TOOLS-296 review): the parts of the editor a person uses rarely load the first time they are
 // needed, as the B-roll part does since TOOLS-306: the share room (Share to edit, or a guest's edit link), and the zip
@@ -10,26 +11,11 @@ const pub = new URL("../public/", import.meta.url);
 const read = (p) => readFileSync(new URL(p, pub), "utf8");
 const size = (f) => statSync(new URL(f, pub)).size;
 
-// The files a browser fetches before the page can run: index.html's module scripts and everything they import
-// statically (import … from, export … from, bare import). A dynamic import() is not followed.
-function startupGraph() {
-  const seen = new Set();
-  const visit = (file) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const src = read(file).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
-    for (const m of src.matchAll(/(?:^|[;\n])\s*(?:import|export)\s+(?:[^;()]*?\sfrom\s*)?["'](\.{1,2}\/[^"']+)["']/g)) {
-      visit(new URL(m[1], new URL(file, pub)).pathname.slice(pub.pathname.length));
-    }
-  };
-  for (const m of read("index.html").matchAll(/<script type="module" src="([^"]+)"/g)) visit(m[1]);
-  return [...seen];
-}
 const LATER = ["together/room.js", "export-pack.js", "video-folder.js", "zip.js"];
 const seam = (src, name = "SEAM") => Number(new RegExp(`\\b${name}\\s*=\\s*(\\d+)`).exec(src)?.[1]);
 
 test("first load: the share room, the zip maker and the video-folder writer are not among the startup files", (t) => {
-  const files = startupGraph();
+  const files = startupGraph(read, pub);
   assert.ok(files.includes("app.js") && files.includes("together-adapter.js"), files.join(", "));
   for (const f of LATER) assert.ok(!files.includes(f), `${f} loads at startup: ${files.join(", ")}`);
   const bytes = files.reduce((n, f) => n + size(f), 0);
@@ -109,7 +95,8 @@ const stubEl = () => ({
   style: { setProperty() {} }, setAttribute() {}, removeAttribute() {}, toggleAttribute() {}, append() {}, replaceChildren() {},
   showPopover() {}, focus() {}, select() {}, querySelector: () => stubEl(),
 });
-function page({ loadRoom }) {
+const el = () => ({ ...stubEl(), attrs: new Set(), toggleAttribute(n, on) { if (on) this.attrs.add(n); else this.attrs.delete(n); } });
+function page() {
   const els = new Map();
   const $ = (sel) => { if (!els.has(sel)) els.set(sel, stubEl()); return els.get(sel); };
   const copied = [];
@@ -131,7 +118,7 @@ function page({ loadRoom }) {
     sharing: (on) => calls.push(["sharing", on]), renderTop() {}, renderDots() {}, asks: () => [], setRoomAsks() {}, guestAsk() {}, guestAct() {},
     askRefused() {}, brollShare: () => ({ status: "none" }), setRoomBroll() {}, undoAgent() {}, sheet: stubEl(), scriptEl: stubEl(), icon: () => "",
   };
-  return { $, app, calls, copied, loadRoom };
+  return { $, app, calls, copied };
 }
 // A room module that arrives when the test lets it (each load is a new request; release and fail answer the latest);
 // `made` collects the rooms the adapter starts and `retries` what each load was asked with.
@@ -159,7 +146,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 test("share room: Share to edit copies the link inside the click; the room starts with that link's keys once its part is here", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   const t = createTogether(p.app, { loadRoom: held.load });
   assert.equal(held.asked, 0, "nothing loads before the first share");
   await p.$("#shareBtn").fire("click");
@@ -181,7 +168,7 @@ test("share room: Share to edit copies the link inside the click; the room start
 test("share room: sharing stopped (or another script opened) before the part arrives starts no room", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   const t = createTogether(p.app, { loadRoom: held.load });
   await p.$("#shareBtn").fire("click");
   t.stop();
@@ -195,7 +182,7 @@ test("share room: sharing stopped (or another script opened) before the part arr
 test("share room: a part that can't load ends sharing and the button says so; a guest's join says so too", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   const t = createTogether(p.app, { loadRoom: held.load });
   await p.$("#shareBtn").fire("click");
   held.fail();
@@ -219,7 +206,7 @@ test("share room: a part that can't load ends sharing and the button says so; a 
   assert.equal(p.$("#shareLabel").textContent, "Link copied");
 
   const g = heldRoom();
-  const q = page({});
+  const q = page();
   const guest = createTogether(q.app, { loadRoom: g.load });
   guest.join({ room: "r".repeat(22), key: "k".repeat(43) }, "Ann");
   g.fail();
@@ -231,7 +218,7 @@ test("share room: a part that can't load ends sharing and the button says so; a 
 test("share room: a guest joins once the part is here; a join replaced before then starts only the newer one", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const g = heldRoom();
-  const q = page({});
+  const q = page();
   const guest = createTogether(q.app, { loadRoom: g.load });
   guest.join({ room: "a".repeat(22), key: "k".repeat(43) }, "Ann");
   guest.join({ room: "b".repeat(22), key: "k".repeat(43) }, "Ann");
@@ -246,7 +233,7 @@ test("share room: a guest joins once the part is here; a join replaced before th
 test("share room: a room part that speaks another seam version counts as not loaded and says to reload, for the host and a guest", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   const t = createTogether(p.app, { loadRoom: held.load });
   await p.$("#shareBtn").fire("click");
   held.release(2);
@@ -264,7 +251,7 @@ test("share room: a room part that speaks another seam version counts as not loa
   assert.equal(p.$("#shareLabel").textContent, "Couldn't share. Reload the page.", "the same newer part again: still says to reload");
 
   const g = heldRoom();
-  const q = page({});
+  const q = page();
   createTogether(q.app, { loadRoom: g.load }).join({ room: "r".repeat(22), key: "k".repeat(43) }, "Ann");
   g.release(2);
   await tick();
@@ -274,7 +261,6 @@ test("share room: a room part that speaks another seam version counts as not loa
 
 test("share button: a copy that lands after sharing failed says nothing was copied and shows no fallback", async () => {
   const { createShareButton } = await import("../public/together/share-button.js");
-  const el = () => ({ ...stubEl(), attrs: new Set(), toggleAttribute(n, on) { if (on) this.attrs.add(n); else this.attrs.delete(n); } });
   const button = el(), stop = el(), iconSlot = el(), label = el();
   let land, fallbacks = 0;
   const share = createShareButton({
@@ -294,7 +280,6 @@ test("share button: a copy that lands after sharing failed says nothing was copi
 
 test("share button: a failed share shows a warning icon and data-failed on the button; a click that shares again clears them", async () => {
   const { createShareButton } = await import("../public/together/share-button.js");
-  const el = () => ({ ...stubEl(), attrs: new Set(), toggleAttribute(n, on) { if (on) this.attrs.add(n); else this.attrs.delete(n); } });
   const button = el(), stop = el(), iconSlot = el(), label = el();
   const share = createShareButton({
     button, stop, iconSlot, label, icons: { share: "s", link: "l", check: "c", warn: "w" },
@@ -313,7 +298,6 @@ test("share button: a failed share shows a warning icon and data-failed on the b
 
 test("share button: a clipboard write from a share that failed, landing after a retry, neither shows its old link nor says Link copied", async () => {
   const { createShareButton } = await import("../public/together/share-button.js");
-  const el = () => ({ ...stubEl(), attrs: new Set(), toggleAttribute(n, on) { if (on) this.attrs.add(n); else this.attrs.delete(n); } });
   for (const late of ["reject", "resolve"]) {
     const button = el(), stop = el(), iconSlot = el(), label = el();
     const writes = [], shown = [];
@@ -341,7 +325,6 @@ test("share button: a clipboard write from a share that failed, landing after a 
 
 test("share button: a copy from a share that was stopped, landing after a new share, says nothing and shows no link", async () => {
   const { createShareButton } = await import("../public/together/share-button.js");
-  const el = () => ({ ...stubEl(), attrs: new Set(), toggleAttribute(n, on) { if (on) this.attrs.add(n); else this.attrs.delete(n); } });
   for (const late of ["resolve", "reject"]) {
     const button = el(), stop = el(), iconSlot = el(), label = el();
     const writes = [], shown = [];
@@ -364,7 +347,7 @@ test("share button: a copy from a share that was stopped, landing after a new sh
 test("share room: a share stopped before its part failed: the next Share to edit asks for the part again; failing again says so on the button", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   const t = createTogether(p.app, { loadRoom: held.load });
   await p.$("#shareBtn").fire("click");
   t.stop();
@@ -384,7 +367,7 @@ test("share room: a share stopped before its part failed: the next Share to edit
 test("share room: a part that failed during the hover: the click asks for it again and shares", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   const t = createTogether(p.app, { loadRoom: held.load });
   await p.$("#share").fire("pointerenter");
   held.fail();
@@ -403,7 +386,7 @@ test("share room: the pointer or the focus reaching Share to edit fetches the ro
   const { createTogether } = await import("../public/together-adapter.js");
   for (const type of ["pointerenter", "pointerdown", "focusin"]) {
     const held = heldRoom();
-    const p = page({});
+    const p = page();
     createTogether(p.app, { loadRoom: held.load });
     await p.$("#share").fire(type);
     assert.equal(held.asked, 1, type);
@@ -415,7 +398,7 @@ test("share room: the pointer or the focus reaching Share to edit fetches the ro
 test("share room: the copy-by-hand box opened while the part loads closes, with its link cleared, when the part then fails", async () => {
   const { createTogether } = await import("../public/together-adapter.js");
   const held = heldRoom();
-  const p = page({});
+  const p = page();
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async () => { throw new Error("blocked"); } } }, configurable: true });
   const menu = p.$("#shareMenu"), box = p.$("#shareLink");
   menu.open = false;

@@ -6,6 +6,7 @@ import * as D from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { isHelperHandle } from "../public/studio-helper.js";
 import { alone, createLeftCopies, tabLocks } from "../public/saving.js";
+import { startupGraph } from "./startup-graph.mjs";
 
 // TOOLS-306: the B-roll part of the editor is one module (public/broll-app.js) that the app loads the first time a
 // script needs it (a linked list, B-roll asks, the Storyboard, an agent's B-roll call). The page's first load carries
@@ -15,24 +16,8 @@ const read = (p) => readFileSync(new URL(p, pub), "utf8");
 const SCRIPT = read("samples/demo-good-script.md");
 const LIST = read("samples/demo-good-script-broll.md");
 
-// The files a browser fetches before the page can run: index.html's module scripts and everything they import
-// statically (import … from, export … from, bare import). A dynamic import() is not followed.
-function startupGraph() {
-  const seen = new Set();
-  const visit = (file) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const src = read(file).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
-    for (const m of src.matchAll(/(?:^|[;\n])\s*(?:import|export)\s+(?:[^;()]*?\sfrom\s*)?["'](\.{1,2}\/[^"']+)["']/g)) {
-      visit(new URL(m[1], new URL(file, pub)).pathname.slice(pub.pathname.length));
-    }
-  };
-  for (const m of read("index.html").matchAll(/<script type="module" src="([^"]+)"/g)) visit(m[1]);
-  return [...seen];
-}
-
 test("first load: no B-roll code is among the files the page needs to start", (t) => {
-  const files = startupGraph();
+  const files = startupGraph(read, pub);
   assert.ok(files.includes("app.js") && files.includes("doc.js"), files.join(", "));
   for (const f of ["broll.js", "broll-app.js"]) assert.ok(!files.includes(f), `${f} loads at startup: ${files.join(", ")}`);
   const bytes = files.reduce((n, f) => n + statSync(new URL(f, pub)).size, 0);
@@ -301,7 +286,8 @@ async function brollTabs({ key = "x.md", stored = {}, file = null, wait } = {}) 
       state.asks.push(ask);
       return ask;
     };
-    t.board = (act) => el("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act } } : null) } });
+    t.board = (act, data = {}) => el("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act, ...data } } : null) } });
+    t.settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 0)); };
     t.keep = async (id) => { el("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "keep", b: id } } : null) } }); for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0)); };
     return t;
   };
@@ -401,22 +387,21 @@ test("B-roll, two tabs: the agent's change of a shot changed elsewhere waits for
     b.state.asks.push(ask);
     return ask;
   };
-  const press = () => b.host.$("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "s-keep", s: `${b.state.asks.at(-1).id}:0` } } : null) } });
-  const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const press = () => b.board("s-keep", { s: `${b.state.asks.at(-1).id}:0` });
   const update = suggest({ op: "update", id: "B1", what: "The agent's words" });
   a.open("B1");
   await a.press("Tab A's words");
   press();
-  await settle();
+  await b.settle();
   assert.deepEqual([B.parseBroll(world.list()).shots[0].what, update.answer.changes[0].state], ["Tab A's words", "open"]);
   press();
-  await settle();
+  await b.settle();
   assert.deepEqual([B.parseBroll(world.list()).shots[0].what, update.answer.changes[0].state], ["The agent's words", "kept"]);
   const lines = b.lines.length, gone = suggest({ op: "update", id: "B1", what: "Too late" });
   b.open("B1");
   b.host.$("#scRemove").on.click();
   press();
-  await settle();
+  await b.settle();
   assert.deepEqual([world.ids(), gone.answer.changes[0].state, b.lines.slice(lines)], [[], "undone", []]);
 });
 
@@ -438,7 +423,7 @@ test("B-roll, two tabs: a shot moved, or given a sketch, in the other tab is not
     b.state.asks.push(ask);
     a.ask("B1", SVG(1));
     await a.keep("B1");
-    const keep = async () => { b.host.$("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "s-keep", s: "plan:0" } } : null) } }); for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 0)); };
+    const keep = async () => { b.board("s-keep", { s: "plan:0" }); await b.settle(); };
     await keep();
     assert.deepEqual([world.ids(), Object.keys(B.parseBroll(world.list()).sketches), ask.answer.changes[0].state, b.lines], [["B1"], ["B1"], "open", ["Not saved: B1 was changed elsewhere"]]);
     await keep();
@@ -462,7 +447,7 @@ test("B-roll, two tabs: a list replaced or unlinked in the other tab is not writ
   await b.add("From tab B");
   // Tab A, which has not seen tab B's shot, saves the list as a file.
   globalThis.window.showSaveFilePicker = async () => ({ name: "list.md", getFile: async () => ({ text: async () => world.file }) });
-  a.host.$("#board").on.click({ target: { closest: (sel) => (sel === "[data-act]" ? { dataset: { act: "save-list" } } : null) } });
+  a.board("save-list");
   for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));
   globalThis.window = {};
   assert.deepEqual([world.ids(), a.shot("B2"), a.api.link().name], [["B1", "B2"], "From tab B", "list.md"]);

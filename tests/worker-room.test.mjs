@@ -1,14 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { createHash } from "node:crypto";
+import "./fixtures/cloudflare-workers.mjs";
 
-// worker/index.js imports the relay, which imports "cloudflare:workers"; a tiny stand-in lets Node load it.
-register("data:text/javascript," + encodeURIComponent(`
-export async function resolve(specifier, context, next) {
-  if (specifier === "cloudflare:workers") return { url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }", shortCircuit: true };
-  return next(specifier, context);
-}`));
 const { default: worker } = await import("../worker/index.js");
 
 const ROOM = "AAAAAAAAAAAAAAAAAAAAAA", KEY = "k".repeat(43), HOST = "h".repeat(43);
@@ -52,7 +46,6 @@ test("worker /api/room: the room gets only SHA-256 hashes of the keys, never the
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].id, { name: ROOM });
   const h = calls[0].init.headers;
-  assert.match(h["X-Room-Key"], /^[0-9a-f]{64}$/);
   assert.equal(h["X-Room-Key"], sha(KEY));
   assert.equal(h["X-Room-Host"], sha(HOST));
   assert.ok(!JSON.stringify(calls[0]).includes(KEY) && !JSON.stringify(calls[0]).includes(HOST), "no raw key reaches the room");

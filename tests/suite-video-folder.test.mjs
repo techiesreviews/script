@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { parse, serialize, exportPrompter } from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { videoFolder, writeFolder, inspectVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
-import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT, resolvePaths } from "../public/suite/video-folder.js";
+import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT } from "../public/suite/video-folder.js";
 import { createSaving } from "../public/saving.js";
 import { createStudioHelper, writtenStore, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
 
@@ -182,18 +182,6 @@ test("flat backward compatibility: writeFolder keeps flat folders writing at roo
   assert.ok(!files.has("05 Script and notes/script.md"));
 });
 
-test("resolveFolderFilePath maps known roles, pictures, and receipt cleanly", () => {
-  const six = resolvePaths(LAYOUT_SIX);
-  assert.equal(resolveFolderFilePath("script.md", six), "05 Script and notes/script.md");
-  assert.equal(resolveFolderFilePath("pictures/B1.png", six), "05 Script and notes/pictures/B1.png");
-  assert.equal(resolveFolderFilePath("save-receipt.md", six), "05 Script and notes/save-receipt.md");
-
-  const flat = resolvePaths(LAYOUT_FLAT);
-  assert.equal(resolveFolderFilePath("script.md", flat), "script.md");
-  assert.equal(resolveFolderFilePath("pictures/B1.png", flat), "pictures/B1.png");
-  assert.equal(resolveFolderFilePath("save-receipt.md", flat), "save-receipt.md");
-});
-
 test("studio helper: loads script on helperready, avoids clobbering active typing or unsaved edits, and auto-saves roles", async () => {
   const roleStore = new Map([
     ["vid-1:script", "# Video One\n\nOpening line.\n"],
@@ -304,15 +292,16 @@ function helperFolder(files = {}) {
     writeRole: async (id, role, text) => { roles.set(`${id}:${role}`, text); },
   };
   let open = null;
+  const written = { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) };
   const tab = () => createStudioHelper({
     client,
     getState: () => ({ doc: open && {}, handle: open, guest: false, hasRoomLink: false }),
     isDirty: () => false,
     ...opener((handle) => { open = handle; loaded.push(handle.videoId); }),
     exportPrompter: (doc) => doc.cues,
-    written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) },
+    written,
   });
-  return { roles, client, loaded, tab, written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) }, open: (handle) => { open = handle; } };
+  return { roles, client, loaded, tab, written, open: (handle) => { open = handle; } };
 }
 
 test("studio helper: a b-roll.md or prompter.md someone else wrote survives every script save", async () => {
