@@ -147,6 +147,7 @@ export function revisionOf(text) {
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (b >>> 0).toString(16).padStart(8, "0") + (a >>> 0).toString(16).padStart(8, "0");
 }
+export const STILL_TYPING = "The person is typing a word right now, so nothing was replaced. Call get_script again in a moment, make your change in that text, and send it with its revision.";
 export const REVISION_MOVED = "The script changed after you read it, so nothing was replaced. Call get_script again, make your change in that text, and send it with its revision.";
 
 export function cloneDoc(doc) {

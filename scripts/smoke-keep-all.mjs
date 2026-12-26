@@ -1416,8 +1416,6 @@ async function runBarPanned(width, height) {
   await page.close();
 }
 
-// How bold looks (step S): orange and bold by default, in the prompter's orange in dark mode; the menu holds only the colours,
-// and they can be chosen. An older "off" switch left in the browser means nothing and goes away.
 // The agent changes one passage in its chat: words the person typed after it read the script are never lost.
 async function runPassage(width, height) {
   const tag = `${width}px passage`;
@@ -1436,8 +1434,26 @@ async function runPassage(width, height) {
   const after = await read();
   check(after.markdown === now.markdown.replace(line, "Three things."), `${tag}: read again, only the passage changes`);
   check(after.revision !== now.revision, `${tag}: and the text has a new revision`);
+  // A word still being composed (accents, Chinese or Japanese input) is on screen, but not in the script yet.
+  await page.eval(`(() => { const el = [...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("Typed meanwhile.")); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await page.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+  await sleep(200);
+  const waits = await agent("set_script", { markdown: after.markdown.replace("Three things.", line), revision: after.revision }).then(() => "", (e) => e.message);
+  check(waits.includes("typing a word right now"), `${tag}: refused while a word is being composed`, waits);
+  check(await page.eval(`document.querySelector("#script").textContent.includes("にほん")`), `${tag}: the word stays on screen`);
+  await page.send("Input.insertText", { text: "日本" });
+  await sleep(350);
+  const composed = await read();
+  check(composed.markdown.includes("日本") && composed.markdown.includes("Three things."), `${tag}: and is in the script once it is done`);
+  await agent("set_script", { markdown: composed.markdown.replace("Three things.", line), revision: composed.revision });
+  const done = (await read()).markdown;
+  check(done.includes(line) && done.includes("日本"), `${tag}: then the agent's change goes in`);
+  await agent("set_script", { markdown: first.markdown });
+  check((await read()).markdown === first.markdown, `${tag}: a whole new text without a revision still goes in`);
 }
 
+// How bold looks (step S): orange and bold by default, in the prompter's orange in dark mode; the menu holds only the colours,
+// and they can be chosen. An older "off" switch left in the browser means nothing and goes away.
 async function runBoldLook(width, height) {
   const tag = `${width} px look`;
   const { page, agent } = await openDemo(width, height);
