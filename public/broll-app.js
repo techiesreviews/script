@@ -6,7 +6,8 @@ import { startPress, HOLD_MS } from "./press.js";
 import { parsePairKey, sha256hex } from "./agent-link.js";
 
 // Bump when a tab opened before a release can't run with this file: it uses something new from the host createBroll
-// takes, or no longer returns something app.js uses. app.js checks it, so such a tab says to reload.
+// takes or from a shared module (the tab keeps its old copies), or no longer returns something app.js uses. app.js
+// checks it, so such a tab says to reload.
 export const SEAM = 8;
 
 /**

@@ -125,7 +125,10 @@ test("6-folder routing: writeFolder routes all script, cue, B-roll, link and pic
   // b-roll.md links each picture by this name, so it must land at exactly this place.
   const pictures = pack.files.map((f) => f.name).filter((name) => name.startsWith("pictures/"));
   assert.ok(pictures.length, "the sample has a picture");
-  for (const name of pictures) assert.ok(files.has(`05 Script and notes/${name}`), `expected ${name} under 05 Script and notes/`);
+  for (const name of pictures) {
+    assert.ok(files.has(`05 Script and notes/${name}`), `expected ${name} under 05 Script and notes/`);
+    assert.ok(files.get("05 Script and notes/b-roll.md").includes(name), `expected b-roll.md to link ${name}`);
+  }
   assert.ok(!files.has("script.md"), "root script.md is not created in 6-folder layout");
   assert.equal(files.get("05 Script and notes/script.md"), sample.scriptText);
 });
