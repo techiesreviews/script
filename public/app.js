@@ -4521,6 +4521,7 @@ function scriptInfo() {
     fileName: state.name,
     title: Doc.titleOf(state.doc),
     markdown: Doc.serialize(state.doc),
+    revision: Doc.revisionOf(Doc.serialize(state.doc)),
     sections: sections.map((sec) => ({ heading: sec.heading ? Doc.contentOf(sec.heading).trim() : "", spoken: sec.spoken })),
     words: st.words,
     spoken: st.spoken,
@@ -4561,6 +4562,7 @@ function handleCall(call, ws = agent.ws) {
     if (tool === "set_script") {
       const problem = scriptProblem(args.markdown) || busyChoice();
       if (problem) return send({ error: problem });
+      if (args.revision != null && args.revision !== Doc.revisionOf(Doc.serialize(state.doc))) return send({ error: Doc.REVISION_MOVED });
       if (!setScript(args.markdown, agentBy())) return send({ result: "That is the script's text already: nothing changed." });
       return send({ result: "Done: the whole text is in the editor now. The person can undo it." });
     }
