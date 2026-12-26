@@ -1,4 +1,4 @@
-// script.techies.tools · the editor UI. Plain ES module, no build step, no network except loading the sample.
+// script.techies.tools · the editor UI. Plain ES module, no build step.
 import * as Doc from "./doc.js";
 import { alone, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY, underFreeName } from "./saving.js";
 import * as Changes from "./changes.js";

@@ -295,15 +295,14 @@ export async function underFreeName(name, free, make) {
  *   pickSave(suggestedName) → handle (null where files can't be picked), download(text, name),
  *   held(name, fn) → fn's result: runs a save into a script in the browser with its name held, alone among the saves
  *   into that script in every tab (createLeftCopies saving; optional),
- *   heldFile(key, fn) → fn's result: the same for a file on the computer, by the file's own key; rejects when another
+ *   heldFile(handle, fn) → fn's result: the same for a file on the computer, under a lock for that file; rejects when another
  *   tab keeps it too long (`alone`; optional) }
  * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified },
  *   discard(name, text) → takes one just made away again (optional) }
  * - drafts: local storage { get(key), set(key, value), del(key), keys(prefix) }; tab, gone: whose draft is whose
  *   (drafts.js createDrafts)
  * - keys: { of(handle, name) → the key a script's draft goes by (a file's own id, else its name), adopt(handle) → the
- *   key of a file just saved into (Save as; may be a promise), shared(handle) → a promise of the key all tabs know a
- *   file about to be written by (optional) } (TOOLS-361; optional: without it drafts go by name)
+ *   key of a file just saved into (Save as; may be a promise) } (TOOLS-361; optional: without it drafts go by name)
  * - clock: { now(), later(fn, ms) → id, cancel(id) }
  * - on: { status(), conflict(at), gone() — the open script's file is not there any more, written(handle), done(moved),
  *   renamed(from, to, { clear, place }) → a promise: moves the script's keys, calls place() (which switches this record
