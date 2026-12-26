@@ -7,6 +7,7 @@
 // Its traffic goes to the base URL and the debugging port only.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { newPairing } from "../public/agent-link.js";
+import { attach, connectChrome, pressAt, untilOn } from "./lib/cdp.mjs";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -19,26 +20,11 @@ const check = (ok, label, extra = "") => {
   if (!ok) failures++;
 };
 
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
+const { cdp, send } = await connectChrome(PORT);
 cdp.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
   if (m.method === "Page.javascriptDialogOpening" && m.sessionId) send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
 });
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 const STUBS = `(() => {
   window.__errors = [];
   addEventListener("error", (e) => window.__errors.push(String(e.message)));
@@ -57,30 +43,17 @@ const STUBS = `(() => {
 // A tab in a fresh profile, or a second tab in the profile of another (`context`: that tab's `page.context`).
 async function openTab(width, height, extra = "", context = null) {
   const { browserContextId } = context ? { browserContextId: context } : await send("Target.createBrowserContext");
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
   const page = {
+    ...target,
     context: browserContextId,
     close: () => send("Target.disposeBrowserContext", { browserContextId }),
-    closeTab: () => send("Target.closeTarget", { targetId }), // this tab only: the profile and its other tabs stay
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 8000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        try { if (await page.eval(expression)) return true; } catch { /* the page is navigating */ }
-        if (Date.now() > end) { check(false, `timed out: ${label}`); return false; }
-        await sleep(60);
-      }
-    },
+    closeTab: () => send("Target.closeTarget", { targetId: target.targetId }), // this tab only: the profile and its other tabs stay
+    until: untilOn(target, (label) => check(false, `timed out: ${label}`)),
     async click(selector) {
       const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
       if (!box) throw new Error(`nothing to press: ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
+      await pressAt(target, box);
     },
     steady: (selector) => page.until(`new Promise((done) => { const at = () => JSON.stringify(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect() ?? null), was = at(); setTimeout(() => done(was !== "null" && at() === was), 250); })`, `${selector} in place`),
     async key(key, code, vk, text) { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, ...(text && type === "keyDown" ? { text } : {}) }); },
@@ -467,7 +440,6 @@ async function openOther(page, name, nth = 0) {
 async function runSameName() {
   console.log("--- two scripts called script.md (1280 px)");
   const { page, mcp } = await connect(1280, 800);
-  const md = (s) => `# ${s.title}\n\n${s.lines.join("\n\n")}\n`;
   await writeDisk(page, "a/script.md", md(BREAD));
   await writeDisk(page, "b/script.md", md(WALK));
   await page.eval(`window.__pick = "a/script.md"; true`);
@@ -533,7 +505,6 @@ async function runSameName() {
 async function runRemovedMidSave() {
   console.log("--- a background script.md taken off the list mid-save (1280 px)");
   const { page, mcp } = await connect(1280, 800);
-  const md = (s) => `# ${s.title}\n\n${s.lines.join("\n\n")}\n`;
   await writeDisk(page, "a/script.md", md(BREAD));
   await writeDisk(page, "b/script.md", md(WALK));
   await page.eval(`window.__pick = "a/script.md"; true`);
@@ -587,11 +558,10 @@ async function runDeleteSameName() {
   const own = JSON.stringify({ text: null, at: 1, asks: [], broll: { B9: true } }); // the open file's own draft
   await page.eval(`localStorage.setItem(${JSON.stringify(`script-editor:draft:${F}`)}, ${JSON.stringify(own)}); true`);
   await menuOpen(page);
-  const del = `[...document.querySelectorAll("#scriptList .scripts__row")].find((li) => li.querySelector(".scripts__name")?.textContent === "script.md" && li.querySelector(".scripts__tag"))`;
-  await page.eval(`(${del}).querySelector(".scripts__remove").click(); true`);
-  await page.until(`!!(${del})?.querySelector(".scripts__delete")`, "Delete asks once more");
-  await page.eval(`(${del}).querySelector(".scripts__delete").click(); true`);
-  await page.until(`!(${del})`, "the browser script.md is gone from the list", 8000);
+  await page.eval(`(${browserScriptRow}).querySelector(".scripts__remove").click(); true`);
+  await page.until(`!!(${browserScriptRow})?.querySelector(".scripts__delete")`, "Delete asks once more");
+  await page.eval(`(${browserScriptRow}).querySelector(".scripts__delete").click(); true`);
+  await page.until(`!(${browserScriptRow})`, "the browser script.md is gone from the list", 8000);
   await sleep(500);
   check((await draftOf(page, F)) === own, "the open file script.md keeps its own draft", await draftOf(page, F));
   const errs = await page.errors();
@@ -651,11 +621,10 @@ async function runDeleteKeptSameName() {
   await idbPut(page, `broll:${F}`, { name: "b-roll.md" });
   await idbPut(page, `brollList:${F}`, "the B-roll list");
   await menuOpen(page);
-  const del = `[...document.querySelectorAll("#scriptList .scripts__row")].find((li) => li.querySelector(".scripts__name")?.textContent === "script.md" && li.querySelector(".scripts__tag"))`;
-  await page.eval(`(${del}).querySelector(".scripts__remove").click(); true`);
-  await page.until(`!!(${del})?.querySelector(".scripts__delete")`, "Delete asks once more");
-  await page.eval(`(${del}).querySelector(".scripts__delete").click(); true`);
-  await page.until(`!(${del})`, "the browser script.md is gone from the list", 8000);
+  await page.eval(`(${browserScriptRow}).querySelector(".scripts__remove").click(); true`);
+  await page.until(`!!(${browserScriptRow})?.querySelector(".scripts__delete")`, "Delete asks once more");
+  await page.eval(`(${browserScriptRow}).querySelector(".scripts__delete").click(); true`);
+  await page.until(`!(${browserScriptRow})`, "the browser script.md is gone from the list", 8000);
   await sleep(800);
   check((await page.eval(`localStorage.getItem(${JSON.stringify(`script-editor:draft:${F}`)})`)) === draft, "the kept file script.md keeps its draft");
   check((await page.eval(`localStorage.getItem(${JSON.stringify(`script-editor:brollList:${F}`)})`)) === JSON.stringify("kept list"), "the kept file script.md keeps its saved B-roll list (local)");
@@ -672,6 +641,8 @@ const keyOfDisk = (page, path) => page.eval(`(async () => { const [dir, name] = 
 // The newest draft kept for a script: each tab keeps its own (drafts.js), and older versions kept one for all tabs.
 const draftOf = (page, key) => page.eval(`((key) => Object.entries(localStorage).filter(([k]) => k === "script-editor:draft:" + key || k.startsWith("script-editor:tabDraft:") && k.split(":").slice(3).join(":") === key).map(([, v]) => v).sort((a, b) => JSON.parse(b).at - JSON.parse(a).at)[0] ?? null)(${JSON.stringify(key)})`);
 const shotLabels = (page) => page.eval(`[...document.querySelectorAll("#script .shot-frame__jump")].map((b) => b.getAttribute("aria-label"))`);
+// The row of the script.md saved in the browser in the script menu (a file on disk has no tag).
+const browserScriptRow = `[...document.querySelectorAll("#scriptList .scripts__row")].find((li) => li.querySelector(".scripts__name")?.textContent === "script.md" && li.querySelector(".scripts__tag"))`;
 const md = (s) => `# ${s.title}\n\n${s.lines.join("\n\n")}\n`;
 const listFor = (rows) => `# B-roll\n\n| # | What to show | Over (A-roll line) | How to make it |\n| --- | --- | --- | --- |\n${rows.map(([id, what, over]) => `| ${id} | ${what} | "${over}" | Photo |`).join("\n")}\n`;
 const BREAD_LIST = listFor([["B1", "Flour and a clock", BREAD.lines[0]], ["B2", "A bowl under a towel", "Then you cover…"]]);
@@ -724,9 +695,7 @@ async function runOwnKeys() {
   check(!!aDraft && aDraft.includes(OVERNIGHT) && aDraft.includes('"B2":true') && aDraft.includes('"status":"waiting"'), "the background script keeps its own draft: the marked change, its open ask and the new Check flag", aDraft?.slice(0, 300));
   check(!bDraft || (!bDraft.includes(OVERNIGHT) && !bDraft.includes("B2")), "the walk script.md's draft holds nothing of the bread script", bDraft?.slice(0, 300));
   // A reload: the bread script.md is no longer in memory; its marks, asks and flags come back from its own draft.
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "the start screen after the reload");
+  await nextPage(page, "the start screen after the reload");
   await pickOpen(page, "a/script.md", "Good bread needs");
   await page.until(`!!document.querySelector("#script .agent-change")`, "after the reload, the agent's change is still marked");
   check((await page.eval(`document.querySelector("#script .agent-change").textContent`)).includes("leave it overnight"), "the mark is on the agent's words");
@@ -761,9 +730,7 @@ async function runReloadHeld() {
   check(!!ask, "the agent takes an ask in the bread script.md");
   await pickOpen(page, "b/script.md", "What if the best part");
   await sleep(600);
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "the start screen after the reload");
+  await nextPage(page, "the start screen after the reload");
   await pickOpen(page, "a/script.md", "Good bread needs");
   await page.until(`!!document.querySelector("#script .ask")`, "the ask the agent holds is back in the bread script.md");
   const r = await mcp("tools/call", { name: "answer_ask", arguments: { askId: ask?.id, kind: "replace", text: OVERNIGHT } });
@@ -783,8 +750,7 @@ async function runMigrateFull() {
   await writeDisk(page, "a/script.md", md(BREAD));
   await writeDisk(page, "b/script.md", md({ ...BREAD, title: "Bread in folder b" })); // two files of that name (SL-1)
   await sleep(50);
-  const unsaved = `${md(BREAD).trimEnd()}\n\nWords typed before the update.\n`;
-  await page.eval(`(async () => { const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); const h = await (await disk.getDirectoryHandle("a")).getFileHandle("script.md"), hb = await (await disk.getDirectoryHandle("b")).getFileHandle("script.md"); await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const t = r.result.transaction("handles", "readwrite"); const s = t.objectStore("handles"); s.put([{ handle: hb, name: "script.md", at: Date.now() }, { handle: h, name: "script.md", at: Date.now() - 1000 }], "recent"); s.delete("fileIds"); s.delete("fileIdsSince"); s.put({ name: "bread-broll.md", draft: true }, "broll:script.md"); s.put(${JSON.stringify(BREAD_LIST)}, "brollList:script.md"); t.oncomplete = res; }; }); localStorage.setItem("script-editor:draft:script.md", JSON.stringify({ text: ${JSON.stringify(unsaved)}, at: Date.now() + 60000, asks: [] })); localStorage.setItem("smoke:fullOnce", "1"); return true; })()`);
+  await page.eval(`(async () => { const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); const h = await (await disk.getDirectoryHandle("a")).getFileHandle("script.md"), hb = await (await disk.getDirectoryHandle("b")).getFileHandle("script.md"); await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const t = r.result.transaction("handles", "readwrite"); const s = t.objectStore("handles"); s.put([{ handle: hb, name: "script.md", at: Date.now() }, { handle: h, name: "script.md", at: Date.now() - 1000 }], "recent"); s.delete("fileIds"); s.delete("fileIdsSince"); s.put({ name: "bread-broll.md", draft: true }, "broll:script.md"); s.put(${JSON.stringify(BREAD_LIST)}, "brollList:script.md"); t.oncomplete = res; }; }); localStorage.setItem("script-editor:draft:script.md", JSON.stringify({ text: ${JSON.stringify(UNSAVED)}, at: Date.now() + 60000, asks: [] })); localStorage.setItem("smoke:fullOnce", "1"); return true; })()`);
   await page.send("Page.reload", {});
   await sleep(300);
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen") && localStorage.getItem("smoke:fullOnce") === null`, "the update meets a full storage once");
@@ -797,13 +763,11 @@ async function runMigrateFull() {
   await page.until(`document.querySelectorAll("#script .shot-frame__jump").length === 2`, "the older file shows the list its name has");
   await sleep(500);
   check((await idbGet(page, "brollList:script.md")) === JSON.stringify(BREAD_LIST) && (await idbGet(page, "broll:script.md")) !== "null", "opening one file on the same page takes nothing alone: the name keeps its list and link");
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "the next page");
+  await nextPage(page, "the next page");
   await page.until(`localStorage.getItem("script-editor:draft:script.md") === null`, "the next page hands the draft over", 6000);
   // Opened last, the a file is the newest on the list now: it takes the draft; b gets the list too.
   await pickOpen(page, "a/script.md", "Good bread needs");
-  await page.until(`!document.querySelector("#banner").hidden && document.querySelector("#banner").textContent.startsWith("Unsaved changes")`, "the file opened last offers the words typed before the update");
+  await page.until(offersUnsaved, "the file opened last offers the words typed before the update");
   await page.until(`document.querySelectorAll("#script .shot-frame__jump").length === 2`, "the file opened last shows the list");
   await pickOpen(page, "b/script.md", "Bread in folder b");
   await page.until(`document.querySelectorAll("#script .shot-frame__jump").length === 2`, "the other file shows the list too");
@@ -824,17 +788,13 @@ async function runMigrateList() {
   await writeDisk(page, "b/script.md", md({ ...BREAD, title: "Bread in folder b" }));
   await seedTwoOnList(page);
   await page.eval(`localStorage.setItem("smoke:recentFails", "1"); true`);
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "a page whose recent list can't be read");
+  await nextPage(page, "a page whose recent list can't be read");
   await sleep(1200);
   check((await idbGet(page, "fileIdsSince")) === "null", "a recent list that can't be read never marks the move done");
   check((await idbGet(page, "broll:script.md")) !== "null" && (await idbGet(page, "brollList:script.md")) === JSON.stringify(BREAD_LIST), "the name keeps its list and link");
   await page.eval(`localStorage.removeItem("smoke:recentFails"); true`);
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "the next page");
-  await page.until(`(async () => { const r = await new Promise((res) => { const o = indexedDB.open("script-editor", 1); o.onsuccess = () => { const q = o.result.transaction("handles").objectStore("handles").get("fileIdsSince"); q.onsuccess = () => res(q.result); }; }); return !!r; })()`, "the next page marks the move done", 6000);
+  await nextPage(page, "the next page");
+  await page.until(idbHas("fileIdsSince"), "the next page marks the move done", 6000);
   await pickOpen(page, "b/script.md", "Bread in folder b");
   await page.until(`document.querySelectorAll("#script .shot-frame__jump").length === 2`, "the newest file shows the list");
   await pickOpen(page, "a/script.md", "Bread at home");
@@ -850,14 +810,12 @@ async function runMovedCopy() {
   console.log("--- a moved browser copy held by a tab does not keep the name's draft (1280 px)");
   const { page } = await connect(1280, 800, HOLD_COPY);
   await writeDisk(page, "a/script.md", md(BREAD));
-  await page.eval(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts", { create: true }); const w = await (await d.getFileHandle("script.md", { create: true })).createWritable(); await w.write("# Moved\\n\\nA copy left behind.\\n"); await w.close(); const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); const h = await (await disk.getDirectoryHandle("a")).getFileHandle("script.md"); await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const t = r.result.transaction("handles", "readwrite"); const s = t.objectStore("handles"); s.put([{ handle: h, name: "script.md", at: Date.now() }], "recent"); s.delete("fileIds"); s.delete("fileIdsSince"); t.oncomplete = res; }; }); localStorage.setItem("script-editor:movedCopies", JSON.stringify(["script.md"])); localStorage.setItem("script-editor:draft:script.md", JSON.stringify({ text: ${JSON.stringify(`${md(BREAD).trimEnd()}\n\nWords typed before the update.\n`)}, at: Date.now() + 60000, asks: [] })); localStorage.setItem("smoke:holdCopy", "1"); return true; })()`);
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "the page, the moved copy held");
+  await page.eval(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts", { create: true }); const w = await (await d.getFileHandle("script.md", { create: true })).createWritable(); await w.write("# Moved\\n\\nA copy left behind.\\n"); await w.close(); const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); const h = await (await disk.getDirectoryHandle("a")).getFileHandle("script.md"); await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const t = r.result.transaction("handles", "readwrite"); const s = t.objectStore("handles"); s.put([{ handle: h, name: "script.md", at: Date.now() }], "recent"); s.delete("fileIds"); s.delete("fileIdsSince"); t.oncomplete = res; }; }); localStorage.setItem("script-editor:movedCopies", JSON.stringify(["script.md"])); localStorage.setItem("script-editor:draft:script.md", JSON.stringify({ text: ${JSON.stringify(UNSAVED)}, at: Date.now() + 60000, asks: [] })); localStorage.setItem("smoke:holdCopy", "1"); return true; })()`);
+  await nextPage(page, "the page, the moved copy held");
   await page.until(`localStorage.getItem("script-editor:draft:script.md") === null`, "the name's draft is handed to the file", 6000);
   check((await page.eval(`localStorage.getItem("script-editor:movedCopies")`))?.includes("script.md"), "the copy is still a moved copy (held by a tab)");
   await pickOpen(page, "a/script.md", "Good bread needs");
-  await page.until(`!document.querySelector("#banner").hidden && document.querySelector("#banner").textContent.startsWith("Unsaved changes")`, "the file offers the words typed before the update");
+  await page.until(offersUnsaved, "the file offers the words typed before the update");
   await page.eval(`localStorage.removeItem("smoke:holdCopy"); true`);
   const errs = await page.errors();
   check(!errs.length, "no page error or CSP violation", errs.join(" | "));
@@ -1088,11 +1046,10 @@ async function runDeleteThenNew() {
   check((await shotLabels(page)).length === 0 && (await page.eval(`document.querySelector("#banner").hidden`)), "a file script.md seen for the first time takes none of the browser script's list or words", JSON.stringify(await shotLabels(page)));
   check((await idbGet(page, "broll:script.md")) !== "null", "the browser script keeps its list");
   await menuOpen(page);
-  const del = `[...document.querySelectorAll("#scriptList .scripts__row")].find((li) => li.querySelector(".scripts__name")?.textContent === "script.md" && li.querySelector(".scripts__tag"))`;
-  await page.eval(`(${del}).querySelector(".scripts__remove").click(); true`);
-  await page.until(`!!(${del})?.querySelector(".scripts__delete")`, "Delete asks once more");
-  await page.eval(`(${del}).querySelector(".scripts__delete").click(); true`);
-  await page.until(`!(${del})`, "the browser script.md is gone from the list", 8000);
+  await page.eval(`(${browserScriptRow}).querySelector(".scripts__remove").click(); true`);
+  await page.until(`!!(${browserScriptRow})?.querySelector(".scripts__delete")`, "Delete asks once more");
+  await page.eval(`(${browserScriptRow}).querySelector(".scripts__delete").click(); true`);
+  await page.until(`!(${browserScriptRow})`, "the browser script.md is gone from the list", 8000);
   await sleep(500);
   check((await idbGet(page, "broll:script.md")) === "null" && (await page.eval(`localStorage.getItem("script-editor:draft:script.md")`)) === null, "its keys go with it, though a file script.md is on the list");
   await page.key("Escape", "Escape", 27);
@@ -1113,12 +1070,10 @@ async function runMigrate() {
   await sleep(50);
   const unsaved = `${md(WALK).trimEnd()}\n\nWords typed before the update.\n`;
   await page.eval(`(async () => { const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); const h = async (d) => (await disk.getDirectoryHandle(d)).getFileHandle("script.md"); const recent = [{ handle: await h("b"), name: "script.md", at: Date.now() }, { handle: await h("a"), name: "script.md", at: Date.now() - 1000 }]; await new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const t = r.result.transaction("handles", "readwrite"); const s = t.objectStore("handles"); s.put(recent, "recent"); s.delete("fileIds"); s.delete("fileIdsSince"); s.put({ name: "shared-broll.md", text: ${JSON.stringify(listFor([["B1", "Flour and a clock", BREAD.lines[0]], ["B2", "Shoes by the door", WALK.lines.at(-1)]]))} }, "broll:script.md"); t.oncomplete = res; }; }); localStorage.setItem("script-editor:draft:script.md", JSON.stringify({ text: ${JSON.stringify(unsaved)}, at: Date.now() + 5000, asks: [] })); return true; })()`);
-  await page.send("Page.reload", {});
-  await sleep(300);
-  await page.until(`document.readyState === "complete" && !!document.querySelector("#emptyOpen")`, "the start screen after the update");
+  await nextPage(page, "the start screen after the update");
   await page.until(`localStorage.getItem("script-editor:draft:script.md") === null`, "the name's draft is handed to a file", 6000);
   await pickOpen(page, "b/script.md", "What if the best part");
-  await page.until(`!document.querySelector("#banner").hidden && document.querySelector("#banner").textContent.startsWith("Unsaved changes")`, "the newest script.md offers the words typed before the update");
+  await page.until(offersUnsaved, "the newest script.md offers the words typed before the update");
   await page.until(`document.querySelectorAll("#script .shot-frame__jump").length === 1`, "the newest script.md shows the list its name had");
   await pickOpen(page, "a/script.md", "Good bread needs");
   await page.until(`document.querySelectorAll("#script .shot-frame__jump").length === 1`, "the older script.md shows the list its name had too");
@@ -1318,7 +1273,7 @@ async function runStudioReturn() {
   await page.close();
 }
 
-// SMOKE_ONLY=slash (or desktop, phone, edges, focus, samename, removed, board, deletekept, boardcaret, opencancel,
+// SMOKE_ONLY=slash (or desktop, phone, edges, focus, samename, removed, deletesame, board, deletekept, boardcaret, opencancel,
 // ownkeys, migrate, deletefirst, reloadheld, migratefull, migratelist, movedcopy, migratedraft, copiesread, samekey,
 // twotabs, handrace, handinuse, asidetwotabs, studio)
 // runs one part.
