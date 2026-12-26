@@ -21,7 +21,7 @@ function source(name) {
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "isOpening", "wordsKept", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
-  "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
+  "fillLine", "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 

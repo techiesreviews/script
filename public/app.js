@@ -6,6 +6,7 @@ import * as Links from "./links.js";
 import * as Cues from "./cues.js";
 import * as Span from "./span.js";
 import { createTogether, parseLink, fitAsks, overlappingAsks, guestMayAct } from "./together-adapter.js";
+import { textNodes as contentNodes, pointAt as nodePoint } from "./together/carets.js";
 import { readNewLink } from "./new-link.js";
 import { agentBrand } from "./agent-brand.js";
 import { NO_ASKS, newPairing, parsePairKey, readPairLink, tabKeyFor } from "./agent-link.js";
@@ -143,7 +144,7 @@ const scriptEl = $("#script");
 const isOpen = (a) => Doc.OPEN_STATUSES.includes(a.status);
 // A selection or plan ask answered with B-roll changes: its suggestions live beside the lines, not in the text,
 // so the text decorations, anchors and "newest ask wins" leave it alone.
-const isBrollAnswer = (a) => a.status === "answered" && a.answer?.kind === "broll";
+const isBrollAnswer = Doc.isBrollAnswer;
 const byId = (id) => (state.doc ? Doc.blockById(state.doc, id) : null);
 const blockNode = (id) => scriptEl.querySelector(`.block[data-id="${id}"]`);
 const blockOf = (node) => {
@@ -172,14 +173,6 @@ function h(tag, cls, attrs = {}) {
 
 /* ---------- Text and caret inside a block ---------- */
 // The block's text is every text node except decorations marked data-skip (chips, bars, inserted text).
-function contentNodes(root) {
-  const out = [];
-  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.parentElement.closest("[data-skip]") && root.contains(n.parentElement.closest("[data-skip]")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-  });
-  for (let n; (n = w.nextNode()); ) out.push(n);
-  return out;
-}
 const readContent = (el) => contentNodes(el).map((n) => n.data).join("").replace(/\r/g, "");
 function offsetIn(el, node, off) {
   const p = document.createRange();
@@ -192,16 +185,7 @@ function offsetIn(el, node, off) {
   }
   return acc;
 }
-function pointAt(el, offset) {
-  const nodes = contentNodes(el);
-  let acc = 0;
-  for (const t of nodes) {
-    if (offset <= acc + t.data.length) return [t, offset - acc];
-    acc += t.data.length;
-  }
-  const last = nodes.at(-1);
-  return last ? [last, last.data.length] : [el, 0];
-}
+const pointAt = (el, offset) => nodePoint(contentNodes(el), el, offset);
 function rangeAt(el, start, end) {
   const r = document.createRange();
   const [sn, so] = pointAt(el, start);
@@ -1051,11 +1035,7 @@ function followMarks(ops = null) {
 function markBase() { changeBase = state.doc && state.asks.some(Changes.isMarked) ? Changes.blocksOf(state.doc) : null; }
 // After setContent split or retyped a block: anchors move into the blocks their text went to.
 function followPieces(id, r) {
-  for (let i = r.pieces.length - 1; i >= 0; i--) {
-    const p = r.pieces[i];
-    if (i > 0) moveAsks(id, p.id, p.start, -(p.start + p.prefix));
-    else if (p.start + p.prefix) moveAsks(id, id, 0, -(p.start + p.prefix));
-  }
+  Doc.movePieces(state.asks, id, r);
   let moved = false;
   for (const p of r.pieces) moved = reanchorBlock(p.id) || moved;
   return moved;
@@ -1803,7 +1783,7 @@ function linkBtnState(s) {
 }
 // While a full address is typed, the selected words show linked.
 function paintLinkPreview() {
-  if (!window.Highlight || !CSS.highlights) return;
+  if (!canHighlight()) return;
   if (typedLink() && barSel?.range) CSS.highlights.set("link-preview", new Highlight(barSel.range));
   else CSS.highlights.delete("link-preview");
 }
@@ -2333,27 +2313,25 @@ export function takeAsk(askId, by) {
   changed();
   return true;
 }
-export function requestVoiceCheck() {
-  if (!state.doc || state.pendingDraft) return null;
-  for (const a of state.asks) if (a.scope === "script" && a.action === "voice" && isOpen(a)) closeAsk(a, "cancelled");
-  const ask = Doc.makeAsk(state.doc, { scope: "script", action: "voice", by: me });
+// A new ask on the whole script takes the place of the open one of its kind.
+function addScriptAsk(action, redraw) {
+  for (const a of state.asks) if (a.scope === "script" && a.action === action && isOpen(a)) closeAsk(a, "cancelled");
+  const ask = Doc.makeAsk(state.doc, { scope: "script", action, by: me });
   state.asks.push(ask);
-  renderAll(getCaret());
+  redraw();
   changed();
   offerAsks();
   return ask;
+}
+export function requestVoiceCheck() {
+  if (!state.doc || state.pendingDraft) return null;
+  return addScriptAsk("voice", () => renderAll(getCaret()));
 }
 
 // "Find links" on the whole script (the host's, like the other whole-script jobs): its links go straight in.
 export function requestLinks() {
   if (!state.doc || state.pendingDraft || state.guest) return null;
-  for (const a of state.asks) if (a.scope === "script" && a.action === "links" && isOpen(a)) closeAsk(a, "cancelled");
-  const ask = Doc.makeAsk(state.doc, { scope: "script", action: "links", by: me });
-  state.asks.push(ask);
-  renderAgent();
-  changed();
-  offerAsks();
-  return ask;
+  return addScriptAsk("links", renderAgent);
 }
 
 function keepAnswer(askId) {
@@ -2919,21 +2897,25 @@ function keptDraft(s) {
   const broll = keptFlags(s);
   return dirty || open.length || broll ? { text: dirty ? text : null, at: Date.now(), asks: open, ...(broll ? { broll } : {}) } : null;
 }
+// A line's words and its buttons.
+function fillLine(el, text, actions) {
+  el.replaceChildren();
+  const s = h("span");
+  s.textContent = text;
+  el.append(s);
+  for (const [label, fn] of actions) {
+    const b = h("button", "", { type: "button" });
+    b.textContent = label;
+    b.addEventListener("click", fn);
+    el.append(b);
+  }
+}
 function showBanner(text, actions) {
   replaced = null;
   askingToOpen = null;
   lineSeq++;
   const banner = $("#banner");
-  banner.replaceChildren();
-  const s = h("span");
-  s.textContent = text;
-  banner.append(s);
-  for (const [label, fn] of actions) {
-    const b = h("button", "", { type: "button" });
-    b.textContent = label;
-    b.addEventListener("click", fn);
-    banner.append(b);
-  }
+  fillLine(banner, text, actions);
   banner.hidden = false;
 }
 function clearBanner() { replaced = null; askingToOpen = null; $("#banner").hidden = true; $("#banner").replaceChildren(); }
@@ -3119,16 +3101,7 @@ function emptyNote(text, actions) {
   askingToOpen = null;
   lineSeq++;
   const note = $("#emptyNote");
-  note.replaceChildren();
-  const s = h("span");
-  s.textContent = text;
-  note.append(s);
-  for (const [label, fn] of actions) {
-    const b = h("button", "", { type: "button" });
-    b.textContent = label;
-    b.addEventListener("click", fn);
-    note.append(b);
-  }
+  fillLine(note, text, actions);
   note.hidden = false;
 }
 async function openField(file) {
@@ -3456,12 +3429,16 @@ async function sameFile(a, b) {
   if (a.helper || b.helper) return Boolean(a.helper && b.helper && a.videoId === b.videoId && a.role === b.role);
   try { return await a.isSameEntry(b); } catch { return false; }
 }
+async function storedRecent(read) {
+  const stored = await read("recent");
+  if (Array.isArray(stored)) return stored;
+  const last = await read("last"); // before the list, only the last file was kept
+  return last?.name ? [{ handle: last, name: last.name, at: 0 }] : [];
+}
 async function recentScripts({ strict = false } = {}) {
   // Display can degrade to the browser inventory; updates must never replace history they could not read.
   const read = strict ? idbRead : idbGet;
-  const stored = await read("recent");
-  const last = Array.isArray(stored) ? null : await read("last"); // before the list, only the last file was kept
-  const list = Array.isArray(stored) ? stored : last?.name ? [{ handle: last, name: last.name, at: 0 }] : [];
+  const list = await storedRecent(read);
   // Scripts in the browser are kept by name (their handles are found again), and every one of them is listed,
   // also those that fell off the list: they have no other way back.
   const inside = new Map((await browserScripts()).map((b) => [b.name, b]));
@@ -3592,9 +3569,7 @@ async function browserHas(name) {
 // The files on the computer on the recent list, for the move: a list that can't be read is an error, never "no files"
 // (SL-3: the move then stays pending and is tried again on the next page).
 async function recentInventory() {
-  const stored = await idbRead("recent");
-  const list = Array.isArray(stored) ? stored : await idbRead("last").then((last) => (last?.name ? [{ handle: last, name: last.name }] : []));
-  return list.filter((r) => !r?.browser && r?.handle?.name).map((r) => ({ handle: r.handle, name: r.name }));
+  return (await storedRecent(idbRead)).filter((r) => !r?.browser && r?.handle?.name).map((r) => ({ handle: r.handle, name: r.name }));
 }
 // Once per browser profile, before any file opens: the files on the recent list take what was kept under their names.
 scriptKeys.migrate(recentInventory);
@@ -3608,7 +3583,7 @@ async function nameTaken(own = "") {
   for (const n of await keyed(idbLinkedNames)) names.add(n.toLowerCase());
   names.add(SAMPLE.name.toLowerCase()); // the demo's name brings the demo's own B-roll list
   try {
-    const lists = LS + "brollList:";
+    const lists = LS + listKey("");
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(lists)) names.add(k.slice(lists.length).toLowerCase()); }
   } catch { /* storage off */ }
   const mine = own.toLowerCase();

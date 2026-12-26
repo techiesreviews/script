@@ -11,7 +11,7 @@ function functionSource(name) {
   assert.notEqual(start, undefined, name);
   return source.slice(start, source.indexOf("\n}", start) + 2);
 }
-const functions = ["sameFile", "recentScripts", "anySame", "without", "updateRecent"].map(functionSource).join("\n");
+const functions = ["sameFile", "storedRecent", "recentScripts", "anySame", "without", "updateRecent"].map(functionSource).join("\n");
 const handle = (name) => ({ name, isSameEntry: async (other) => other.name === name });
 const row = (name) => ({ handle: handle(name), name, at: 1 });
 

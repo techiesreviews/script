@@ -514,6 +514,21 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     else { script.needsPermission = false; script.saveError = "No permission to write this file."; on.status(); }
   }
 
+  // The end of a save that gave the script another place (Save as, or into the browser). `mine`: `opened` as it began.
+  function afterDirect(mine) {
+    // With another script open now, the saves made meanwhile run as after any save: scripts left go to their own
+    // files (or drafts), then the open script's own request with its own flags (a click may still show the prompt).
+    if (mine !== opened) return drain(true);
+    // Requests made during a save-as belonged to the old place; the new file is now current. Words for scripts left
+    // behind (an agent's answer in a script kept aside, saveLeft) still go to their own files first.
+    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
+    script.saving = false;
+    settleIdle();
+    queue = SaveQueue.emptyQueue();
+    on.done(true);
+    schedule();
+  }
+
   // "Markdown file (.md)" and Ctrl/Cmd+S without an open file where nothing can be saved in the browser: pick where to
   // save, then keep auto-saving there.
   async function saveAs() {
@@ -573,17 +588,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     } catch (e) {
       if (mine === opened) script.saveError = e?.message || "Could not save.";
     }
-    // With another script open now, the saves made meanwhile run as after any save: scripts left go to their own
-    // files (or drafts), then the open script's own request with its own flags (a click may still show the prompt).
-    if (mine !== opened) return drain(true);
-    // Requests made during a save-as belonged to the old place; the new file is now current. Words for scripts left
-    // behind (an agent's answer in a script kept aside, saveLeft) still go to their own files first.
-    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
-    script.saving = false;
-    settleIdle();
-    queue = SaveQueue.emptyQueue();
-    on.done(true);
-    schedule();
+    return afterDirect(mine);
   }
   // The open script's file is gone and the person wants its words kept: in the browser under a free name when it was
   // there (a later save may give it its title's name, as for any script), else in a file they pick.
@@ -612,13 +617,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     } catch (e) {
       if (editor.doc() === doc) script.saveError = e?.message || "Could not save.";
     }
-    if (mine !== opened) return drain(true); // as after Save as: another script opened, and its saves wait
-    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
-    script.saving = false;
-    settleIdle();
-    queue = SaveQueue.emptyQueue();
-    on.done(true);
-    schedule();
+    return afterDirect(mine);
   }
 
   // Another script opens: its record starts from its file (a pending auto-save of the last one was flushed before).

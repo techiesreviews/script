@@ -21,6 +21,8 @@ export const ACTIONS = {
   sketch: { name: "Ask for sketches", instruction: "Draw a simple storyboard sketch for each listed B-roll shot: an SVG line drawing with viewBox 0 0 260 140, using only g, path, rect, circle, ellipse, line, polyline, polygon and text, with class s (ink line), l (soft line), o (orange accent) or mv (dashed orange movement). No colours, styles or images. Send each one with sketch_shot." },
 };
 export const OPEN_STATUSES = ["waiting", "taken", "answered"];
+/** An ask answered with B-roll changes. */
+export const isBrollAnswer = (a) => a.status === "answered" && a.answer?.kind === "broll";
 export const WORDS_PER_MINUTE = 160;
 export const MESSAGE_MAX = 200;
 // Limits for answers from an agent (shared with the Worker's tool schemas).
@@ -417,7 +419,7 @@ export function exportPrompter(doc) {
 export const PROMPTER_SITE = "https://prompter.techies.tools";
 export const PROMPTER_MAX_CHARS = 100_000;
 
-function toBase64Url(bytes) {
+export function toBase64Url(bytes) {
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -591,6 +593,14 @@ export function moveAsks(asks, fromId, toId, fromStart, shift) {
     }
   }
   return moves;
+}
+// After setContent (its result `r`) split or retyped block `id`: anchors move into the blocks their text went to.
+export function movePieces(asks, id, r) {
+  for (let i = r.pieces.length - 1; i >= 0; i--) {
+    const p = r.pieces[i];
+    if (i > 0) moveAsks(asks, id, p.id, p.start, -(p.start + p.prefix));
+    else if (p.start + p.prefix) moveAsks(asks, id, id, 0, -(p.start + p.prefix));
+  }
 }
 // Open asks and "Sounds like me" marks go where `at(anchor, ask)` says their words went: { blockId, start, end, quote },
 // null when the words are gone, undefined to leave the anchor alone. Used by an edit that knows where every word went
@@ -890,8 +900,7 @@ export const normalize = (s) => String(s).toLowerCase().normalize("NFKC").replac
 
 /** The spoken paragraphs, in order, as the matcher sees them. */
 export function spokenBlocks(doc) {
-  return outline(doc).sections.filter((s) => s.spoken)
-    .flatMap((s) => s.blocks.filter((b) => b.type === "para"))
+  return spokenParas(doc)
     .map((b) => ({ id: b.id, n: ` ${normalize(spokenWords(contentOf(b)))} ` })); // a link or a cue counts as its words (step G)
 }
 

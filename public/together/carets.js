@@ -16,7 +16,8 @@ export function textNodes(el, skip = "[data-skip]") {
   for (let n; (n = w.nextNode());) out.push(n);
   return out;
 }
-function pointAt(nodes, el, offset) {
+/** Where offset `offset` of those nodes is, as [node, offset in it]; `el` itself when it has no text. */
+export function pointAt(nodes, el, offset) {
   let acc = 0;
   for (const t of nodes) {
     if (offset <= acc + t.data.length) return [t, offset - acc];

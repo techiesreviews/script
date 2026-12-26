@@ -6,7 +6,6 @@ import * as Changes from "./changes.js";
 /** Asks a script kept aside answers itself: on selected words, not B-roll. A whole-script job waits for its script. */
 export const takesAnswer = (a) => !!a && a.scope === "selection" && a.action !== "broll";
 const isWorking = (a) => takesAnswer(a) && (a.status === "waiting" || a.status === "taken");
-const isBrollAnswer = (a) => a.status === "answered" && a.answer?.kind === "broll";
 
 /** The script being left, kept aside while its agent works in it or it holds a change the person has not seen
  *  (`unseen`: ask ids); else null. Only a script in a file can take an answer while it is not open. */
@@ -54,7 +53,7 @@ export function firstUnseen(s) {
 function reanchorBlock(s, id) {
   const b = Doc.blockById(s.doc, id);
   for (const a of s.asks) {
-    if (a.scope !== "selection" || a.blockId !== id || !Doc.OPEN_STATUSES.includes(a.status) || isBrollAnswer(a)) continue;
+    if (a.scope !== "selection" || a.blockId !== id || !Doc.OPEN_STATUSES.includes(a.status) || Doc.isBrollAnswer(a)) continue;
     const r = b && Doc.reanchor(a, Doc.contentOf(b));
     if (!r) a.status = "cancelled";
     else { a.start = r.start; a.end = r.end; }
@@ -62,11 +61,7 @@ function reanchorBlock(s, id) {
 }
 // After setContent split or retyped a block: anchors move into the blocks their text went to (app.js followPieces).
 function followPieces(s, id, r) {
-  for (let i = r.pieces.length - 1; i >= 0; i--) {
-    const p = r.pieces[i];
-    if (i > 0) Doc.moveAsks(s.asks, id, p.id, p.start, -(p.start + p.prefix));
-    else if (p.start + p.prefix) Doc.moveAsks(s.asks, id, id, 0, -(p.start + p.prefix));
-  }
+  Doc.movePieces(s.asks, id, r);
   for (const p of r.pieces) reanchorBlock(s, p.id);
 }
 

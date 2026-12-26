@@ -276,6 +276,14 @@ const PROMPTS = [{ name: "watch_script", title: "Watch the script", description:
 
 /* ---------- Argument checks ---------- */
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+// The first of these optional text fields that is no text or too long, as the agent hears it; "" when all are fine.
+function badText(obj, keys, props, prefix = "") {
+  for (const k of keys) {
+    if (obj[k] != null && typeof obj[k] !== "string") return `${prefix}${k} must be text.`;
+    if (typeof obj[k] === "string" && obj[k].length > props[k].maxLength) return `${prefix}${k} is longer than ${props[k].maxLength} characters.`;
+  }
+  return "";
+}
 export function checkArgs(name, args) {
   const a = args ?? {};
   if (!isObj(a)) return "Arguments must be an object.";
@@ -286,10 +294,8 @@ export function checkArgs(name, args) {
   if (name === "answer_ask") {
     if (typeof a.askId !== "string" || !a.askId || a.askId.length > LIMITS.askId) return "askId is required.";
     if (!props.kind.enum.includes(a.kind)) return "kind must be replace, add, note, marks or links.";
-    for (const k of ["text", "message"]) {
-      if (a[k] != null && typeof a[k] !== "string") return `${k} must be text.`;
-      if (typeof a[k] === "string" && a[k].length > props[k].maxLength) return `${k} is longer than ${props[k].maxLength} characters.`;
-    }
+    const wrongText = badText(a, ["text", "message"], props);
+    if (wrongText) return wrongText;
     if (a.tone != null && !props.tone.enum.includes(a.tone)) return "tone must be ok or look.";
     if (a.marks != null) {
       if (!Array.isArray(a.marks)) return "marks must be a list.";
@@ -331,10 +337,8 @@ export function checkArgs(name, args) {
       if (!isObj(c)) return `${at} must be an object.`;
       for (const k of Object.keys(c)) if (!(k in item)) return `${at}: unknown field ${k}.`;
       if (!item.op.enum.includes(c.op)) return `${at}: op must be add, update or remove.`;
-      for (const k of ["id", "what", "how", "quote", "why", "sketch"]) {
-        if (c[k] != null && typeof c[k] !== "string") return `${at}: ${k} must be text.`;
-        if (typeof c[k] === "string" && c[k].length > item[k].maxLength) return `${at}: ${k} is longer than ${item[k].maxLength} characters.`;
-      }
+      const wrongText = badText(c, ["id", "what", "how", "quote", "why", "sketch"], item, `${at}: `);
+      if (wrongText) return wrongText;
       if (c.kind != null && !item.kind.enum.includes(c.kind)) return `${at}: kind must be broll, motion or screen.`;
       if (c.op === "add" && (!c.kind || typeof c.what !== "string" || !c.what.trim() || typeof c.quote !== "string" || !c.quote.trim())) return `${at}: an add needs kind, what and quote.`;
       if (c.op !== "add" && (typeof c.id !== "string" || !c.id)) return `${at}: ${c.op} needs id.`;
@@ -345,10 +349,8 @@ export function checkArgs(name, args) {
     }
   }
   if (name === "open_script" || name === "set_script") {
-    for (const k of ["name", "markdown", "fileName"]) {
-      if (a[k] != null && typeof a[k] !== "string") return `${k} must be text.`;
-      if (typeof a[k] === "string" && a[k].length > props[k].maxLength) return `${k} is longer than ${props[k].maxLength} characters.`;
-    }
+    const wrongText = badText(a, ["name", "markdown", "fileName"], props);
+    if (wrongText) return wrongText;
     if (a.revision != null && (typeof a.revision !== "string" || !a.revision || a.revision.length > LIMITS.revision)) return "revision must be the one get_script gave.";
     if (name === "set_script" && !a.markdown?.trim()) return "markdown is required: the script's whole new text.";
     if (name === "open_script") {
