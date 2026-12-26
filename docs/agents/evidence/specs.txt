@@ -10,8 +10,6 @@
 ✔ aside: a whole-script job or a B-roll ask in a script kept aside is not answered there (review round 1)
 ✔ aside: each script keeps its caret by line and offset, also when it is read from its file again
 ✔ aside: the done dot is bigger than the not-saved dot and sits at the file name's corner; the menu row says it in words
-✔ bold words are read from the start, with no switch
-✔ the prompter file holds plain words: it can't show ** yet
 ✔ colours: by default none of the person's own; only #rrggbb gets through; an older choice stays
 ✔ the colours live by B on the selection bar, not in the file name's menu
 ✔ the ready-made colours are all #rrggbb, so each one is saved and shown
@@ -33,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 666391 bytes; on first use: broll-app.js + broll.js, 172970 bytes
+ℹ startup: 25 files, 661694 bytes; on first use: broll-app.js + broll.js, 172489 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -256,11 +254,11 @@
 ✔ rewrite: a cue stays when its words survive the agent's new text; else it is dropped and the agent is told
 ✔ MCP: list_cues, mark_cue and unmark_cue, with their checks
 ✔ MCP: unmark_cue takes the cueId list_cues gives for a bold stretch of any length (fleet #31 item 5)
-✔ review: a link on bold words makes a whole bold link (Lex 2026-11-07); a rewrite whose cues would change the block keeps the text without them
+✔ review: a link on bold words makes a whole bold link (Lex 2026-11-07); a rewrite keeps the cues whose words survive
 ✔ review 2: Ctrl+B never cuts into an open ask; the toggle says which stretch it changes
 ✔ review 2: a rewrite over half a cue takes the whole cue in, so no stray ** is left; duplicates count
 ✔ Lex's decision 6: a rewrite reaching into a cue keeps it only if its words survive, and the agent is told
-✔ lead fixes: Ctrl+B takes off a cue the agent just marked; a shown cue never splits across prompter lines
+✔ lead fixes: Ctrl+B takes off a cue the agent just marked; open asks still block it
 ✔ lead fixes: mark_cue in two paragraphs at once; unmark_cue stays out of an open ask over the cue
 ✔ PR 8 fixes: the cue tools don't treat the agent's highlighted changes as busy; open asks still count
 ✔ PR 8 fixes: marking a cue flags no B-roll shot; the Over text never holds the marks
@@ -584,7 +582,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 666391 bytes; on first use: together/room.js 43661, export-pack.js 1503, video-folder.js 11425, zip.js 3123
+ℹ startup: 25 files, 661694 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -700,11 +698,11 @@
 ✔ saving: saveLeft that meets a file changed elsewhere keeps the words in the draft under that file's own key
 ✔ saving: saveLeft writes a left script's new words to its own file with the auto-save rules, and says so
 ✔ saving: saveLeft while a save runs waits its turn, after the older write of that file, and compares with what it left
-✔ saving: saveLeft during a Save as or a save into the browser still reaches its own file (review round 1, P2)
-✔ saving: a script left while its auto-save runs, then answered by the agent, ends with the answer in its file (second look, P1)
-✔ saving: saveLeft says it is done only once its own words are written, also when an older write of that file is on its way (second look, P1)
-✔ saving: idle() ends once every save asked for so far is written, the left ones too (second look on PR #76)
-✔ saving: idle() waits through a save that was waiting behind the running one (second look on 1068e69)
+✔ saving: saveLeft during a Save as or a save into the browser still reaches its own file
+✔ saving: a script left while its auto-save runs, then answered by the agent, ends with the answer in its file
+✔ saving: saveLeft says it is done only once its own words are written, also when an older write of that file is on its way
+✔ saving: idle() ends once every save asked for so far is written, the left ones too
+✔ saving: idle() waits through a save that was waiting behind the running one
 ✔ saving: saveLeft never writes over a file changed on disk: its words wait as a draft
 ✔ saving: a file changed on disk is not written over; Save mine writes this version
 ✔ saving: without write access auto-save asks for Allow saving; a click shows the reason; allow() saves
@@ -719,7 +717,7 @@
 ✔ saving: a Ctrl+S on the demo that waits for another script's write never runs on the next script without a file
 ✔ saving: Ctrl+S where neither the browser nor a file picker can save downloads the script
 ✔ saving: drafts are kept by script name, and move with a rename
-✔ saving: a draft that can't be written under its new key stays under the old one (second look on TOOLS-361)
+✔ saving: a draft that can't be written under its new key stays under the old one
 ✔ saving: a browser copy left behind is deleted by a later listing; two listings at once never delete a script that took the freed name
 ✔ saving: a second cleanup waits until the first has freed the name, and leaves a script that took it alone
 ✔ saving: a listing frees a name only when its copy is really gone, also if the name was kept again meanwhile
@@ -872,9 +870,8 @@
 ✔ the shared suite files are the ones techies-suite built, with no change by hand
 ✔ 6-folder routing: writeFolder routes all script, cue, B-roll, link and picture files into 05 Script and notes/
 ✔ 6-folder routing: existing 05 Script and notes/prompter.md is kept and used for prompter-link.txt
-✔ 6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05 Script and notes/ and flat root
+✔ 6-folder routing: a folder's layout resolves script.md and b-roll.md from 05 Script and notes/ and flat root
 ✔ flat backward compatibility: writeFolder keeps flat folders writing at root
-✔ resolveFolderFilePath maps known roles, pictures, and receipt cleanly
 ✔ studio helper: loads script on helperready, avoids clobbering active typing or unsaved edits, and auto-saves roles
 ✔ studio helper: a b-roll.md or prompter.md someone else wrote survives every script save
 ✔ studio helper: a file someone else wrote stays theirs, also when it equals what a save would write
@@ -979,9 +976,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 977
+ℹ tests 974
 ℹ suites 0
-ℹ pass 977
+ℹ pass 974
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
