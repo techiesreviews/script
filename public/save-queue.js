@@ -21,38 +21,38 @@ function merge(older, newer) {
   return out;
 }
 
-function keepSnapshot(left, snap, same) {
-  const i = left.findIndex((s) => same(s.handle, snap.handle));
+function keepSnapshot(left, snap) {
+  const i = left.findIndex((s) => Object.is(s.handle, snap.handle));
   if (i < 0) return [...left, snap];
   return left.map((s, j) => (j === i ? merge(s, snap) : s));
 }
 
 /** Add a request that arrived while another save runs. Flags only merge within the same file. */
-export function queueSave(queue, request, same = Object.is) {
+export function queueSave(queue, request) {
   const { waiting } = queue;
-  if (waiting && same(waiting.handle, request.handle)) return { ...queue, waiting: merge(waiting, request) };
+  if (waiting && Object.is(waiting.handle, request.handle)) return { ...queue, waiting: merge(waiting, request) };
   // Another script: the old request becomes a snapshot for its own file, and a fresh record starts.
-  return { waiting: { ...request }, left: waiting ? keepSnapshot(queue.left, waiting, same) : queue.left };
+  return { waiting: { ...request }, left: waiting ? keepSnapshot(queue.left, waiting) : queue.left };
 }
 
 /** A snapshot of a script the person left, to write after the running save (newer words win within one file: a
  *  request of the same file still waiting from when it was left is older, so it goes in first). */
-export function queueLeft(queue, snap, same = Object.is) {
+export function queueLeft(queue, snap) {
   const { waiting, left } = queue;
-  if (waiting && same(waiting.handle, snap.handle)) return { waiting: null, left: keepSnapshot(keepSnapshot(left, waiting, same), snap, same) };
-  return { ...queue, left: keepSnapshot(left, snap, same) };
+  if (waiting && Object.is(waiting.handle, snap.handle)) return { waiting: null, left: keepSnapshot(keepSnapshot(left, waiting), snap) };
+  return { ...queue, left: keepSnapshot(left, snap) };
 }
 
 /** A write finished: later requests for that file compare against what was just written, not the older state. */
-export function settleQueue(queue, written, same = Object.is) {
+export function settleQueue(queue, written) {
   if (!written) return queue;
-  const fix = (r) => (r && same(r.handle, written.handle) ? { ...r, savedText: written.text } : r);
+  const fix = (r) => (r && Object.is(r.handle, written.handle) ? { ...r, savedText: written.text } : r);
   return { waiting: fix(queue.waiting), left: queue.left.map(fix) };
 }
 
 /** When the running save ends: snapshots of scripts the person left, and the open script's own request (or null). */
-export function splitQueue(queue, currentHandle, same = Object.is) {
+export function splitQueue(queue, currentHandle) {
   const { waiting, left } = queue;
-  if (waiting && !same(waiting.handle, currentHandle)) return { left: keepSnapshot(left, waiting, same), current: null };
+  if (waiting && !Object.is(waiting.handle, currentHandle)) return { left: keepSnapshot(left, waiting), current: null };
   return { left, current: waiting };
 }

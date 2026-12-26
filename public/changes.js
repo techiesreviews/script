@@ -18,7 +18,7 @@ import * as Links from "./links.js";
 import * as Cues from "./cues.js";
 import { diff, movePoint } from "./together/ops.js";
 
-export const STRAIGHT_IN = ["replace", "add", "links"];
+const STRAIGHT_IN = ["replace", "add", "links"];
 /** A kept answer whose change is still marked (its text untouched since it went in). */
 export const isMarked = (a) => !!a && a.scope === "selection" && a.status === "kept" && !!a.change && typeof a.change.text === "string" && a.change.text.trim() !== "";
 /** Does this answer go straight into the text? */
@@ -49,7 +49,7 @@ const LEAD_MARKS = /^\s*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+|[_>|`~[<]\s*)+/;
  * otherwise on one line, without the marks at its start and a "]" at its end. In a heading or the title it is
  * always on one line.
  */
-export function fitText(content, ask, type) {
+function fitText(content, ask, type) {
   let text = ask.answer.text;
   if (type === "title" || type === "heading") text = text.replace(/\s*\n\s*/g, " ");
   const ok = (t) => keepsType(Doc.applyAnswer(content, { ...ask, answer: { ...ask.answer, text: t } }).content, type);
@@ -363,9 +363,9 @@ export function landStep(asks, land) {
 }
 
 /** The newest marked change (the agent's caret sits there and its name tag offers Undo). */
-export function newestMarked(asks, doc = null) {
+export function newestMarked(asks) {
   let best = null;
-  for (const a of asks) if (isMarked(a) && (!doc || Doc.blockById(doc, a.blockId)) && (!best || (a.change.at || 0) >= (best.change.at || 0))) best = a;
+  for (const a of asks) if (isMarked(a) && (!best || (a.change.at || 0) >= (best.change.at || 0))) best = a;
   return best;
 }
 /** The mark as drawn: without the spaces at its ends. */

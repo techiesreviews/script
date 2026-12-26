@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parse, serialize, exportPrompter } from "../public/doc.js";
 import * as B from "../public/broll.js";
-import { videoFolder, writeFolder, openVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
+import { videoFolder, writeFolder, inspectVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
 import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT, resolvePaths } from "../public/suite/video-folder.js";
 import { createSaving } from "../public/saving.js";
 import { createStudioHelper, writtenStore, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
@@ -145,7 +145,7 @@ test("6-folder routing: existing 05 Script and notes/prompter.md is kept and use
   assert.match(files.get("05 Script and notes/prompter-link.txt"), /^https:\/\/prompter\.techies\.tools\/#s=/);
 });
 
-test("6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05 Script and notes/ and flat root", async () => {
+test("6-folder routing: a folder's layout resolves script.md and b-roll.md from 05 Script and notes/ and flat root", async () => {
   const six = fakeTree({
     dirs: ["01 Final", "05 Script and notes"],
     files: {
@@ -153,20 +153,18 @@ test("6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05
       "05 Script and notes/b-roll.md": "# B-roll\n",
     },
   });
-  const sixRes = await openVideoFolder(six.dir);
+  const sixRes = await inspectVideoFolder(six.dir);
   assert.equal(sixRes.layout, LAYOUT_SIX);
-  assert.equal(sixRes.scriptPath, "05 Script and notes/script.md");
-  assert.equal(await (await sixRes.scriptHandle.getFile()).text(), "# Six folder script\n");
-  assert.equal(await (await sixRes.brollHandle.getFile()).text(), "# B-roll\n");
+  assert.equal(resolveFolderFilePath("script.md", sixRes.paths), "05 Script and notes/script.md");
+  assert.equal(resolveFolderFilePath("b-roll.md", sixRes.paths), "05 Script and notes/b-roll.md");
 
   const flat = fakeTree({
     files: { "script.md": "# Flat folder script\n" },
   });
-  const flatRes = await openVideoFolder(flat.dir);
+  const flatRes = await inspectVideoFolder(flat.dir);
   assert.equal(flatRes.layout, LAYOUT_FLAT);
-  assert.equal(flatRes.scriptPath, "script.md");
-  assert.equal(await (await flatRes.scriptHandle.getFile()).text(), "# Flat folder script\n");
-  assert.equal(flatRes.brollHandle, null);
+  assert.equal(resolveFolderFilePath("script.md", flatRes.paths), "script.md");
+  assert.equal(resolveFolderFilePath("b-roll.md", flatRes.paths), "b-roll.md");
 });
 
 test("flat backward compatibility: writeFolder keeps flat folders writing at root", async () => {
@@ -430,7 +428,6 @@ test("studio helper: with two quick picks the last one opens, whichever answers 
   answerA();
   assert.equal((await a).action, "skip");
   assert.deepEqual(f.loaded, ["b"]);
-  assert.equal(helper.activeVideoId(), "b");
 });
 
 test("studio helper: a pick that waits in the switch banner also stops an older pick", async () => {

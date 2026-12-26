@@ -5,7 +5,7 @@ import * as Changes from "./changes.js";
 
 /** Asks a script kept aside answers itself: on selected words, not B-roll. A whole-script job waits for its script. */
 export const takesAnswer = (a) => !!a && a.scope === "selection" && a.action !== "broll";
-export const isWorking = (a) => takesAnswer(a) && (a.status === "waiting" || a.status === "taken");
+const isWorking = (a) => takesAnswer(a) && (a.status === "waiting" || a.status === "taken");
 const isBrollAnswer = (a) => a.status === "answered" && a.answer?.kind === "broll";
 
 /** The script being left, kept aside while its agent works in it or it holds a change the person has not seen

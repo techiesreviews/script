@@ -467,9 +467,8 @@ test("asks are anchored by offsets through mark changes: they follow, and never 
   assert.equal(r.follow(0, 8), null, "the edit fell inside this ask");
   // Toggling marks: the second of two repeated words stays the second.
   const c = "We no no go.";
-  const t = Q.toggleCue(c, 0, 2), m = Q.marksMap(c, t.content), i = c.lastIndexOf("no");
-  assert.equal(t.content.slice(m(i), m(i + 2)), "no");
-  assert.equal(m(i), t.content.lastIndexOf("no"));
+  const t = Q.toggleCue(c, 0, 2), i = c.lastIndexOf("no"), second = t.content.lastIndexOf("no");
+  assert.deepEqual(Q.marksRange(c, t.content)(i, i + 2), { start: second, end: second + 2 });
   // The old search no longer follows marks at all: a deleted bold word's ask can't land in another word.
   assert.equal(D.reanchor({ start: 0, quote: "**go**" }, "We **algo** now"), null);
   assert.equal(D.reanchor({ start: 0, quote: "**go** now" }, " **stop** and forgo now"), null);
@@ -536,9 +535,8 @@ test("an AI answer: a lone ** it copied from the asked text goes; ordinary text 
   // Words split over two lines can't be one cue: it goes, no broken marks.
   assert.deepEqual(Q.keepCues("We **start here** now", "So we start\nhere today"), { text: "So we start\nhere today", dropped: 1 });
   // Going back and forth, a mark moves its ask no further than its own characters.
-  const m = Q.marksMap("**no**, no", "no, no"), back = Q.marksMap("no, no", "**no**, no");
-  assert.deepEqual([m(8), m(10)], [4, 6]);
-  assert.deepEqual([back(4), back(6)], [8, 10]);
+  assert.deepEqual(Q.marksRange("**no**, no", "no, no")(8, 10), { start: 4, end: 6 });
+  assert.deepEqual(Q.marksRange("no, no", "**no**, no")(4, 6), { start: 8, end: 10 });
 });
 
 test("an AI rewrite keeps ** in ordinary text: only an ask that reaches a real bold stretch loses a lone mark", () => {

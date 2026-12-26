@@ -43,5 +43,5 @@ export function createShareButton({ button, stop, iconSlot, label, icons, share,
     set(false);
   }
   render();
-  return { set, fail, get sharing() { return sharing; } };
+  return { set, fail };
 }

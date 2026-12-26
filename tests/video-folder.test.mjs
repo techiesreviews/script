@@ -5,7 +5,7 @@ import { parse, serialize, exportPrompter } from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { parseBroll, matchShots, scriptOrder, exportBroll } from "../public/broll.js";
 import { makeZip } from "../public/zip.js";
-import { videoFolder, writeFolder, folderNote, settleFolder, listState, FOLDER_NAMES, prompterLinkFile, withPrompterLink, fileDay, scriptDay, LINK_NAME } from "../public/video-folder.js";
+import { videoFolder, writeFolder, folderNote, settleFolder, listState, prompterLinkFile, withPrompterLink, fileDay, scriptDay, LINK_NAME } from "../public/video-folder.js";
 import { PROMPTER_MAX_CHARS } from "../public/doc.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -30,7 +30,6 @@ const text = (f) => (typeof f.text === "string" ? f.text : new TextDecoder().dec
 test("video folder: the files carry the video-folder names", () => {
   const r = videoFolder(build({ sketches: { [parseBroll(LIST).shots[0].id]: PNG } }));
   for (const n of ["script.md", "prompter.md", "recording-notes.md", "b-roll.md", "b-roll.json"]) assert.ok(names(r).includes(n), `${n} is there`);
-  assert.deepEqual(FOLDER_NAMES, ["script.md", "prompter.md", "recording-notes.md", "b-roll.md", "b-roll.json"]);
   assert.ok(names(r).some((n) => /^pictures\/.+\.png$/.test(n)), "the picture is in pictures/");
   assert.ok(names(r).includes("save-receipt.md"));
   assert.equal(new Set(names(r)).size, names(r).length, "no name twice");

@@ -478,7 +478,6 @@ export function createTogether(app, { loadRoom = importRoom } = {}) {
     get active() { return !!room && !room.stopped; },
     /** Sharing is on: a running room, or the host's share waiting for its part (the agent may not open another script over it; the person opening one stops it). */
     get sharing() { return (!!room && !room.stopped) || starting?.role === "host"; },
-    get guest() { return isGuest(); },
     get room() { return room; },
     get outbox() { return outbox.items; },
     /** Guest: join the room in the link with a name. */

@@ -62,8 +62,8 @@ export function sketchHtml(value, label = "") {
   return v.replace("<svg ", label ? `<svg role="img" aria-label="${escHtml(label)}" ` : '<svg aria-hidden="true" ');
 }
 export const SKETCH_VIEWBOX = "0 0 260 140";
-export const SKETCH_CLASSES = ["s", "l", "o", "mv"];
-export const KINDS = ["broll", "motion", "screen"];
+const SKETCH_CLASSES = ["s", "l", "o", "mv"];
+const KINDS = ["broll", "motion", "screen"];
 
 /* ---------- Parse the list ---------- */
 const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*(\S*)/;

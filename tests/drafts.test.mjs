@@ -1269,7 +1269,7 @@ for (const [first, one] of Object.entries(WAYS)) {
           if (t.forgotten.some((name) => !name.startsWith("untitled"))) say(`taken off the recent list: ${t.forgotten}`);
           if (missed(t).length) say("a prompter warning");
           if (last && t.banner() && !(second === "Open that version" && t.banner().startsWith("Unsaved changes"))) say(`the line says ${t.banner()}`);
-          if (isHelperHandle(opened) && t.helper.activeVideoId() !== opened.videoId) say(`the Studio's video is ${t.helper.activeVideoId()}`);
+          if (isHelperHandle(opened) && opened.videoId !== winner[1]) say(`the Studio's video is ${opened.videoId}`);
           if (last && !two.claimsLate && says.some((x) => x.startsWith("Couldn't open"))) say(`says ${says}`);
           const kept = JSON.stringify([...w.files.values(), ...w.words(), t.state.doc && t.text()]);
           if (!empty && !one.quick && !two.quick && !kept.includes("Typed here.")) say("the typed words are gone");
