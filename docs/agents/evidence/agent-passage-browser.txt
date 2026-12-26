@@ -1,0 +1,11 @@
+ok 1280px passage: get_script gives the text's revision
+ok 1280px passage: an older revision is refused
+ok 1280px passage: the typed words stay
+ok 1280px passage: read again, only the passage changes
+ok 1280px passage: and the text has a new revision
+ok 1280px passage: refused while a word is being composed
+ok 1280px passage: the word stays on screen
+ok 1280px passage: and is in the script once it is done
+ok 1280px passage: then the agent's change goes in
+ok 1280px passage: a whole new text without a revision still goes in
+RESULT: ok
