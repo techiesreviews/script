@@ -25,7 +25,7 @@ export const PICTURE_SOURCE_MAX = 8_000_000;
  *  not sketches: the same lines setSketch would replace) are left alone. */
 export function bigPictures(markdown, budget = PICTURE_BUDGET, max = PICTURE_SOURCE_MAX) {
   return scan(markdown).fences
-    .filter((f) => f.image && f.image.length > budget && f.image.length <= max && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(f.image))
+    .filter((f) => f.image && f.image.length > budget && f.image.length <= max && IMAGE_RE.test(f.image))
     .map((f) => ({ id: f.id, data: f.image }));
 }
 /** Whether a big picture made lighter takes the new version: only when it is at least 10% smaller. A picture the
@@ -329,6 +329,9 @@ const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // One element per line, so the file stays readable.
 export const sketchLines = (svg) => svg.replace(/></g, ">\n<");
 
+// Where a sketch block starts with the blank line before it.
+const fenceFrom = (lines, f) => (f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start);
+
 /** setSketch(markdown, id, sketch) → the B-roll Markdown with the sketch stored under "## Sketches": a line drawing as
  *  ```svg ID … ```, a picture as ![ID](data:image/…). It takes the place of the shot's earlier sketch of either kind. */
 export function setSketch(markdown, id, sketch) {
@@ -343,7 +346,7 @@ export function setSketch(markdown, id, sketch) {
   if (old.length) {
     // In the first one's place; any other for the same id goes, with the blank line before it.
     for (const f of old.slice(1).reverse()) {
-      const a = f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start;
+      const a = fenceFrom(lines, f);
       lines.splice(a, f.end - a + 1);
     }
     lines.splice(old[0].start, old[0].end - old[0].start + 1, ...block);
@@ -658,7 +661,7 @@ export function removeShot(markdown, id) {
     for (const f of fences) {
       if (f.id !== id) continue;
       // The blank line before the block goes with it, so no double gap is left behind.
-      cuts.push([f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start, f.end]);
+      cuts.push([fenceFrom(lines, f), f.end]);
     }
     for (const [a, z] of cuts.sort((x, y) => y[0] - x[0])) lines.splice(a, z - a + 1);
     return lines;
@@ -674,7 +677,7 @@ export function removeSketch(markdown, id) {
   return lineEdit(markdown, (text) => {
     const lines = text.split("\n");
     for (const f of own.reverse()) {
-      const a = f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start;
+      const a = fenceFrom(lines, f);
       lines.splice(a, f.end - a + 1);
     }
     return lines;

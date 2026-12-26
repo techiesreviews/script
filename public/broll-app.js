@@ -53,12 +53,13 @@ export function createBroll(host) {
     schedulePersist();
   }
 
+  const clearList = () => Object.assign(broll, { link: null, status: "none", err: "", said: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
   // Leaving a script: the old list goes with it.
   function closeBroll() {
     broll.token++;
     endDrag();
     closeShotCard();
-    Object.assign(broll, { link: null, status: "none", err: "", said: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
+    clearList();
     renderBroll();
   }
   async function loadBroll() {
@@ -314,14 +315,18 @@ export function createBroll(host) {
     e.clipboardData?.setData("text/plain", parts.join("\n\n"));
   });
 
+  // Opens a picker in the script's folder; without that start place when the browser refuses it.
+  const pickNear = async (pick) => {
+    try { return await pick(state.handle ? { startIn: state.handle } : {}); }
+    catch (e) { if (e?.name === "TypeError") return pick({}); throw e; }
+  };
   async function linkBroll() {
     if (!state.doc) return;
     if (!canPick) return $("#brollInput").click();
     let handle;
     const pick = (o) => window.showOpenFilePicker({ types: FILE_TYPES, multiple: false, ...o });
     try {
-      try { [handle] = await pick(state.handle ? { startIn: state.handle } : {}); }
-      catch (e) { if (e?.name === "TypeError") [handle] = await pick({}); else throw e; }
+      [handle] = await pickNear(pick);
     } catch (e) { if (e?.name !== "AbortError") $("#brollInput").click(); return; }
     setLink({ handle, name: handle.name });
   }
@@ -376,7 +381,7 @@ export function createBroll(host) {
   }
   // The demo links its list by itself, so unlinking it is remembered.
   const unlinkBroll = () => swapList(state.name === SAMPLE.name ? { none: true } : null, () => {
-    Object.assign(broll, { link: null, status: "none", err: "", said: "", text: "", shots: [], sketches: {}, flags: {}, lit: null, filter: "all", saving: {}, problem: {}, marked: {}, moved: new Set() });
+    clearList();
     dropGoneSuggestions();
     syncFlags();
     renderBroll();
@@ -792,8 +797,7 @@ export function createBroll(host) {
       const pick = (o) => window.showSaveFilePicker({ suggestedName: name, types: FILE_TYPES, ...o });
       let handle = null;
       try {
-        try { handle = await pick(state.handle ? { startIn: state.handle } : {}); }
-        catch (e) { if (e?.name === "TypeError") handle = await pick({}); else throw e; }
+        handle = await pickNear(pick);
       } catch (e) { if (e?.name !== "AbortError") throw e; }
       if (handle) link = { handle, name: handle.name };
     }
@@ -825,8 +829,7 @@ export function createBroll(host) {
     let handle;
     const pick = (o) => window.showSaveFilePicker({ suggestedName: broll.link.name || `${baseName()}-broll.md`, types: FILE_TYPES, ...o });
     try {
-      try { handle = await pick(state.handle ? { startIn: state.handle } : {}); }
-      catch (e) { if (e?.name === "TypeError") handle = await pick({}); else throw e; }
+      handle = await pickNear(pick);
     } catch { return; }
     // This list as it is kept when the write's turn comes, with what other tabs added (the token says it is still this
     // list); nothing is written if another list or script opened since. A list this browser can't read any more is

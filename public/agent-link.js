@@ -6,6 +6,8 @@
 // Each key is "sp1.<id>.<secret>": the id is 16 random bytes and each secret 32, in base64url. The relay object is
 // found by the hash of the id; it stores only the hashes of the two keys, so neither key can be read back from it.
 
+import { random as randomB64url } from "./together/link.js";
+
 // A pairing ends after 60 days without its tab; each use of the tab starts the 60 days again.
 export const PAIR_IDLE_MS = 60 * 24 * 60 * 60 * 1000;
 // The answer to wait_for_asks when nothing was asked: from the tab, or from the Worker when the wait runs out.
@@ -14,10 +16,6 @@ export const NO_ASKS = "No asks yet. Call wait_for_asks again to keep listening.
 const PREFIX = "sp1";
 export const PAIR_KEY_RE = /^sp1\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/;
 
-function randomB64url(bytes) {
-  const b = crypto.getRandomValues(new Uint8Array(bytes));
-  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 export const pairKey = (id, secret) => `${PREFIX}.${id}.${secret}`;
 // A new pairing: its id, the agent's key and the first tab's key.
 export function newPairing() {

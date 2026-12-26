@@ -60,7 +60,7 @@ function fixture({ blocked = false } = {}) {
   const sandbox = {
     indexedDB, Doc, state, browserSaving: true, askedSeq: 0, making: 0, underFreeName,
     recentScripts: async () => [], copies: { names: () => [], rename: async (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
-    LS: "script:", localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
+    LS: "script:", listKey: (name) => "brollList:" + name, localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
     askingToOpen: null, together: null, busyChoice: () => "", isDirty: () => false, scriptProblem: () => "",
     openProblem: (name) => notices.push(name),

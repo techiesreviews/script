@@ -24,6 +24,18 @@ const noindex = (response) => {
   r.headers.set("X-Robots-Tag", "noindex");
   return r;
 };
+// What both WebSocket routes refuse first: no upgrade, or another website. null when neither.
+function refuseSocket(request, url) {
+  if (request.headers.get("Upgrade") !== "websocket") return noindex(Response.json({ error: "Expected a WebSocket" }, { status: 426 }));
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== url.origin) return noindex(Response.json({ error: "Forbidden" }, { status: 403 }));
+  return null;
+}
+// The subprotocols a socket asks for, and `part(prefix)`: the first one with that prefix, without it ("" when none).
+function subprotocols(request) {
+  const protocols = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((p) => p.trim());
+  return { protocols, part: (prefix) => protocols.find((p) => p.startsWith(prefix))?.slice(2) ?? "" };
+}
 
 export default {
   async fetch(request, env) {
@@ -47,13 +59,11 @@ export default {
       return say(401, { error: UNAUTHORIZED });
     }
     if (url.pathname === "/api/relay") {
-      if (request.headers.get("Upgrade") !== "websocket") return noindex(Response.json({ error: "Expected a WebSocket" }, { status: 426 }));
-      const origin = request.headers.get("Origin");
-      if (origin && origin !== url.origin) return noindex(Response.json({ error: "Forbidden" }, { status: 403 }));
+      const refused = refuseSocket(request, url);
+      if (refused) return refused;
       // Both halves of the pairing travel as subprotocols, never in the URL: ["script-editor", "t.<tab key>", "a.<agent key>"].
       // The relay gets only their hashes.
-      const protocols = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((p) => p.trim());
-      const part = (prefix) => protocols.find((p) => p.startsWith(prefix))?.slice(2) ?? "";
+      const { protocols, part } = subprotocols(request);
       const tabKey = part("t."), agentKey = part("a.");
       const tab = parsePairKey(tabKey), agent = parsePairKey(agentKey);
       if (!protocols.includes("script-editor") || !tab || !agent || tab.id !== agent.id) {
@@ -65,13 +75,11 @@ export default {
       });
     }
     if (url.pathname === "/api/room") {
-      if (request.headers.get("Upgrade") !== "websocket") return noindex(Response.json({ error: "Expected a WebSocket" }, { status: 426 }));
-      const origin = request.headers.get("Origin");
-      if (origin && origin !== url.origin) return noindex(Response.json({ error: "Forbidden" }, { status: 403 }));
+      const refused = refuseSocket(request, url);
+      if (refused) return refused;
       // Room id and keys travel as subprotocols, never in the URL: ["script-editor-room", "r.<room>", "k.<key>", "h.<host key>"?].
       // The room gets only the keys' hashes.
-      const protocols = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((p) => p.trim());
-      const part = (prefix) => protocols.find((p) => p.startsWith(prefix))?.slice(2) ?? "";
+      const { protocols, part } = subprotocols(request);
       const room = part("r."), key = part("k."), host = part("h.");
       if (!protocols.includes(ROOM_PROTOCOL) || !ROOM_RE.test(room) || !KEY_RE.test(key) || (host && !KEY_RE.test(host))) {
         return noindex(Response.json({ error: "Unauthorized" }, { status: 401 }));
