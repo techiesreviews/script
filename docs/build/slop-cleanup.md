@@ -31,3 +31,11 @@ Each was broken on purpose in a copy; another test failed on its first run.
 ## Done
 
 Feature list: no change (code cleanup only; the editor's controls, words, look and behaviour stay the same)
+
+### Follow-ups
+
+- Validation gaps (gap): R1-3 still open: half fixed. The test now checks that `b-roll.md` contains each picture name (`tests/suite-video-folder.test.mjs:130`). It still does not check that each picture path is listed in `out.written`, though the loop above it checks that for every other file.
+- Validation gaps (gap): R1-2 still open: this round did not add a test or recorded check. The unit test at `tests/broll-app.test.mjs:34` still only checks that the two files in this tree agree. Nothing backs the doc's claim (`docs/build/slop-cleanup.md:13`) that tabs on the live version still have everything the new B-roll part uses.
+- Validation gaps (gap): R1-2 (carried over): add a test that reads the list of host names the live page hands to `createBroll` and checks it covers every name the new `public/broll-app.js` reads from its host. The list would be a small fixture taken from the released `app.js`. The test should also check that every named import from a shared module (`press.js`, `agent-link.js` and the rest) exists in the released copy of that module. That fixture should be refreshed whenever `SEAM` changes. Without it, "nobody has to reload" rests only on the author's say-so.
+- Validation gaps (gap): R1-3 (carried over): inside the picture loop at `tests/suite-video-folder.test.mjs:128-131`, add `assert.ok(out.written.includes(`05 Script and notes/${name}`), `expected written[] to include ${name}`)`. That gives pictures the same check as the other files at lines 122-123.
+
