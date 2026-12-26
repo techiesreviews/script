@@ -368,6 +368,8 @@ test("open_script and set_script: arguments", () => {
   assert.equal(TOOLS.find((t) => t.name === "list_scripts").annotations.readOnlyHint, true);
   assert.match(INSTRUCTIONS, /Only when the person asks you for a whole script/);
   for (const name of ["list_scripts", "open_script", "set_script"]) assert.match(INSTRUCTIONS, new RegExp(name));
+  assert.match(set.description, /change to one passage: then keep every other line word for word/);
+  assert.match(INSTRUCTIONS, /to change one passage, make the change in the editor.*Do not ask them to paste it\./);
 });
 
 test("open_script, set_script and list_scripts go to the tab with their arguments", async () => {
