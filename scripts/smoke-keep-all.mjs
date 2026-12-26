@@ -25,7 +25,7 @@ const { cdp, send } = await connectChrome(PORT);
 // "Leave this page?" after the script changed: yes, or the reload would wait for it for ever.
 cdp.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
-  if (m.method === "Page.javascriptDialogOpening") send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
+  if (m.method === "Page.javascriptDialogOpening") send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {}); // safe to drop: a page that closed needs no answer
 });
 async function openPage(width, height, sameAs = null) {
   const { browserContextId } = sameAs ? { browserContextId: sameAs.contextId } : await send("Target.createBrowserContext"); // its own storage: a fresh person
