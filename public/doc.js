@@ -24,7 +24,7 @@ export const OPEN_STATUSES = ["waiting", "taken", "answered"];
 export const WORDS_PER_MINUTE = 160;
 export const MESSAGE_MAX = 200;
 // Limits for answers from an agent (shared with the Worker's tool schemas).
-export const LIMITS = { askId: 40, shotId: 20, imageId: 40, text: 4000, message: MESSAGE_MAX, marks: 20, quote: 500, why: 160, rewrite: 1000, instruction: 500, voiceGuide: 20 * 1024, links: LINK_LIMITS.links, url: LINK_LIMITS.url };
+export const LIMITS = { askId: 40, revision: 40, shotId: 20, imageId: 40, text: 4000, message: MESSAGE_MAX, marks: 20, quote: 500, why: 160, rewrite: 1000, instruction: 500, voiceGuide: 20 * 1024, links: LINK_LIMITS.links, url: LINK_LIMITS.url };
 export const ANSWER_KINDS = ["replace", "add", "note", "marks", "links"];
 
 /* ---------- Ids ---------- */
@@ -133,6 +133,21 @@ export function serialize(doc) {
   for (const b of doc.blocks) out += b.sep + b.text;
   return out + doc.tail;
 }
+
+// A short name for exactly this text. get_script gives it and set_script takes it back, so the agent's whole text
+// never lands over words typed after it read the script. Not for security: saving.js has the SHA-256 one.
+export function revisionOf(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (b >>> 0).toString(16).padStart(8, "0") + (a >>> 0).toString(16).padStart(8, "0");
+}
+export const REVISION_MOVED = "The script changed after you read it, so nothing was replaced. Call get_script again, make your change in that text, and send it with its revision.";
 
 export function cloneDoc(doc) {
   return { blocks: doc.blocks.map((b) => ({ ...b })), tail: doc.tail, eol: doc.eol };

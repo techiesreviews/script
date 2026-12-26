@@ -362,6 +362,9 @@ test("open_script and set_script: arguments", () => {
     [{ markdown: "# A", name: "a.md" }, /Unknown argument: name/],
   ]) assert.match(checkArgs("set_script", args), re);
   assert.equal(checkArgs("set_script", { markdown: "# A\n\nHello." }), "");
+  assert.equal(checkArgs("set_script", { markdown: "# A", revision: "0123456789abcdef" }), "");
+  for (const revision of [7, "", "x".repeat(200)]) assert.match(checkArgs("set_script", { markdown: "# A", revision }), /revision/);
+  assert.doesNotMatch(INSTRUCTIONS, /Only when the person asks you for a whole script[^.]*set_script/);
   const set = TOOLS.find((t) => t.name === "set_script");
   assert.deepEqual(set.inputSchema.required, ["markdown"]);
   assert.equal(set.annotations.destructiveHint, true);
