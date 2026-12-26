@@ -873,7 +873,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 @media (pointer: coarse) { .slash-menu__item { min-block-size: 2.75rem; } }
 @media (hover: hover) and (pointer: fine) { .slash-menu__item[aria-selected="false"]:hover { background: var(--hover); } }
 @media (prefers-reduced-motion: no-preference) { .slash-menu:not([hidden]) { animation: lift-in 120ms var(--ease-out); } }
-/* "Type / for parts" on a brand-new script's empty first line (Lex to decide: remove this rule and its attribute to drop it). */
+/* "Type / for parts" on a brand-new script's empty first line (Lex kept it, 2026-10-28). */
 .block[data-placeholder]:empty::before { content: attr(data-placeholder); position: absolute; color: var(--faint); pointer-events: none; }
 
 /* ---------- Working together (step D): people in the top bar, Share to edit, joining with a name ---------- */

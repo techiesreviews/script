@@ -643,10 +643,10 @@ export function unmoveAsks(asks, moves) {
   return { back, redo };
 }
 
-// Check an agent's answer_ask arguments against the ask and the script.
-// Returns { answer } ready for receiveAnswer, or { error } with a short reason for the agent.
 // Which asks a "links" answer fits: "Find links" (a selection or the whole script) and a free ask on a selection.
 const linksFit = (ask) => ask.action === "links" ? ask.scope === "selection" || ask.scope === "script" : ask.scope === "selection" && ask.action === "ask";
+// Check an agent's answer_ask arguments against the ask and the script.
+// Returns { answer } ready for receiveAnswer, or { error } with a short reason for the agent.
 export function checkAnswer(ask, args, doc) {
   if (!ask) return { error: "Unknown ask. Call list_asks or wait_for_asks for current ask ids." };
   if (ask.scope === "broll") return { error: ask.action === "plan" ? "This is a \"Plan B-roll\" ask. Answer it with answer_broll." : "This ask is for B-roll sketches. Answer it with sketch_shot, one call per shot." };
