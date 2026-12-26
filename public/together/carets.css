@@ -31,8 +31,8 @@
 /* The focus ring sits on the flag; the zero-width caret keeps a transparent one for forced-colours mode. */
 .rc:focus-visible { outline: 2px solid transparent; }
 .rc:focus-visible .rc__flag { outline: 2px solid var(--c); outline-offset: 2px; }
-.rc:focus-visible .rc__flag, .rc:focus-within .rc__flag { clip-path: inset(0 0 0 0 round 0.575rem); }
-.rc:focus-visible :is(.rc__name, .rc__undo), .rc:focus-within :is(.rc__name, .rc__undo) { opacity: 1; translate: 0 0; filter: blur(0); }
+.rc:focus-within .rc__flag { clip-path: inset(0 0 0 0 round 0.575rem); }
+.rc:focus-within :is(.rc__name, .rc__undo) { opacity: 1; translate: 0 0; filter: blur(0); }
 @media (hover: hover) and (pointer: fine) {
   .rc:hover .rc__flag { clip-path: inset(0 0 0 0 round 0.575rem); }
   .rc:hover :is(.rc__name, .rc__undo) { opacity: 1; translate: 0 0; filter: blur(0); }
@@ -43,5 +43,5 @@
   :is(.rc__name, .rc__undo) { transition: opacity 200ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), translate 240ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), filter 240ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.rc__name, .rc__undo), :is(.rc__name, .rc__undo):dir(rtl) { translate: 0 0; filter: none; transition: none; }
+  :is(.rc__name, .rc__undo), :is(.rc__name, .rc__undo):dir(rtl) { translate: 0 0; filter: none; }
 }
