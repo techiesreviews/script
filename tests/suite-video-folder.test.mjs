@@ -226,10 +226,10 @@ test("studio helper: loads script on helperready, avoids clobbering active typin
     getState: () => curState,
     isDirty: () => dirty,
     isActivelyTyping: () => typing,
-    loadScript: (text, opts) => {
-      loaded.push({ text, ...opts });
-      curState = { doc: parse(text), handle: opts.handle, guest: false, hasRoomLink: false };
-    },
+    ...opener((handle, text) => {
+      loaded.push({ text, handle });
+      curState = { doc: parse(text), handle, guest: false, hasRoomLink: false };
+    }),
     showSwitchBanner: (video, proceed) => banners.push({ video, proceed }),
     exportPrompter: (doc) => exportPrompter(doc),
   });
@@ -283,6 +283,21 @@ test("studio helper: loads script on helperready, avoids clobbering active typin
   assert.equal(r4.reason, "editor-busy");
 });
 
+// The app's side of opening: it reads the video's script and opens it when nothing was asked for since. The real one
+// (openHandle) runs in drafts.test.mjs.
+function opener(open) {
+  let asked = 0;
+  return {
+    takeNumber: () => ++asked,
+    async loadScript(handle, { mine, starter }) {
+      const file = await handle.getFile().catch(() => null); // safe to drop: a video that can't be read opens nothing, as below
+      if (!file || mine !== asked || (file.missing && starter == null)) return false;
+      handle.absent = file.missing;
+      open(handle, file.missing ? starter : await file.text());
+      return true;
+    },
+  };
+}
 // A Studio Helper folder in memory; `kept` stands in for the browser's local storage, so a second helper is a reload.
 function helperFolder(files = {}) {
   const roles = new Map(Object.entries(files)), kept = new Map(), loaded = [];
@@ -295,11 +310,11 @@ function helperFolder(files = {}) {
     client,
     getState: () => ({ doc: open && {}, handle: open, guest: false, hasRoomLink: false }),
     isDirty: () => false,
-    loadScript: (text, { handle }) => { open = handle; loaded.push(handle.videoId); },
+    ...opener((handle) => { open = handle; loaded.push(handle.videoId); }),
     exportPrompter: (doc) => doc.cues,
     written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) },
   });
-  return { roles, client, loaded, tab, open: (handle) => { open = handle; } };
+  return { roles, client, loaded, tab, written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) }, open: (handle) => { open = handle; } };
 }
 
 test("studio helper: a b-roll.md or prompter.md someone else wrote survives every script save", async () => {
@@ -424,7 +439,7 @@ test("studio helper: a pick that waits in the switch banner also stops an older 
   const loaded = [];
   const helper = createStudioHelper({
     client: f.client, getState: () => ({ doc: null, handle: null }), isDirty: () => false,
-    isActivelyTyping: () => typing, loadScript: (text) => loaded.push(text),
+    isActivelyTyping: () => typing, ...opener((handle, text) => loaded.push(text)),
   });
   f.client.readRole = async (id, role) => { if (id === "a") await new Promise((r) => { answerA = r; }); return read(id, role); };
   const a = helper.onVideoSelect({ id: "a" });
@@ -446,6 +461,50 @@ test("studio helper: picking the open video again stops an older pick still on i
   answerB();
   assert.equal((await b).action, "skip");
   assert.deepEqual(f.loaded, ["a"]);
+});
+
+// The helper answers nothing for the prompter file while `down`; `lose`: a write lands, but its answer does not come back.
+function prompterFolder(files) {
+  const f = helperFolder(files), { readRole, writeRole } = f.client, said = [], f2 = Object.assign(f, { down: false, lose: false, said });
+  f.client.readRole = async (id, role) => { if (role === "prompter" && f2.down) throw new Error("HTTP 500"); return readRole(id, role); };
+  f.client.writeRole = async (id, role, text) => { await writeRole(id, role, text); if (role === "prompter" && f2.lose) throw new Error("Failed to fetch"); };
+  f.helper = createStudioHelper({ client: f.client, getState: () => ({}), isDirty: () => false, loadScript() {}, exportPrompter: (doc) => doc.cues, written: f.written, onPrompter: (_, ok) => said.push(ok) });
+  return f2;
+}
+test("studio helper: a prompter file that could not be read on opening is still known as the editor's own later (TOOLS-657)", async () => {
+  for (const hand of [false, true]) {
+    const f = prompterFolder({ "v:prompter": hand ? "Cues by hand" : "Cues V" }), handle = f.helper.makeHandle("v");
+    f.down = true;
+    await f.helper.recognise(handle, { doc: { cues: "Cues V" } });
+    await f.helper.writeHandle(handle, "Script W", { doc: { cues: "Cues W" } });
+    f.down = false;
+    await f.helper.writeHandle(handle, "Script X", { doc: { cues: "Cues X" } });
+    assert.deepEqual([f.roles.get("v:prompter"), f.said], [hand ? "Cues by hand" : "Cues X", [false, true]]);
+  }
+});
+
+test("studio helper: a prompter file written while the answer got lost is still the editor's own (TOOLS-657)", async () => {
+  const f = prompterFolder({}), handle = f.helper.makeHandle("v");
+  await f.helper.writeHandle(handle, "Script V", { doc: { cues: "Cues V" } });
+  f.lose = true;
+  await f.helper.writeHandle(handle, "Script W", { doc: { cues: "Cues W" } });
+  f.lose = false;
+  await f.helper.writeHandle(handle, "Script X", { doc: { cues: "Cues X" } });
+  assert.deepEqual([f.roles.get("v:prompter"), f.said], ["Cues X", [true, false, true]]);
+});
+
+test("studio helper: a prompter file written while the answer got lost is still the editor's own after a reload (TOOLS-657)", async () => {
+  const f = prompterFolder({ "v:prompter": "Cues V" }), handle = f.helper.makeHandle("v");
+  await f.helper.recognise(handle, { doc: { cues: "Cues V" } });
+  f.lose = true;
+  await f.helper.writeHandle(handle, "Script W", { doc: { cues: "Cues W" } });
+  f.lose = false;
+  const again = f.tab(); // the reload
+  await again.writeHandle(handle, "Script X", { doc: { cues: "Cues X" } });
+  assert.equal(f.roles.get("v:prompter"), "Cues X");
+  f.roles.set("v:prompter", "Cues W"); // put back by hand: no longer this editor's own
+  await again.writeHandle(handle, "Script Y", { doc: { cues: "Cues Y" } });
+  assert.equal(f.roles.get("v:prompter"), "Cues W");
 });
 
 test("studio helper: its own files from before it kept a record are recognised on opening, hand-changed ones are not", async () => {
@@ -554,10 +613,10 @@ test("studio helper fallback: offline helper probe fails silently and read error
     client: offlineClient,
     getState: () => ({ doc: null, handle: null, guest: false, hasRoomLink: false }),
     isDirty: () => false,
-    loadScript: () => { throw new Error("should not load when offline"); },
+    ...opener(() => { throw new Error("should not load when offline"); }),
   });
   const res = await helper.onHelperReady({ videos: [{ id: "vid-1" }], activeId: "vid-1" });
-  assert.equal(res.action, "error");
+  assert.equal(res.action, "skip");
 });
 
 test("index.html enables optional Studio Helper on techies-suite element", () => {
@@ -635,8 +694,8 @@ test("studio helper: a new script never lands on one that appeared after the loo
   const files = Object.assign(new Map(), { start: {} });
   const client = versionedClient(files);
   let handle;
-  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, loadScript(text, opts) { handle = opts.handle; } });
-  assert.equal((await helper.loadVideo("v", null, { createIfMissing: true })).action, "created");
+  const helper = createStudioHelper({ client, getState: () => ({}), isDirty: () => false, ...opener((opened) => { handle = opened; }) });
+  assert.equal((await helper.onVideoSelect({ id: "v" })).action, "created");
   client.put("v:script", "theirs");
   await assert.rejects(helper.writeHandle(handle, "mine"), { status: 409 });
   assert.equal(files.get("v:script").text, "theirs");

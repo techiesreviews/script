@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as Doc from "../public/doc.js";
+import * as Aside from "../public/aside.js";
 import * as Changes from "../public/changes.js";
-import { createSaving } from "../public/saving.js";
-import { createStudioHelper, isHelperHandle, helperKeyOf } from "../public/studio-helper.js";
+import { createSaving, sameWords, underFreeName } from "../public/saving.js";
+import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf, writtenStore } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 // A function or one-line const as app.js has it; "" when app.js has none of that name.
@@ -18,9 +19,9 @@ function source(name) {
   return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
 }
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
-  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "openHandle", "openOne", "newScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
-  "wordsKept", "addToQuestion", "quietLine", "openProblem",
-  "showBanner", "hideBanner", "clearBanner", "askConflict", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
+  "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
+  "isOpening", "wordsKept", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
+  "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 
@@ -55,8 +56,9 @@ function makeTab(w) {
   const page = new Map();
   const $ = (sel) => page.get(sel) ?? page.set(sel, element()).get(sel);
   const nothing = () => {};
+  const kept = { getItem: (k) => w.local.get(k) ?? null, setItem(k, v) { if (w.full) throw new Error("full"); w.local.set(k, v); } }; // the browser's local storage: it outlives the tab
   const box = {
-    state, Doc, Changes, isHelperHandle, helperKeyOf, console,
+    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console,
     Date: class extends Date { static now() { return w.now; } }, clearTimeout: nothing, setTimeout: nothing, draftTimer: 0, opens: 0,
     scriptKeys: { forFile: async () => {}, keyOf: (h, name) => (h?.id ? `file:${h.id}` : name) },
     saveText: () => Doc.serialize(state.doc), brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
@@ -65,10 +67,10 @@ function makeTab(w) {
     passedHere: new Set(), seenMarks: new Set(), lastCaret: null, lookFor: null, menuSlash: null, changeBase: null,
     isOpen: (a) => Doc.OPEN_STATUSES.includes(a.status), isBrollAnswer: () => false, byId: (x) => Doc.blockById(state.doc, x),
     settleVoice: nothing, markBase: nothing, reanchorAll: nothing, checkpoint: nothing, changed: () => box.persistDraft(), getCaret: () => null,
-    openQueue: Promise.resolve(), deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name),
-    keptFor: async () => null, isInBrowser: async (h) => !h.id, takePlace: async () => null, remember: async () => {},
-    openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, scriptProblem: () => "", openedNow: () => box.opens, selectTitle: nothing, renderSaveState: nothing,
-    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), brollKey: String, listKey: String, store,
+    askedSeq: 0, numbers: 0, making: 0, LS: "", writtenStore, localStorage: kept, slash: {}, brollStatus: () => "none", deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && (a.helper || b.helper ? sameHelperHandle(a, b) : a.id === b.id && a.name === b.name)),
+    keptFor: async () => null, isInBrowser: async (h) => !h.id, placeFor: async () => null, remember: async () => {},
+    openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, askingSeq: 0, scriptProblem: () => "", selectTitle: nothing, renderSaveState: nothing,
+    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], brollKey: String, listKey: String, store,
     idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
       "loadBroll", "recogniseHelperFiles", "offerAsks", "brollIfAsks", "adoptKept", "dropKept"].map((n) => [n, nothing])),
@@ -77,22 +79,24 @@ function makeTab(w) {
   vm.runInContext(FROM_APP, box);
   const helper = createStudioHelper({
     client: {
-      async readRole(video, role) { if (w.unread) throw new Error("the helper does not answer"); const k = `${video}:${role}`; return w.files.has(k) ? { text: w.files.get(k), version: w.files.get(k) } : null; },
+      async readRole(video, role) { await w.reading?.(video, role); if (w.unread) throw new Error("the helper does not answer"); const k = `${video}:${role}`; return w.files.has(k) ? { text: w.files.get(k), version: w.files.get(k) } : null; },
       async writeRole(video, role, text, { base } = {}) {
         const k = `${video}:${role}`;
-        if (w.off) throw new Error("the helper is off");
+        if (w.off || w.locked === role) throw new Error("the helper is off");
         if (base && base !== (w.files.get(k) ?? "none")) throw Object.assign(new Error("changed"), { status: 409 });
         w.files.set(k, text);
         return { version: text };
       },
     },
-    getState: () => state, isDirty: () => box.isDirty(), isActivelyTyping: () => box.typing, mayLeave: (title) => box.wordsKept(title),
+    getState: () => state, isDirty: () => box.isDirty(), isActivelyTyping: () => box.typing, takeNumber: () => box.takeNumber(),
     showSwitchBanner: (video, proceed) => box.showBanner("Unsaved edits", [["Open it", () => { box.hideBanner(); proceed(); }], ["Stay here", box.hideBanner]]),
-     loadScript: (text, o) => box.loadText(text, o), exportPrompter: () => "",
+    loadScript: vm.runInContext(/^  loadScript: (.*),$/m.exec(APP)[1], box), exportPrompter: Doc.exportPrompter, written: writtenStore(() => kept, "helperWrote:"),
+    onPrompter: (handle, ok) => box.prompterSaved(handle, ok),
   });
+  box.studioHelper = helper;
   const saving = box.saving = createSaving({
     script: state,
-    editor: { ready: () => !!state.doc, doc: () => state.doc, text: () => box.saveText(), draft: () => box.draftNow(), dirty: () => box.isDirty(), paused: () => false },
+    editor: { ready: () => !!state.doc, doc: () => state.doc, text: () => box.saveText(), extras: () => (isHelperHandle(state.handle) ? box.helperSaveExtras() : undefined), draft: () => box.draftNow(), dirty: () => box.isDirty(), paused: () => false },
     files: {
       write: async (h, text, extras) => {
         if (w.slow) { const wait = w.slow; w.slow = null; await wait; }
@@ -106,7 +110,7 @@ function makeTab(w) {
     browser: null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
     keys: { of: (h, name) => (isHelperHandle(h) ? helperKeyOf(h) : box.scriptKeys.keyOf(h, name)), adopt: (h) => `file:${h.id}` },
     clock: { now: () => w.now, later: () => 0, cancel: nothing },
-    on: { status: nothing, conflict: (at) => box.askConflict(at), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: nothing, placed: nothing },
+    on: { status: nothing, conflict: (at) => box.askConflict(at), gone: () => box.askGone(), leftGone: (h) => box.leftGone(h), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: nothing, placed: nothing },
   });
   return {
     id, state, box, helper, saving,
@@ -714,6 +718,7 @@ test("a script the person opens while an agent's new one is made is not told tha
   box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: one.script(name), modified: 1 }; };
   const opening = box.openScript({ markdown: "# Agent\n" });
   await settle();
+  box.takeNumber(); // the person opens the demo
   box.loadText("# Demo\n", { name: "demo.md" });
   Object.assign(w, { full: true, off: true });
   one.type("# Demo\n\nTyped here.\n");
@@ -899,4 +904,587 @@ test("Save mine never writes over words that could not be read: it asks again on
   await one.click("Save mine");
   assert.equal(w.files.get("new:script"), "# new\n\nMine.\n");
   assert.equal(one.state.conflict, false);
+});
+
+test("app: a script whose file is gone offers a copy, and stays open while its words have no file (TOOLS-656)", async () => {
+  const w = browser({ "a.md": "# A\n", "b.md": "# B\n" }), t = w.tab();
+  const missing = { name: "a.md", async getFile() { if (!w.files.has("a.md")) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return { lastModified: 1, text: async () => w.files.get("a.md") }; } };
+  await t.open(missing);
+  w.files.delete("a.md");
+  t.type("# A\n\nTyped after the delete.\n");
+  await t.save();
+  assert.equal(t.banner(), "a.md is gone: it was renamed or deleted elsewhere");
+  assert.deepEqual(t.choices(), ["Save a copy"]);
+  await t.open(t.script("b.md"));
+  assert.equal(t.text(), "# A\n\nTyped after the delete.\n", "nothing else opens over words that have no file");
+  assert.equal(t.banner(), "a.md is gone: it was renamed or deleted elsewhere · Couldn't open b.md: save a copy of a.md first");
+  t.box.quietLine("Another line", ["Do it", () => {}]);
+  assert.deepEqual(t.choices(), ["Save a copy", "Do it"], "another line leaves the offer standing");
+  assert.equal(w.files.has("a.md"), false, "never made again by itself");
+  t.type("# A\n");
+  await t.open(t.script("b.md"));
+  assert.equal(t.text(), "# B\n", "with nothing unsaved it can be left");
+  assert.equal(t.state.gone, false);
+});
+
+// A tab as the app has it when the person leaves a script while the agent still works in it: kept aside, for real.
+function tabWithAsides(w) {
+  const t = w.tab(), held = [], source2 = ["leaveScript", "keptFor", "dropKept", "holdOpen", "leftGone", "saveKept"].map(source).join("\n");
+  Object.assign(t.box, {
+    Aside, sameWords, asides: [], places: [], RECENT_MAX: 9, ui: { view: "script" }, scrollY: 0, commandNow: () => null, brollShots: () => [], renderKept() {}, arrived: new Map(),
+    copies: { open: async (names) => { held.push([names].flat().filter(Boolean)); } }, isInBrowser: async () => true, adoptKept(k) { t.state.asks = k.asks; },
+  });
+  vm.runInContext(source2, t.box);
+  return Object.assign(t, { held });
+}
+test("app: a browser script left while its agent works stays held, and when its file is gone its words are offered from memory (TOOLS-656)", async () => {
+  const w = browser({ "a.md": "# A\n\nSome words.\n", "b.md": "# B\n" }), t = tabWithAsides(w);
+  const a = t.script("a.md"), read = a.getFile;
+  a.getFile = async function () { if (!w.files.has("a.md")) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return read.call(this); };
+  await t.open(a);
+  const block = t.state.doc.blocks.find((x) => x.type === "para");
+  t.state.asks.push({ id: "q", scope: "selection", action: "shorter", status: "waiting", blockId: block.id, start: 0, end: 4, quote: "Some" });
+  await t.open(t.script("b.md"));
+  assert.deepEqual([t.state.name, t.held.at(-1).sort()], ["b.md", ["a.md", "b.md"]], "the script kept aside is held for the other tabs");
+  // Its file goes all the same (a browser without Web Locks); then the agent's answer comes.
+  w.files.delete("a.md");
+  const kept = t.box.asides[0];
+  kept.doc = Doc.parse("# A\n\nThe agent's words.\n");
+  t.box.saveKept(kept);
+  await settle();
+  assert.deepEqual([t.banner(), t.choices(), w.files.has("a.md")], ["a.md is gone: it was renamed or deleted elsewhere", ["Open it"], false]);
+  await t.click("Open it");
+  assert.equal(t.text(), "# A\n\nThe agent's words.\n");
+  assert.deepEqual([t.state.gone, t.banner(), t.choices(), t.box.asides.length], [true, "a.md is gone: it was renamed or deleted elsewhere", ["Save a copy"], 0]);
+});
+
+/* ---------- TOOLS-657: the right script opens, and the prompter file stays current ---------- */
+
+// The person asks the agent something in the video that is open, about the words "Some words", and the agent takes it.
+function askTaken(t, id = "q") {
+  const block = t.state.doc.blocks.find((b) => b.type === "para");
+  t.state.asks.push({ id, scope: "selection", action: "shorter", status: "taken", takenAt: new Date(1000).toISOString(), blockId: block.id, start: 0, end: 10, quote: "Some words" });
+}
+// The same tab with the app's own answer to an ask in a script kept aside, and the line its live region says.
+function tabWithAgent(w) {
+  const t = tabWithAsides(w);
+  Object.assign(t.box, { UNDO_LIMIT: 300, agentBy: () => ({ id: "agent:claude", name: "Claude" }), isInBrowser: async (h) => !h.id && !isHelperHandle(h) });
+  vm.runInContext(source("answerKept"), t.box);
+  t.answer = async (id, text) => { const s = t.box.asides.find((x) => x.asks.some((a) => a.id === id)); const said = t.box.answerKept(s, s.asks.find((a) => a.id === id), { kind: "replace", text }); await settle(); return said; };
+  return t;
+}
+// The videos whose prompter file is marked as not written, as the app sees it.
+const missed = (t) => ["v", "x", "b", "c"].filter((v) => { const m = t.box.prompterMissed, key = `helper:${v}:script`; return m.get ? m.get(key) : m.has(key); });
+const VIDEOS = { "v:script": "# V\n\nSome words here.\n", "x:script": "# X\n\nOther.\n" };
+
+test("a video picked again in the Studio picker opens the one copy that was kept aside, with its asks (SCRIPT-EDITOR-8)", async () => {
+  const w = browser(VIDEOS), t = tabWithAgent(w);
+  await t.video("v");
+  askTaken(t);
+  await t.video("x");
+  assert.equal(t.box.asides.length, 1, "kept aside while the agent works");
+  await t.video("v");
+  assert.deepEqual([t.state.handle.videoId, t.box.asides.length], ["v", 0], "no old copy stays behind");
+  assert.equal(t.state.asks.map((a) => a.id).join(), "q", "the open script has the ask, once");
+  await t.video("x");
+  assert.equal(t.box.asides.length, 1);
+  await t.answer("q", "Few words");
+  await t.video("v");
+  assert.equal(t.text(), "# V\n\nFew words here.\n");
+  assert.deepEqual([t.box.asides.length, t.banner(), t.state.undo.length], [0, "", 1], "the answer is there with its Undo, and nothing is asked");
+});
+
+test("a video picked again whose script changed elsewhere opens from its file, and offers the agent's words from the kept copy", async () => {
+  const w = browser(VIDEOS), t = tabWithAgent(w);
+  await t.video("v");
+  askTaken(t);
+  await t.video("x");
+  w.files.set("v:script", "# V\n\nSome words of theirs.\n");
+  await t.answer("q", "Few words");
+  await t.video("v");
+  assert.equal(t.text(), "# V\n\nSome words of theirs.\n");
+  assert.equal(t.box.asides.length, 0);
+  assert.match(t.banner(), /^Unsaved changes from/);
+  await t.click("Restore");
+  assert.equal(t.text(), "# V\n\nFew words here.\n");
+});
+
+test("a new Studio script left before its first save opens again as it was, and its first save makes the file", async () => {
+  const w = browser({ "x:script": "# X\n" }), t = tabWithAgent(w);
+  await t.video("new");
+  t.state.asks.push({ id: "q", scope: "selection", action: "shorter", status: "taken", blockId: t.state.doc.blocks[0].id, start: 0, end: 3, quote: "new" });
+  await t.video("x");
+  assert.equal(t.box.asides.length, 1);
+  await t.video("new");
+  assert.deepEqual([t.text(), t.box.asides.length, t.state.asks.length], ["# new\n\n", 0, 1]);
+  t.type("# new\n\nMine.\n");
+  await t.save();
+  assert.deepEqual([w.files.get("new:script"), t.banner()], ["# new\n\nMine.\n", ""]);
+});
+
+test("of two quick Studio picks only the last one opens, also when the first waits for its kept copy", async () => {
+  const w = browser({ ...VIDEOS, "z:script": "# Z\n" }), t = tabWithAgent(w);
+  await t.video("v");
+  askTaken(t);
+  await t.video("x");
+  let go;
+  t.box.asides[0].writes = new Promise((r) => { go = r; });
+  t.video("v"); // waits for the kept copy's own write
+  await settle();
+  assert.equal(t.state.handle.videoId, "x");
+  await t.helper.onVideoSelect({ id: "x" }); // back to the open one: the newest pick
+  go();
+  await settle();
+  assert.equal(t.state.handle.videoId, "x");
+  assert.deepEqual([t.box.asides.length, t.box.asides[0].opening], [1, undefined], "the kept copy still takes its answer");
+});
+
+test("an agent's answer in a video the person left goes into its prompter file too (missed item)", async () => {
+  const w = browser(VIDEOS), t = tabWithAgent(w);
+  await t.video("v");
+  t.type("# V\n\nSome words here!\n");
+  await t.save();
+  assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))));
+  askTaken(t);
+  await t.video("x");
+  await t.answer("q", "Few words");
+  assert.equal(w.files.get("v:script"), "# V\n\nFew words here!\n");
+  assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))), "the prompter reads the same words");
+  assert.equal(w.files.has("x:prompter"), false);
+});
+
+test("a prompter file changed by hand stays as it is, and the person is told nothing", async () => {
+  const w = browser({ ...VIDEOS, "v:prompter": "Cues by hand" }), t = tabWithAgent(w);
+  await t.video("v");
+  askTaken(t);
+  await t.video("x");
+  await t.answer("q", "Few words");
+  assert.deepEqual([w.files.get("v:prompter"), t.banner(), missed(t).length], ["Cues by hand", "", 0]);
+});
+
+test("a prompter file that can't be written shows, for the open script and for one the person left, until a save writes it", async () => {
+  const w = browser(VIDEOS), t = tabWithAgent(w);
+  await t.video("v");
+  t.type("# V\n\nSome words here!\n");
+  await t.save();
+  askTaken(t);
+  await t.video("x");
+  w.locked = "prompter";
+  await t.answer("q", "Few words");
+  assert.equal(w.files.get("v:script"), "# V\n\nFew words here!\n", "the script itself is saved");
+  assert.equal(t.banner(), "Not saved: the prompter file of v");
+  await t.click("Open it");
+  assert.equal(t.state.handle.videoId, "v");
+  assert.equal(missed(t).includes("v"), true, "the save state says Not saved");
+  w.locked = "";
+  await t.saving.save();
+  await settle();
+  assert.equal(w.files.get("v:prompter"), Doc.exportPrompter(Doc.parse(w.files.get("v:script"))));
+  assert.equal(missed(t).length, 0);
+});
+
+// The demo's words arrive when the test lets them.
+function slowDemo(t) {
+  let arrive;
+  Object.assign(t.box, { SAMPLE: { url: "/demo", name: "demo.md" }, fetch: () => new Promise((r) => { arrive = (ok = true) => r({ ok, statusText: "gone", text: async () => "# Demo\n" }); }) });
+  return (ok) => { arrive(ok); return settle(); };
+}
+test("a demo that arrives late leaves the script the person opened meanwhile alone (SCRIPT-EDITOR-11)", async () => {
+  for (const ok of [true, false]) {
+    const w = browser({ f: "# F\n" }), t = w.tab(), arrive = slowDemo(t);
+    t.box.openSample();
+    await t.open(t.file("f"));
+    await arrive(ok);
+    assert.deepEqual([t.text(), t.banner()], ["# F\n", ""], ok ? "it stays open" : "and hears nothing of a demo that failed");
+  }
+});
+
+test("a video the Studio opens by itself does not cancel the demo the person clicked", async () => {
+  const w = browser(VIDEOS), t = w.tab(), arrive = slowDemo(t);
+  t.box.openSample();
+  await t.helper.onHelperReady({ activeId: "v", videos: [{ id: "v" }] });
+  await settle();
+  await arrive();
+  assert.deepEqual([t.text(), t.banner()], ["# Demo\n", ""]);
+});
+
+test("a demo asked for after a slow file still opens, and one asked for before it does not", async () => {
+  for (const demoLast of [true, false]) {
+    const w = browser({ f: "# F\n" }), t = w.tab(), arrive = slowDemo(t), file = t.file("f"), read = file.getFile;
+    let go;
+    file.getFile = async () => { await new Promise((r) => { go = r; }); return read(); };
+    const steps = [() => { t.box.openHandle(file); }, () => { t.box.openSample(); }];
+    for (const step of demoLast ? steps : steps.reverse()) { step(); await settle(); }
+    go();
+    await settle();
+    await arrive();
+    assert.equal(t.text(), demoLast ? "# Demo\n" : "# F\n");
+  }
+});
+
+test("a double click on New script makes one script, with its file (SCRIPT-EDITOR-13)", async () => {
+  const w = browser(), t = w.tab(), tries = [];
+  t.box.browserSaving = true;
+  t.box.createBrowserScript = async (name, text) => {
+    tries.push(name);
+    await settle();
+    if (w.files.has(name)) throw Object.assign(new Error("taken"), { taken: true });
+    w.files.set(name, text);
+    return { handle: t.script(name), modified: 1 };
+  };
+  t.box.newScript();
+  await t.box.newScript();
+  await settle();
+  await settle();
+  assert.deepEqual([tries, t.state.handle?.name], [["untitled-script.md"], "untitled-script.md"]);
+  // Later clicks work again, also after one that failed.
+  t.type("# First\n");
+  t.box.createBrowserScript = async () => { throw new Error("The disk is full."); };
+  await t.box.newScript();
+  assert.equal(t.state.handle, null, "a browser that can't save still opens a script without a file");
+});
+
+test("New script takes the next free name when another tab just took the first one", async () => {
+  const w = browser(), t = w.tab(), taken = new Set();
+  Object.assign(t.box, { browserSaving: true, nameTaken: async () => (n) => taken.has(n) });
+  t.box.createBrowserScript = async (name) => {
+    if (name === "untitled-script.md") { taken.add(name); throw Object.assign(new Error("taken"), { taken: true }); }
+    return { handle: t.script(name), modified: 1 };
+  };
+  await t.box.newScript();
+  assert.equal(t.state.handle?.name, "untitled-script-2.md");
+});
+
+test("a script opened while the browser makes the file of New script stays open, and the empty file goes", async () => {
+  const w = browser({ f: "# F\n" }), t = w.tab(), dropped = [];
+  let made;
+  t.box.browserSaving = true;
+  t.box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: t.script(name), modified: 1 }; };
+  t.box.copies.discard = async (name) => { dropped.push(name); return true; };
+  const making = t.box.newScript();
+  await settle();
+  await t.open(t.file("f"));
+  made();
+  await making;
+  assert.deepEqual([t.text(), dropped], ["# F\n", ["untitled-script.md"]]);
+});
+
+/* ---------- One rule for opening: the script asked for last is the one on screen (TOOLS-657) ---------- */
+
+// Something slow that the test lets finish, or fail. `reached`: it is being waited for.
+function gate() {
+  let end, here;
+  const over = new Promise((r) => { end = r; }), reached = new Promise((r) => { here = r; });
+  return { reached, finish: (ok = true) => end(ok), async pass() { here(); if (!(await over)) throw new Error("it can't be read"); } };
+}
+const soon = (p) => Promise.race([p, settle()]); // what was asked for, or as long as a test waits
+// A tab with every way to open a script. A script "# a" is open with words typed in it, unless `empty`.
+async function tabForOpening(w, empty) {
+  const t = tabWithAgent(w), { box } = t, shown = [];
+  let next = null, lookup = null; // the gate of what is asked for now, and of the agent's next look at the recent scripts
+  t.forgotten = [];
+  Object.assign(box, {
+    browserSaving: true, canPick: true, FILE_TYPES: [], window: { showOpenFilePicker: async () => [box.picked] }, permitted: async (h, ask) => ask || !h.locked,
+    recentScripts: async () => { const found = [box.picked].filter(Boolean).map((handle) => ({ name: handle.name, handle })), g = lookup; lookup = null; await g?.pass(); return found; }, replaced: null, showReplaced: (r) => shown.push(r), putScript: (doc) => { t.state.doc = doc; },
+    nameTaken: async () => (n) => w.files.has(n), SAMPLE: { url: "/demo", name: "demo.md" }, fetch: async () => { await next.pass(); return { ok: true, text: async () => "# Demo\n" }; },
+    forget: async (h) => { t.forgotten.push(h.name); },
+    copies: { open: async () => {}, discard: async (name) => w.files.delete(name), rename: async () => false },
+    createBrowserScript: async (name, text) => { await next.pass(); w.files.set(name, text); return { handle: t.script(name), modified: 1 }; },
+  });
+  vm.runInContext(["openFile", "openField", "openRecent", "reopen", "setScript"].map(source).join("\n"), box);
+  // A fresh handle each time, as the picker, the list and the store give one; only the read asked for now is slow.
+  t.handle = (id, slow = next) => { const f = t.file(id, `${id}.md`), read = f.getFile; f.getFile = async () => { const g = slow; slow = null; await g?.pass(); return read(); }; return f; };
+  w.reading = async (video, role) => { const g = role === "script" && next?.video === video && next; if (g) { g.video = null; await g.pass(); } };
+  // The agent works in script "b", so it is kept aside; "a" is the open one.
+  if (!empty) {
+    await t.open(t.handle("b", null));
+    t.state.asks.push({ id: "q", scope: "selection", action: "shorter", status: "taken", takenAt: new Date(1000).toISOString(), blockId: t.state.doc.blocks[0].id, start: 0, end: 1, quote: "b" });
+    await t.open(t.handle("a", null));
+    assert.equal(t.box.asides.length, w.files.has("b") ? 1 : 0);
+    t.type("# a\n\nTyped here.\n");
+  }
+  const aside = t.box.asides[0];
+  return Object.assign(t, { aside, on: (g) => { next = g; if (aside && g) aside.handle.getFile = t.handle("b").getFile; }, slowLookup: (g) => { lookup = g; next = null; } });
+}
+// Every way to open a script: what the person, their agent or the Studio does, for the file or video `id`, and the
+// text it shows. `needs`: only from an open script, or only from the start screen; `unsaved`: when its file can't be
+// made it opens all the same, not saved yet. A new way goes on this list.
+const WAYS = {
+  "the file picker": { do: (t, id) => { t.box.picked = t.handle(id); return t.box.openFile(); } },
+  "the file field": { do: (t, id, g) => t.box.openField({ name: `${id}.md`, lastModified: 1, text: async () => { await g.pass(); return `# ${id}\n`; } }) },
+  "a recent script": { do: (t, id) => t.box.openRecent(t.handle(id)) },
+  "Reopen on the start screen": { needs: "empty", do: (t, id) => { t.box.lastHandle = t.handle(id); return t.box.reopen(); } },
+  "Open that version": { needs: "script", text: () => "# a\n", do: (t, id, g) => { t.state.handle = t.handle("a"); return t.box.reloadFromDisk(); } },
+  "the demo": { text: () => "# Demo\n", do: (t) => t.box.openSample() },
+  "New script": { unsaved: true, text: () => "# Untitled script\n\n\n", do: (t) => t.box.newScript() },
+  "a script link or the agent's new script": { unsaved: true, do: (t, id) => t.box.openScript({ markdown: `# ${id}\n` }, { name: "Claude" }) },
+  "the agent's open_script": { do: (t, id) => { t.box.picked = t.handle(id); return t.box.openScript({ name: `${id}.md` }, { name: "Claude" }); } },
+  // Until its script is found it overtakes nothing, so what was asked for before may still open, or say that it can't.
+  "the agent's open_script, found slowly": { claimsLate: true, do: (t, id, g) => { t.on(null); t.box.picked = t.handle(id); t.slowLookup(g); return t.box.openScript({ name: `${id}.md` }, { name: "Claude" }); } },
+  "Open on the agent's question": { needs: "script", async before(t, id) { t.box.picked = Object.assign(t.handle(id), { locked: true }); return t.box.openScript({ name: `${id}.md` }, { name: "Claude" }); }, do: (t) => t.click("Open") },
+  "the agent's set_script": { needs: "script", quick: true, text: () => "# Put in\n", do: async (t) => { t.box.setScript("# Put in\n", { name: "Claude" }); } },
+  "a Studio pick": { video: true, do: (t, id) => t.helper.onVideoSelect({ id }) },
+  "the Studio by itself": { needs: "empty", video: true, byItself: true, do: (t, id) => t.helper.onHelperReady({ activeId: id, videos: [{ id }] }) },
+};
+const oneCopy = async (t) => {
+  const all = [t.state.handle, ...t.box.asides.map((s) => s.handle)].filter(Boolean);
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) if (await t.box.sameFile(a, b)) return false;
+  return true;
+};
+for (const [first, one] of Object.entries(WAYS)) {
+  test(`asked for last, on screen: ${first}, slow, and then every other way`, async () => {
+    const wrong = [], runs = []; // every run has a browser of its own: they go side by side
+    for (const [second, two] of Object.entries(WAYS)) {
+      const needs = [one.needs, two.needs];
+      if ((needs.includes("empty") && needs.includes("script")) || (one.byItself && two.byItself) || (first === "New script" && second === first)) continue; // a double click on New script has its own test
+      for (const how of ["the first ends last", "the first ends first", "the first fails last", "the first fails first"]) {
+        if (one.quick && how !== "the first ends first") continue;
+        runs.push((async () => {
+          const empty = needs.includes("empty") || one.byItself || two.byItself;
+          const w = browser({ a: "# a\n", b: "# b\n", c: "# c\n", "b:script": "# b\n", "c:script": "# c\n" }), t = await tabForOpening(w, empty), g1 = gate(), g2 = gate();
+          const says = [], say = (bad) => wrong.push(`${second} (${how}): ${bad}`);
+          const start = async (way, id, g) => { g.video = way.video && id; t.on(null); const no = await way.before?.(t, id); if (no?.error) return [Promise.resolve(no)]; t.on(g); if (way.before) t.box.picked.getFile = t.handle(id).getFile; const p = Promise.resolve(way.do(t, id, g)).catch((e) => ({ threw: e })); await soon(Promise.race([g.reached, p])); return [p]; }; // in a list: it is not waited for here
+          const [p1] = await start(one, "b", g1), before = t.state.doc && t.text();
+          const [p2] = await start(two, "c", g2);
+          const marked = t.aside?.opening != null && (t.box.isOpening?.(t.aside) ?? true);
+          const refused = /waiting for the person/.test((await Promise.race([p2, null]))?.error ?? "");
+          const fails = how.includes("fails") && !one.unsaved, order = how.endsWith("last") ? [[g2, p2, true], [g1, p1, !how.includes("fails")]] : [[g1, p1, !how.includes("fails")], [g2, p2, true]];
+          // Nobody asked for what the Studio opens by itself, so it never takes the place of what was asked for.
+          const last = !refused && !two.byItself, winner = last || (fails && one.claimsLate && !refused) ? [two, "c"] : fails ? null : [one, "b"]; // an open_script that found nothing asked for nothing
+          const want = winner ? (winner[0].text?.() ?? `# ${winner[1]}\n`) : before;
+          for (const [g, p, ok] of order) {
+            g.finish(ok);
+            await soon(p);
+            says.push(t.banner());
+            if (g === g2 && last && t.text() !== want) say(`shows ${JSON.stringify(t.state.doc && t.text())} once it is there`);
+          }
+          await settle();
+          if ((t.state.doc ? t.text() : null) !== want) say(`shows ${JSON.stringify(t.state.doc && t.text())}`);
+          if (!(await oneCopy(t))) say("two copies of one script");
+          // What the ways share: the recent list, the scripts kept aside and their marks, the warnings, the Studio's video.
+          const opened = winner && t.state.handle, wasB = winner?.[1] === "b" && opened && !isHelperHandle(opened) && opened.id === "b";
+          if (last && marked && !two.claimsLate) say("the script kept aside still takes no answer");
+          if (t.aside?.opening != null || t.box.asides.some((s) => s.opening != null)) say("a script kept aside stays marked as opening");
+          if (t.aside && t.box.asides.filter((s) => s.handle.id === "b").length !== (wasB ? 0 : 1)) say("the script the agent works in is not kept aside once");
+          if (t.forgotten.some((name) => !name.startsWith("untitled"))) say(`taken off the recent list: ${t.forgotten}`);
+          if (missed(t).length) say("a prompter warning");
+          if (last && t.banner() && !(second === "Open that version" && t.banner().startsWith("Unsaved changes"))) say(`the line says ${t.banner()}`);
+          if (isHelperHandle(opened) && t.helper.activeVideoId() !== opened.videoId) say(`the Studio's video is ${t.helper.activeVideoId()}`);
+          if (last && !two.claimsLate && says.some((x) => x.startsWith("Couldn't open"))) say(`says ${says}`);
+          const kept = JSON.stringify([...w.files.values(), ...w.words(), t.state.doc && t.text()]);
+          if (!empty && !one.quick && !two.quick && !kept.includes("Typed here.")) say("the typed words are gone");
+          if (first.startsWith("a script link") && !fails && !kept.includes("# b\\n")) say("the link's words are gone");
+          if (first === "New script" && last && [...w.files.keys()].some((k) => k.startsWith("untitled"))) say("the empty new script stays behind");
+        })());
+      }
+    }
+    await Promise.all(runs);
+    assert.deepEqual(wrong, []);
+  });
+}
+
+test("asked for twice, by two ways: a script kept aside for the agent opens once, with its asks", async () => {
+  const again = Object.entries(WAYS).filter(([name]) => /picker|recent|open_script|question/.test(name));
+  for (const [first, one] of again) for (const [second, two] of again) for (const swap of [false, true]) {
+    const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false), gates = [gate(), gate()], label = `${first}, then ${second}`;
+    await t.open(t.handle("b", null));
+    t.state.asks = [];
+    askTaken(t);
+    await t.open(t.handle("a", null));
+    assert.equal(t.box.asides.length, 1);
+    const kept = t.box.asides[0].handle, read = kept.getFile, waits = [...gates];
+    kept.getFile = async () => { await waits.shift()?.pass(); return read(); };
+    const asked = [];
+    for (const [i, way] of [one, two].entries()) {
+      await way.before?.(t, "b");
+      if (/waiting/.test(t.box.busyChoice()) && !way.before) { asked.push(null); continue; } // the agent is refused meanwhile
+      t.on(null);
+      asked.push(way.do(t, "b", gates[i]));
+      await settle();
+    }
+    for (const g of swap ? [...gates].reverse() : gates) { g.finish(); await settle(); }
+    assert.equal(t.text(), "# b\n\nSome words here.\n", label);
+    assert.deepEqual([t.box.asides.length, t.state.asks.map((a) => a.id).join()], [0, "q"], label);
+  }
+});
+
+test("a read that never ends blocks no later script, and says it could not open after a while", async () => {
+  const w = browser({ ...VIDEOS, f: "# F\n" }), t = tabWithAgent(w), late = [];
+  t.box.setTimeout = (fn, ms) => { if (ms >= 5000) late.push(fn); };
+  w.reading = (video, role) => (video === "v" && role === "script" ? new Promise(() => {}) : null);
+  t.helper.onVideoSelect({ id: "v" });
+  await settle();
+  await soon(t.open(t.file("f")));
+  assert.equal(t.text(), "# F\n");
+  late.splice(0).forEach((fn) => fn());
+  await settle();
+  assert.equal(t.banner(), "", "nobody waits for that video any more");
+  t.helper.onVideoSelect({ id: "v", video: { id: "v", title: "Video" } });
+  await settle();
+  late.splice(0).forEach((fn) => fn());
+  await settle();
+  assert.deepEqual([t.text(), t.banner()], ["# F\n", "Couldn't open Video"]);
+});
+
+test("Reopen keeps offering a script that was only overtaken by another one", async () => {
+  const w = browser({ b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, true), g = gate(), forgotten = [];
+  t.box.forget = async (h) => { forgotten.push(h.name); };
+  t.on(g);
+  t.box.lastHandle = t.handle("b");
+  const p = t.box.reopen();
+  await g.reached;
+  await soon(t.open(t.handle("c", null)));
+  g.finish();
+  await soon(p);
+  await settle();
+  assert.deepEqual([t.text(), forgotten], ["# c\n", []]);
+});
+
+test("Reopen keeps offering a script whose file is only slow to answer", async () => {
+  const w = browser({ b: "# b\n" }), t = await tabForOpening(w, true), late = [], forgotten = [];
+  t.box.forget = async (h) => { forgotten.push(h.name); };
+  t.box.setTimeout = (fn) => { late.push(fn); };
+  t.box.lastHandle = { ...t.handle("b"), getFile: () => new Promise(() => {}) };
+  t.box.reopen();
+  for (let i = 0; i < 2; i++) { await settle(); late.splice(0).forEach((fn) => fn()); }
+  await settle();
+  assert.deepEqual(forgotten, []);
+  t.box.lastHandle.getFile = async () => { throw new Error("moved"); };
+  await t.box.reopen();
+  assert.deepEqual(forgotten, ["b.md"]);
+});
+
+test("an open_script that opens nothing leaves the script the person asked for alone", async () => {
+  const w = browser({ a: "# a\n", b: "# b\n", c: "# c\n" });
+  for (const [name, says] of [["other.md", /No recent script/], ["c.md", /needs the person's OK/]]) {
+    const t = await tabForOpening(w, false), g = gate();
+    t.on(g);
+    const p = t.box.openRecent(t.handle("b"));
+    await g.reached;
+    t.box.picked = Object.assign(t.handle("c", null), { locked: true });
+    const { error, result } = await t.box.openScript({ name }, { name: "Claude" });
+    assert.match(error ?? result, says);
+    g.finish();
+    await p;
+    assert.equal(t.text(), "# b\n", name);
+  }
+});
+
+test("staying is asking too: New script, clicked in a new script still as it came, keeps it open", async () => {
+  const w = browser({ b: "# b\n" }), t = await tabForOpening(w, true), quick = gate(), g = gate();
+  quick.finish();
+  t.on(quick);
+  await t.box.newScript();
+  t.on(g);
+  const p = t.box.openRecent(t.handle("b"));
+  await g.reached;
+  await t.box.newScript();
+  g.finish();
+  await p;
+  assert.equal(t.text(), t.state.blank);
+});
+
+test("a script kept aside still opens when the save made as it was left takes longer than a read may", async () => {
+  const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false), late = [];
+  await t.open(t.handle("b", null));
+  askTaken(t);
+  await t.open(t.handle("a", null));
+  let saved;
+  t.box.asides[0].writes = new Promise((r) => { saved = r; });
+  t.box.setTimeout = (fn) => { late.push(fn); };
+  const p = t.open(t.handle("b", null));
+  await settle();
+  late.splice(0).forEach((fn) => fn());
+  await settle();
+  assert.equal(t.banner(), "");
+  saved();
+  await p;
+  assert.equal(t.text(), "# b\n\nSome words here.\n");
+});
+
+test("Reopen keeps offering a script when another one was opened during its second look at the file", async () => {
+  const w = browser({ b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, true), second = gate();
+  let reads = 0;
+  t.box.lastHandle = { ...t.handle("b"), getFile: async () => { if (reads++) await second.pass(); throw new Error("no answer"); } };
+  const p = t.box.reopen();
+  await second.reached;
+  await t.open(t.handle("c", null));
+  second.finish(false);
+  await p;
+  assert.deepEqual([t.text(), t.forgotten], ["# c\n", []]);
+});
+
+test("a script kept aside takes its agent's answer from the moment another script is asked for", async () => {
+  const w = browser({ a: "# a\n", b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, false), g = gate();
+  t.on(g);
+  const p = t.box.openRecent(t.handle("b"));
+  await g.reached;
+  assert.ok(t.aside.opening != null, "while it opens it takes none");
+  await t.open(t.handle("c", null));
+  assert.equal(t.box.isOpening?.(t.aside), false);
+  g.finish();
+  await p;
+  assert.deepEqual([t.text(), t.box.asides.map((s) => s.handle.id), t.aside.opening], ["# c\n", ["b"], undefined]);
+  assert.match(source("handleCall"), /if \(kept && isOpening\(kept\.aside\)\) return send\(\{ error:/, "the agent's answer asks the same");
+});
+
+test("the agent's open_script requests keep the order they were asked in, and a question on screen stays", async () => {
+  const w = browser({ a: "# a\n", b: "# b\n", c: "# c\n" });
+  // Which of the two needs the person's OK: none, the first, the last or both.
+  for (const locked of ["", "b", "c", "bc"]) for (const firstEnds of [true, false]) {
+    const t = await tabForOpening(w, false), g1 = gate(), g2 = gate(), ask = (id, g) => { t.box.picked = Object.assign(t.handle(id, null), { locked: locked.includes(id) }); t.slowLookup(g); return t.box.openScript({ name: `${id}.md` }, { name: "Claude" }); };
+    const first = ask("b", g1), last = ask("c", g2), waits = locked.includes("c");
+    for (const g of firstEnds ? [g1, g2] : [g2, g1]) { g.finish(); await settle(); }
+    const said = await last, before = await first, label = `${locked || "none"} needs the OK, ${firstEnds ? "b" : "c"} is found first`;
+    assert.match(said.result, waits ? /needs the person's OK/ : /^Opened c\.md/, label);
+    assert.equal(t.text(), !waits ? "# c\n" : firstEnds && locked === "c" ? "# b\n" : "# a\n\nTyped here.\n", label);
+    if (!firstEnds) assert.match(before.error, waits ? /waiting for the person/ : /Another script/, label);
+    assert.deepEqual([t.banner(), t.box.askingToOpen], waits ? ["Claude wants to open c.md", "c.md"] : ["", null], label);
+  }
+});
+
+const cuesOf = (text) => Doc.exportPrompter(Doc.parse(text));
+// A video whose script was saved while its prompter file could not be written, then the page reloads.
+async function missedThenReload(w) {
+  const one = tabWithAgent(w);
+  await one.video("v");
+  one.type("# V\n\nFirst words.\n");
+  await one.save();
+  w.locked = "prompter";
+  one.type("# V\n\nSecond words.\n");
+  await one.save();
+  await one.close();
+  assert.deepEqual([w.files.get("v:script"), w.files.get("v:prompter")], ["# V\n\nSecond words.\n", cuesOf("# V\n\nFirst words.\n")]);
+  return tabWithAgent(w);
+}
+test("a prompter file missed before a reload says Not saved again, and is written by itself as the script opens", async () => {
+  const w = browser(VIDEOS), t = await missedThenReload(w);
+  await t.video("v");
+  assert.deepEqual(missed(t), ["v"], "still locked: Not saved shows");
+  await t.video("x");
+  w.locked = "";
+  await t.video("v");
+  assert.deepEqual([missed(t), w.files.get("v:prompter")], [[], cuesOf("# V\n\nSecond words.\n")], "nobody typed or saved");
+  assert.deepEqual(missed(tabWithAgent(w)), [], "and stays written after the next reload");
+});
+test("a prompter file missed before a reload and changed by hand since stays as it is", async () => {
+  const w = browser(VIDEOS), t = await missedThenReload(w);
+  w.locked = "";
+  w.files.set("v:prompter", "Cues by hand");
+  await t.video("v");
+  assert.deepEqual([missed(t), w.files.get("v:prompter")], [[], "Cues by hand"]);
+});
+test("a save made while a missed prompter file is written again has the last word", async () => {
+  const w = browser(VIDEOS), t = await missedThenReload(w), g = gate();
+  let retry = true;
+  w.locked = "";
+  w.reading = async (video, role) => { if (video === "v" && role === "prompter" && retry) { retry = false; await g.pass(); } };
+  await t.video("v");
+  assert.deepEqual(missed(t), ["v"], "until it is written");
+  t.type("# V\n\nThird words.\n");
+  t.save();
+  await settle();
+  g.finish();
+  await settle();
+  assert.deepEqual([missed(t), w.files.get("v:script"), w.files.get("v:prompter")], [[], "# V\n\nThird words.\n", cuesOf("# V\n\nThird words.\n")]);
 });

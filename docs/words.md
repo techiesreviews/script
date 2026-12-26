@@ -25,6 +25,8 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **file name's menu** — the menu of recent scripts under the file name. *Not:* tabs, sidebar. `code:` switcher (older lines in `docs/features.md` say switcher too).
 - **new-script link** — a link with a script's words after `#new=`; opening it makes a new browser script with those words. *Not:* import link, share link.
 - **"The file changed on disk"** — the question shown when another program or tab changed the file: Save mine, or Open that version.
+- **"is gone" / Save a copy** — the line shown when the open script's file was renamed or deleted elsewhere; Save a copy puts its words in a new file. For a script the agent was still working in, the button is "Open it": it opens with its words, and offers the copy.
+- **"In use elsewhere"** — what Delete says when another tab has the browser script open: nothing is deleted.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
 
 ## Asks and the agent

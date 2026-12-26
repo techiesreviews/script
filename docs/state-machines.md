@@ -40,10 +40,12 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 - `public/app.js` - saveError
 - `public/app.js` - needsPermission
 - `public/app.js` - conflict
+- `public/app.js` - gone
 - `public/saving.js` - queue
 - `public/saving.js` - timer
 - `public/saving.js` - opened
 - `public/saving.js` - idleWaits, directLeft
+- `public/app.js` - prompterMissed
 
 **States**
 
@@ -55,19 +57,24 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | saving | saving true, queue.waiting empty |
 | saving with one waiting | saving true and queue.waiting set |
 | not saved | saveError holds a reason |
+| saved, prompter file missed | the script's key is in prompterMissed: the script is saved, its prompter file may hold older words. "Not saved" shows. Kept in this browser, so it outlives a reload |
 | needs permission | needsPermission true: auto-save may not ask |
 | changed on disk | conflict true: auto-save is off until the person chooses |
+| file gone | gone true: the file was renamed or deleted elsewhere; its words are on screen and in the draft |
 
 **Must always hold**
 
 - Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
-- Saves into a script in the browser run one at a time across tabs, under a lock on its name. A file on the computer has no such lock: the check for other words before each write guards it.
+- Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's plain name, which every tab knows also when a file's id can't be looked up (a Studio file's lock is on its video), taken after the browser's question about permission. Two files of one name wait for each other. Other programs know no such lock: the check for other words before each write guards against them.
+- No lock blocks saving for good: a save that waits 10 seconds for one lock (a script in the browser has two) or a B-roll change that does stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
+- A file that is gone is never made again by itself.
 - Words typed after a save began are still dirty after it ends.
 - While conflict is true nothing overwrites the file without a choice.
 - Words that cannot be written are kept as a draft that is offered again (next section).
 - The changed-on-disk question stays until it is answered: another line keeps its buttons, or shows it again when that line ends. It goes after a good save, and with its script.
 - A Studio video without a script is not "changed" while its file was never seen and is still missing: the save makes it, and the helper refuses that when someone else just did. A file that was there and is gone is a change, never made again by itself. One that appeared with exactly the starter text holds nothing to lose: the save goes through with the version just read, and is refused when a word was added since.
 - A save into a Studio file always names the last version that was really read. When the read after a refusal fails, "Save mine" is refused too and the question comes again.
+- Every save of a Studio script, also one in the background after an agent's answer, takes its cues along with its words, so the prompter file gets the same words. A prompter file someone else wrote or changed stays theirs, and that is no failure. One that can't be written is said: "Not saved" on the open script, one line with "Open it" for one the person left. This browser remembers it until the file is written, also after a reload. The next save tries again, and so does opening the script, once and by itself, with the words its own file holds. One prompter file is written by one save at a time, in the order asked for, so the newest cues are written last. When the file could not be read as the script opened, the words it should hold are remembered as the editor's own, so a later save can still tell; a write whose answer got lost counts as the editor's own too, also after a reload.
 - When a save ends, every request that came in meanwhile still runs for its own script, also after a first save into the browser.
 
 **Moves**
@@ -78,17 +85,25 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | dirty | 1.5 seconds pass, the page hides or a script is left | saving | handle set, no conflict, still dirty | `public/saving.js` schedule, flush |
 | saving | another save is asked for | saving with one waiting | same script | `public/saving.js` save |
 | saving | write done | saved | text unchanged meanwhile | `public/saving.js` save |
-| saving | file holds other words | changed on disk | not forced | `public/saving.js` save |
+| saving | file holds other words | changed on disk | not forced; looked at in the same step as the write, for all tabs | `public/saving.js` save; "a file on the computer saved in both at once keeps the first tab's words…" |
 | saved (new Studio script) | first save | saving | the file was never seen and is still missing | `public/saving.js` diskConflict, `public/studio-helper.js` getFile |
 | changed on disk | Save mine, but the file was not read since the refusal | changed on disk | the helper refuses the old version | `public/studio-helper.js` writeHandle |
 | changed on disk | another line shows, or ends | changed on disk | the question or its buttons are on screen | `public/app.js` quietLine, hideBanner, askConflict |
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
+| saving | another tab keeps the script's lock for 10 seconds | not saved | none | `public/saving.js` alone; "neither a tab whose write hangs nor one waiting for permission blocks the other for good", "a tab suspended halfway a save or a delete…" |
+| saving | the file is not there | file gone | none | `public/saving.js` failed; "a script whose file is gone keeps its words…" |
+| file gone | Save a copy | saving | a browser script goes into the browser under another name, a file where the person picks | `public/saving.js` saveCopy; "a script whose file is gone keeps its words…" |
+| file gone | the next save finds the file again | saved, or changed on disk | its words are compared first | `public/saving.js` save |
+| file gone | another script opens | file gone | there are unsaved words: the line asks for a copy first | `public/app.js` wordsKept; "a script whose file is gone offers a copy…" |
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
 | no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
-| no file | first save into the browser | saving | none | `public/saving.js` saveInBrowser |
+| no file | first save into the browser | saving | a name another tab just took: the next free one | `public/saving.js` saveInBrowser, underFreeName; "a first save whose name another tab just took…" |
+| saved (Studio script) | its prompter file could not be read or written | saved, prompter file missed | the file is the editor's own | `public/studio-helper.js` syncRole, `public/app.js` prompterSaved; "a prompter file that could not be read on opening…", "a prompter file written while the answer got lost…" (two tests), "a prompter file that can't be written shows…" |
+| saved, prompter file missed | the next save writes it | saved | the file is the editor's own | the same |
+| saved, prompter file missed | the script opens again, also after a reload | saved, or still missed | no save on its way; the file is the editor's own | `public/app.js` retryPrompter, `public/studio-helper.js` savePrompter; "a prompter file missed before a reload says Not saved again…", "a prompter file missed before a reload and changed by hand…", "a save made while a missed prompter file is written again…" |
 
 ## Unsaved-words draft (Restore or Discard)
 
@@ -164,11 +179,11 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 
 Makes sure that of several scripts asked for, the last one ends up open.
 
-Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers newest Studio pick.
+Type: implicit. Risk: medium. Tests: tests/drafts.test.mjs takes every way to open a script against every other one ("asked for last, on screen: …", the list `WAYS`), and checks what they share after each pair: the recent list, the scripts kept aside and their marks, the prompter warnings and the Studio's video; tests/suite-video-folder.test.mjs covers quick Studio picks; `scripts/smoke-saving.mjs` (`runAskedLast`) and `scripts/smoke-several-scripts.mjs` (`runStudioReturn`) in a real browser.
 
 **Kept in**
 
-- `public/app.js` - openQueue
+- `public/app.js` - askedSeq, numbers (takeNumber, isNewest), making
 - `public/app.js` - opens
 - `public/app.js` - deleting
 
@@ -176,25 +191,38 @@ Type: implicit. Risk: medium. Tests: tests/suite-video-folder.test.mjs covers ne
 
 | State | Meaning |
 | --- | --- |
-| idle | openQueue settled |
-| opening | a file or browser script is being read inside the queue |
+| idle | nothing asked for is still on its way |
+| looked up | the agent's open_script has its number, but its script is not found yet |
+| opening | the script asked for last is being read or made; its number equals askedSeq |
+| overtaken | something was asked for since: its number is lower than askedSeq |
 | open | state.doc and state.handle belong together |
 | being deleted | handle is in deleting |
 
 **Must always hold**
 
-- Files open one after the other, in the order asked for; of several Studio picks the newest opens.
+- Every way to open a script takes its number when the person or their agent asks, before anything is waited for, and compares it right before it replaces the open script. The newest one wins, in whatever order they are ready and also when the older one fails. A file picked in the file picker is asked for once it is picked.
+- The agent's whole text (set_script) counts as asked for, and so does staying: a click on the open script, on its Studio video, or on New script in a new script still as it came.
+- The agent's open_script gets its number when the agent asks, so its requests keep their order however slow a lookup is. It claims its turn once it is sure that it opens a script, and only when nothing newer has. A wrong name, or one that needs the person's OK, overtakes nothing; Open on that question is asked for at the click. While that question is on screen, a request asked after it showed is refused, and so is an older one found late; one the agent made after it, before it showed, takes its place.
+- What nobody asked for, the Studio's video as the page connects, has number 0: it opens only when nothing was asked for and no script is open.
+- Nobody waits for an overtaken open, and it ends without a word. A new script made from a link or by the agent is kept in the recent scripts; an empty new script takes its file away again.
+- Reading a script takes at most 10 seconds; then it could not be opened. The editor's own save of a script kept aside is waited for as long as it takes.
 - A script being deleted never opens.
+- New script makes one script at a time: a second click while it is made does nothing.
+- A Studio video opens through openHandle like every other script, so a script has one copy in the page.
 
 **Moves**
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| idle | file, recent script or agent asks | opening | none | `public/app.js` openHandle |
-| opening | file read | open | not deleted meanwhile | `public/app.js` openOne |
-| opening | file cannot be read | idle | quiet line | `public/app.js` openOne |
-| open | demo script read | open | none | `public/app.js` openSample |
-| open | Studio video read | open | newest Studio pick only | `public/studio-helper.js` loadVideo |
+| idle, opening or open | a file, recent script, Reopen, "Open that version" or a Studio pick | opening | none | `public/app.js` openFile, openField, openRecent, reopen, reloadFromDisk, `public/studio-helper.js` onVideoSelect |
+| idle, opening or open | the demo, New script, a script link or the agent's new script | opening | no new script is being made (New script); a name another tab just took: the next free one | `public/app.js` openSample, newScript, openScript; "a double click on New script…", "New script takes the next free name…" |
+| idle, opening or open | the agent's open_script | looked up | no question of the agent's is on screen | `public/app.js` openScript |
+| looked up | the script is found and may be read | opening | nothing newer claimed its turn | `public/app.js` openScript; "the agent's open_script requests keep the order they were asked in…", "an open_script that opens nothing leaves the script the person asked for alone" |
+| idle | the Studio connects | opening | no script is open | `public/studio-helper.js` onHelperReady |
+| opening | the script is ready | open | still the newest, looked at again after the open script's words are safe; not deleted meanwhile | `public/app.js` openHandle, replaceScript, openScript; "asked for last, on screen: …" |
+| opening | something else is asked for | overtaken | none | `public/app.js` takeNumber; "asked for twice, by two ways…", "staying is asking too…" |
+| overtaken | the script is ready, or can't be read | idle | none | `public/app.js` openHandle; "Reopen keeps offering a script that was only overtaken…", "Reopen keeps offering a script when another one was opened during its second look…" |
+| opening | the script can't be read, or not within 10 seconds | idle, or the script that was open | a quiet line | `public/app.js` inTime, openProblem; "a read that never ends blocks no later script…", "Reopen keeps offering a script whose file is only slow…" |
 
 ## Scripts kept aside while the agent works
 
@@ -214,11 +242,14 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | not kept | no entry in asides |
 | working | an ask in it is waiting or taken |
 | done | an answer landed and was not seen |
-| opening | kept.opening while it is opened again |
+| opening | kept.opening while it is opened again: it takes no answer. A newer open of it takes over. From the moment anything else is asked for it is kept aside as before, and takes answers |
 
 **Must always hold**
 
-- An answer lands in the newest copy of the words.
+- An answer lands in the newest copy of the words. A script is open or kept aside, never both, also when it is a Studio video.
+- The mark kept.opening holds the number of the open, and counts only while that is the newest (isOpening); "a script kept aside takes its agent's answer from the moment another script is asked for".
+- An answer in a Studio video goes into its prompter file too, with the script.
+- One in the browser is held against the other tabs' deletes and renames, as the open script is.
 
 **Moves**
 
@@ -226,7 +257,9 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | --- | --- | --- | --- | --- |
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
 | working | agent answers | done | text still fits | `public/app.js` answerKept |
-| done | opened again | not kept | through openOne only | `public/app.js` openOne |
+| working or done | opened again, also from the Studio picker | not kept | through openHandle only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openHandle; "a script kept aside still opens when the save made as it was left takes longer…", "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
+| done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
+| done | opened again, its file gone | not kept | it opens from memory as "file gone" | `public/app.js` openHandle |
 
 ## Agent asks and suggestion marks
 
@@ -297,6 +330,15 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 **Must always hold**
 
 - A save changes only the shot it is about.
+- Reading the list again, the change and the write are one step for all tabs, under a lock: on the script's key for a list kept in the browser, on the file's plain name for a list in a file. Pictures are made lighter before the lock.
+- A shot that was changed or removed elsewhere is never written over, nor another shot that has its id by now: nothing is written, the list shows as it is now, and the card or one line says so. A change of its words looks at its words, a kept sketch at its words and sketch, a removal or an agent's change at its words, place and sketch.
+- A step that can't get the locks of the lists it is about changes nothing. Locks on two lists are always taken in one order. The link and the list kept with it are written together, or neither is.
+- A script's file and its B-roll list take a new name or key in one step, under the locks of both, in this order: the new name gets a copy of the link and list, the script goes by the new name, the old name lets go. A stop halfway leaves the list under both names, so a script always has its list.
+- A rename waits one second for each lock, else the script keeps its name and its list until the next save. The same when the new name has a list. "Save as" and "Save a copy" wait 10 seconds for each, else they say "Not saved" and the script stays where it was; the picked file then holds a copy of its words.
+- A list of another script is never written over: "Save as" over a file that has one keeps it as a script in the browser (a download where the browser keeps no scripts), and one line says so. A list in a file of its own stays that file.
+- Unlink and Change are one step on the link and the list, only while they are what this tab shows. Else nothing changes, one line in the Storyboard says "Not saved", and a list that was changed shows as it is now.
+- The hand-over of old keys never clears a list that changed since it was copied, nor one that a file has another version of: the name keeps it.
+- A list that another tab replaced, unlinked or saved as a file is not written in the browser again.
 - A late read never replaces the list of a script opened since.
 
 **Moves**
@@ -305,10 +347,17 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 | --- | --- | --- | --- | --- |
 | none | script opened | loading | none | `public/broll-app.js` loadBroll |
 | loading | read done | ready | same token | `public/broll-app.js` readBroll |
-| ready | link another list | loading | none | `public/broll-app.js` setLink |
-| ready | unlink | none | none | `public/broll-app.js` unlinkBroll |
+| ready | link another list | loading | the stored link and list are what this tab shows | `public/broll-app.js` swapList; "Unlink and Change replace the link and the list in one step…" |
+| ready | unlink | none | the same | `public/broll-app.js` swapList, unlinkBroll; "Unlink works once the changed list shows, and pressed twice it is done once" |
 | ready | shot changed | writing | writes go one at a time in this tab | `public/broll-app.js` brollWrites |
-| writing | browser list written | ready | writes go one at a time in this tab | `public/broll-app.js` changeList |
+| writing | list written | ready | read again and written alone among the tabs | `public/broll-app.js` writeList; "a shot added in one tab stays when the other tab adds or changes one…" |
+| writing | the shot was changed or removed elsewhere (what counts: see above) | ready | none; a second press in the card is the person's choice | `public/broll-app.js` checkShots, showElsewhere; "a change never lands on a shot that was changed, removed or replaced…", "a kept sketch leaves the other tab's shots alone…", "a shot moved, or given a sketch, in the other tab is not removed without a word" |
+| writing | the stored link is another list by now | ready | none | `public/broll-app.js` sameList; "a list replaced or unlinked in the other tab is not written again…" |
+| none | first shot, but another tab made a list meanwhile | ready | that list opens and the shot goes into it | `public/broll-app.js` startList; "the first shot in both tabs makes one list…" |
+| ready | script renamed | ready | a list write runs wholly before or after it | `public/app.js` moveKeys; "a rename never crosses a write…", "a rename or an unlink that stops at any wait leaves every shot with its script" |
+| ready | a rename, link or unlink waited too long for the lock | ready | nothing changes | `public/app.js` listsHeld; "a rename that can't get the lists' locks in time changes nothing…" |
+| ready | Save as over a file with a list of its own | ready | that list is kept as a script | `public/app.js` moveKeys; "a script saved over a file with a B-roll list of its own keeps that list as a script…" |
+| ready | the script is deleted | none | no new script has the name | `public/app.js` dropKeys; "a deleted script's list goes, but never one of a new script…" |
 
 ## Scripts saved in the browser
 
@@ -326,13 +375,16 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | State | Meaning |
 | --- | --- |
 | free | no file with this name |
-| in use | a tab holds the name's lock |
+| in use | a tab holds the name's lock: the script is open there, or kept aside |
 | closed | file present, no tab holds it |
 | left behind | listed for clean-up |
 
 **Must always hold**
 
-- A clean-up never removes a script another tab has open.
+- A clean-up never removes a script another tab has open or kept aside for its agent. Neither does a delete.
+- A script another tab has open or kept aside keeps its name.
+- This holds between tabs that share Web Locks. Without them, or when a file goes some other way, the words stay in the tab that has them and it offers a copy.
+- A tab never waits for its own lock on a name: the locks are looked at (`elsewhere`), not asked for.
 - A new or renamed script never lands on a name that is taken.
 
 **Moves**
@@ -340,9 +392,10 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | free | create | in use | name not taken | `public/saving.js` create |
-| in use | title changes | in use | the new name is free | `public/saving.js` rename |
+| in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
-| in use | deleted from the recent list | free | the person confirms; this tab's saves end first | `public/app.js` deleteBrowserScript |
+| closed | deleted from the recent list | free | the person confirms; this tab's saves end first; no other tab has it open or saves into it | `public/app.js` deleteBrowserScript, `public/saving.js` remove; "a script open in another tab, or being saved there, is not deleted" |
+| in use | deleted from the recent list in another tab | in use | the button says "In use elsewhere" | `public/app.js` deleteBrowserScript; "a browser script another tab has open is not deleted…" |
 
 ## Shared script room
 

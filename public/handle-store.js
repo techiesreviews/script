@@ -23,16 +23,18 @@ export function createHandleStore(env = globalThis) {
     // Nothing stored gives undefined; a link or list removed on purpose is a stored null.
     return new Promise((res, rej) => { const q = db.transaction("handles").objectStore("handles").get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error || new Error("IndexedDB read failed")); });
   }
-  // A failed write is an error (a B-roll list kept in the browser must not vanish silently).
-  async function put(k, v) {
+  // A failed write is an error (a B-roll list kept in the browser must not vanish silently). Several [key, value] pairs
+  // are written in one transaction: all of them, or none.
+  async function putAll(pairs) {
     const db = await open();
     await new Promise((res, rej) => {
-      const t = db.transaction("handles", "readwrite");
-      t.objectStore("handles").put(v, k);
+      const t = db.transaction("handles", "readwrite"), s = t.objectStore("handles");
       t.oncomplete = res;
       t.onerror = t.onabort = () => rej(t.error || new Error("IndexedDB write failed"));
+      try { for (const [k, v] of pairs) s.put(v, k); } catch (e) { rej(e); t.abort(); }
     });
   }
+  const put = (k, v) => putAll([[k, v]]);
   // Like put, but only where nothing was ever stored, and looked at and written in one transaction, so no other tab
   // comes in between (the hand-over of old keys, script-keys.js). Gives whether it wrote.
   async function fill(k, v) {
@@ -83,5 +85,5 @@ export function createHandleStore(env = globalThis) {
       t.oncomplete = () => res(out);
     });
   }
-  return { get, read, put, fill, set, linkedNames };
+  return { get, read, put, putAll, fill, set, linkedNames };
 }

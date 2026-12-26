@@ -775,6 +775,220 @@ async function runStudioVideo() {
   await profile.close();
 }
 
+// 7b2. The script asked for last is the one that opens (TOOLS-657): a double click on New script makes one script, with
+// its file, and a demo that arrives late replaces nothing.
+async function runAskedLast() {
+  const profile = await openProfile();
+  const page = await profile.tab();
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const real = window.fetch; window.fetch = async (url, o) => { if (String(url).includes("demo-good-script.md")) await new Promise((go) => { window.__demo = go; }); if (String(url).includes("/videos/slow/")) { if (!window.__answers) await new Promise((go) => { window.__video = go; }); return Response.json({ text: "# Slow video\\n", version: "v1" }); } return real(url, o); }; })();` });
+  await page.open();
+  await page.eval(`(() => { const b = document.querySelector("#emptyNew"); b.click(); b.click(); })()`);
+  await page.until(`!document.querySelector("#layout").hidden`, "the new script");
+  await sleep(500);
+  check((await list(page, "scripts")).length === 1, "double click on New script: one script", (await list(page, "scripts")).join());
+  await page.send("Input.insertText", { text: "Clicked twice" });
+  await page.until(`document.querySelector("#fileName").textContent === "clicked-twice.md"`, "it saves itself under its title's name", 6000);
+  check((await read(page, "scripts", "clicked-twice.md"))?.startsWith("# Clicked twice"), "double click on New script: the script has a file that saves itself");
+  await page.settled();
+  await page.reload();
+  await page.steady("#emptySample");
+  await page.click("#emptySample");
+  await page.until(`!!window.__demo`, "the demo is on its way");
+  await page.click("#emptyReopen");
+  await page.until(`document.querySelector("#fileName").textContent === "clicked-twice.md" && !document.querySelector("#layout").hidden`, "the person's own script opens meanwhile");
+  await page.eval(`window.__demo(); true`);
+  await sleep(700);
+  check(await page.eval(`document.querySelector("#fileName").textContent`) === "clicked-twice.md", "a demo that arrives late leaves the open script alone", await page.eval(`document.querySelector("#fileName").textContent`));
+  check(await banner(page) === "", "and says nothing", await banner(page));
+  // A Studio video that is slow to answer holds up nothing, and does not come over the script asked for after it.
+  await page.eval(`document.dispatchEvent(new CustomEvent("techies:videoselect", { detail: { id: "slow", video: { id: "slow", title: "Slow video" } } })); true`);
+  await page.until(`!!window.__video`, "the video is on its way");
+  await page.eval(`document.querySelector("#menuNew").click(); true`);
+  check(await page.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "New script opens while the video hangs", 3000), "a script asked for after a slow Studio video opens at once");
+  await page.eval(`window.__answers = true; window.__video(); true`);
+  await sleep(700);
+  check(await page.eval(`document.querySelector("#fileName").textContent`) === "untitled-script.md" && await banner(page) === "", "and stays when the video answers", `${await page.eval(`document.querySelector("#fileName").textContent`)} ${await banner(page)}`);
+  await noErrors(page, "The script asked for last");
+  await profile.close();
+}
+
+// 7c. Two tabs never overwrite each other (TOOLS-656). A file on the computer open in both: tab two's save waits for
+// the whole of tab one's, finds other words and asks.
+async function runDiskTwoTabs() {
+  const profile = await openProfile();
+  const one = await profile.tab(), two = await profile.tab();
+  await one.open();
+  await writeOutside(one, "talk.md", FILE("Talk", "Start."));
+  await openDisk(one, "talk.md");
+  await two.open();
+  await openDisk(two, "talk.md");
+  await one.eval(`window.__slow["talk.md"] = 1500; true`);
+  await one.send("Page.bringToFront");
+  await one.typeAtEnd(" Tab one's words.");
+  await one.saveKey();
+  await one.until(`window.__writes.some((w) => w.text.includes("Tab one's words."))`, "tab one's write is on its way");
+  await two.send("Page.bringToFront");
+  await two.typeAtEnd(" Tab two's words.");
+  await two.saveKey();
+  await sleep(500);
+  check(!(await two.eval(`window.__writes`)).length, "disk file, two tabs: tab two's save waits while tab one's runs");
+  check(await two.until(`/^The file changed on disk at/.test(document.querySelector("#banner").textContent)`, "tab two's changed-on-disk line"), "disk file, two tabs: tab two is asked");
+  check(await read(two, "disk", "talk.md") === FILE("Talk", "Start. Tab one's words."), "disk file, two tabs: tab one's words are in the file", await read(two, "disk", "talk.md"));
+  check((await two.script()).includes("Tab two's words."), "disk file, two tabs: tab two still has its own");
+  await clickBanner(two, "Open that version");
+  await two.until(`document.querySelector("#script").textContent.includes("Tab one's words.")`, "tab one's version opens in tab two");
+  check(/^Unsaved changes from/.test(await banner(two)), "disk file, two tabs: tab two's words wait as unsaved changes", await banner(two));
+  await noErrors(one, "disk file, two tabs (one)");
+  await noErrors(two, "disk file, two tabs (two)");
+  await profile.close();
+}
+// A browser script open in both tabs keeps its name when tab one changes its title, and can't be deleted from tab one;
+// when its file goes anyway, tab two keeps its words and saves a copy.
+async function runScriptGone() {
+  const profile = await openProfile();
+  const one = await profile.tab(), two = await profile.tab();
+  await one.open();
+  await newScript(one, "Shared name", "First words.", "shared-name.md");
+  await reopenIn(two, "shared-name.md");
+  await one.send("Page.bringToFront");
+  await one.eval(`(() => { const el = document.querySelector("#script .block"); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+  await one.send("Input.insertText", { text: " changed" });
+  await one.saveKey();
+  await one.settled("tab one saved under the new title");
+  await sleep(400);
+  check(JSON.stringify(await list(one, "scripts")) === '["shared-name.md"]', "title changed: the script keeps its name while tab two has it open", (await list(one, "scripts")).join());
+  await two.send("Page.bringToFront");
+  await two.typeAtEnd(" From tab two.");
+  await two.until(`/^The file changed on disk at/.test(document.querySelector("#banner").textContent)`, "tab two sees tab one's title");
+  await clickBanner(two, "Save mine");
+  await two.settled("tab two saved");
+  check((await read(two, "scripts", "shared-name.md")).includes("From tab two."), "title changed: tab two still saves into it");
+  // Tab one opens another script and asks to delete this one.
+  await one.send("Page.bringToFront");
+  await one.click("#docSwitch");
+  await one.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
+  await one.eval(`document.querySelector("#menuNew").click(); true`);
+  await one.until(`document.querySelector("#fileName").textContent === "untitled-script.md"`, "a new script in tab one");
+  await one.click("#docSwitch");
+  const X = `[...document.querySelectorAll("#scriptList .scripts__row")].find((li) => li.textContent.includes("shared-name.md"))?.querySelector(".scripts__remove, .scripts__delete")`;
+  await one.until(`!!${X}`, "the row's delete button");
+  await one.eval(`${X}.focus(); ${X}.click(); ${X}.click(); true`);
+  check(await one.until(`${X}.textContent === "In use elsewhere"`, "the button's answer"), "delete: refused on the button while tab two has the script open", await one.eval(`${X}.textContent`));
+  if (process.env.SHOTS) await shot(one, "delete-refused");
+  check((await list(one, "scripts")).includes("shared-name.md"), "delete: the script is still there");
+  await one.eval(`${X}.blur(); true`);
+  check(await one.eval(`${X}.getAttribute("aria-label") === "Delete shared-name.md" && !${X}.textContent.trim()`), "delete: leaving the button brings its × back");
+  await one.press("Escape", "Escape", 27);
+  // Its file goes some other way (a tab from before this release).
+  await one.eval(`(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts"); await d.removeEntry("shared-name.md"); return true; })()`);
+  await two.send("Page.bringToFront");
+  await two.typeAtEnd(" After it went.");
+  check(await two.until(`document.querySelector("#banner").textContent.startsWith("shared-name.md is gone: it was renamed or deleted elsewhere")`, "the line that says so"), "file gone: tab two says so", await banner(two));
+  check(await two.eval(`document.querySelector("#saveState").textContent`) === "Not saved" && (await two.script()).includes("After it went."), "file gone: the words stay on screen, marked Not saved");
+  check(!(await list(two, "scripts")).includes("shared-name.md"), "file gone: it is not made again by itself", (await list(two, "scripts")).join());
+  if (process.env.SHOTS) await shot(two, "file-gone");
+  await two.click("#docSwitch");
+  await two.until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
+  await two.eval(`document.querySelector("#menuNew").click(); true`);
+  check(await two.until(`document.querySelector("#banner").textContent.includes("save a copy of shared-name.md first")`, "why nothing opens"), "file gone: another script doesn't take its words' place", await banner(two));
+  await clickBanner(two, "Save a copy");
+  await two.settled("the copy is saved");
+  const name = await two.eval(`document.querySelector("#fileName").textContent`);
+  check(name !== "shared-name.md" && (await read(two, "scripts", name))?.includes("After it went.") && await banner(two) === "", "file gone: Save a copy keeps the words under a free name", `${name} ${await banner(two)}`);
+  await two.typeAtEnd(" And on.");
+  await two.settled("the copy saves itself");
+  await sleep(300); // it may take its title's name now, as any browser script does
+  check((await read(two, "scripts", await two.eval(`document.querySelector("#fileName").textContent`)))?.includes("And on."), "file gone: the copy saves itself from then on", (await list(two, "scripts")).join());
+  await noErrors(one, "script gone (one)");
+  await noErrors(two, "script gone (two)");
+  await profile.close();
+}
+// The B-roll list kept in the browser, the script open in both tabs: both tabs' shots stay, and a change of a shot the
+// other tab changed says so in the card.
+async function runBrollTwoTabs() {
+  const profile = await openProfile();
+  const one = await profile.tab(), two = await profile.tab();
+  const card = `!document.querySelector("#shotCard").hidden`;
+  const addShot = async (page, what) => {
+    await page.send("Page.bringToFront");
+    await page.eval(`(() => { const el = [...document.querySelectorAll('#script .block[data-type="para"]')].at(-1), r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+    await page.until(`!document.querySelector("#editBar").hidden`, "the edit bar");
+    await page.click("#askInput");
+    await page.send("Input.insertText", { text: "add b-roll" });
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
+    await page.until(card, "the shot card");
+    await page.send("Input.insertText", { text: what });
+    await page.click("#scSave");
+    await page.until(`document.querySelector("#shotCard").hidden`, `${what} is added`);
+  };
+  const shots = (page) => page.eval(`[...document.querySelectorAll(".shot-frame__jump")].map((b) => b.title).join(" | ")`);
+  await one.open();
+  await newScript(one, "Two lists", "A spoken line.", "two-lists.md");
+  await reopenIn(two, "two-lists.md");
+  await addShot(one, "Shot from one");
+  await addShot(two, "Shot from two");
+  check(await shots(two) === "Shot from one | Shot from two", "B-roll, two tabs: the first shot in each tab goes into one list", await shots(two));
+  await addShot(one, "Another from one");
+  check(await shots(one) === "Shot from one | Shot from two | Another from one", "B-roll, two tabs: tab one's next shot leaves tab two's alone", await shots(one));
+  // Tab two still shows the first shot as it was; tab one changes it.
+  const edit = async (page, words) => {
+    await page.send("Page.bringToFront");
+    await page.click(".shot-frame__jump");
+    await page.until(card, "the shot's card");
+    await page.eval(`(() => { const f = document.querySelector("#scWhat"); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#scSave");
+  };
+  await edit(one, "Changed by one");
+  await one.until(`document.querySelector("#shotCard").hidden`, "tab one's change is saved");
+  await edit(two, "Changed by two");
+  check(await two.until(`!document.querySelector("#scProblem").hidden && document.querySelector("#scProblem").textContent === "Not saved: B1 was changed elsewhere. Press again to go on"`, "the card says so"), "B-roll, two tabs: a shot changed in the other tab is not written over", await two.eval(`document.querySelector("#scProblem").textContent`));
+  check((await shots(two)).startsWith("Changed by one") && await two.eval(`document.querySelector("#scWhat").value`) === "Changed by two", "B-roll, two tabs: the frame shows the newer shot, the card keeps the typed words", await shots(two));
+  if (process.env.SHOTS) await shot(two, "shot-changed");
+  await two.click("#scSave");
+  await two.until(`document.querySelector("#shotCard").hidden`, "the second press saves it");
+  await two.reload();
+  await two.steady("#emptyReopen");
+  await two.click("#emptyReopen");
+  await two.until(`document.querySelectorAll(".shot-frame__jump").length === 3`, "the kept list");
+  check(await shots(two) === "Changed by two | Shot from two | Another from one", "B-roll, two tabs: after a reload the list has it all", await shots(two));
+  // Tab two leaves the script; its title changes in tab one: the file and the whole list take the new name together.
+  await two.open();
+  await one.send("Page.bringToFront");
+  await one.eval(`(() => { const el = document.querySelector('#script .block[data-type="title"]'); el.focus(); getSelection().selectAllChildren(el); })()`);
+  await one.send("Input.insertText", { text: "One list" });
+  await one.saveKey();
+  await one.until(`document.querySelector("#fileName").textContent === "one-list.md"`, "the script takes its title's name");
+  await one.settled();
+  const kept = (name) => one.eval(`new Promise((res) => { const r = indexedDB.open("script-editor", 1); r.onsuccess = () => { const s = r.result.transaction("handles").objectStore("handles"), a = s.get("broll:${name}"), b = s.get("brollList:${name}"); b.onsuccess = () => res(JSON.stringify([!!a.result, (b.result ?? "").match(/Changed by two|Shot from two|Another from one/g)?.length ?? 0])); }; })`);
+  check(await kept("one-list.md") === "[true,3]" && await kept("two-lists.md") === "[false,0]", "B-roll, two tabs: a renamed script takes its link and list along", `${await kept("one-list.md")} ${await kept("two-lists.md")}`);
+  // Tab two adds a shot tab one has not seen: Unlink there changes nothing, says so and shows it. The next Unlink goes.
+  await reopenIn(two, "one-list.md");
+  await addShot(two, "Unseen in one");
+  const unlink = async () => { await one.send("Page.bringToFront"); await one.click(`#viewSwitch [data-view="board"]`); await one.click(`#board [data-act="unlink"]`); };
+  await unlink();
+  const line = `document.querySelector("#board .board__problem")`;
+  check(await one.until(`${line}?.checkVisibility() && ${line}.textContent === "Not saved: the B-roll list was changed in another tab"`, "the Storyboard says so"), "B-roll, two tabs: Unlink leaves a list with shots it has not shown", await one.eval(`document.querySelector(".board__bar").textContent`));
+  check(await one.eval(`document.querySelector("#board").textContent.includes("Unseen in one")`), "B-roll, two tabs: and shows them");
+  if (process.env.SHOTS) await shot(one, "unlink-refused");
+  await unlink();
+  await one.until(`!document.querySelector('#board [data-act="unlink"]')`, "the second Unlink goes");
+  check(await kept("one-list.md") === "[false,0]", "B-roll, two tabs: then the link and the list go together", await kept("one-list.md"));
+  await noErrors(one, "B-roll, two tabs (one)");
+  await noErrors(two, "B-roll, two tabs (two)");
+  await profile.close();
+}
+// SHOTS=<folder>: pictures of what is new on screen, at 1280 and 390 px.
+async function shot(page, name) {
+  const { writeFileSync } = await import("node:fs");
+  for (const width of [1280, 390]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: width < 500 });
+    await sleep(300);
+    writeFileSync(`${process.env.SHOTS}/${name}-${width}.png`, Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  }
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+}
+
 // 8. Share to edit: a guest's typing reaches the host's file through the host's own save; the guest's browser keeps
 // no copy and Ctrl+S there writes nothing.
 async function runShare() {
@@ -808,7 +1022,7 @@ async function runShare() {
 }
 
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
-for (const run of [runNewScript, runDraft, runDiskFile, runMoveToFile, runMoveCopyStays, runMoveOpenElsewhere, runSameMoment, runSwitch, runBrollLink, runPageHide, runTwoTabs, runStudioVideo, runShare]) {
+for (const run of [runNewScript, runDraft, runDiskFile, runMoveToFile, runMoveCopyStays, runMoveOpenElsewhere, runSameMoment, runSwitch, runBrollLink, runPageHide, runTwoTabs, runStudioVideo, runAskedLast, runDiskTwoTabs, runScriptGone, runBrollTwoTabs, runShare]) {
   if (only && !only.includes(run.name)) continue;
   try { await run(); } catch (e) { check(false, `${run.name} stopped`, e.message); }
 }

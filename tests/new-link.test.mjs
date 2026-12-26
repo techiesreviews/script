@@ -242,14 +242,6 @@ test("new-script link: a guest's tab, or an address that is also an edit link, i
   assert.deepEqual(await go({ hash: "#room=abcdefghijklmnopqrstuv&k=" + "a".repeat(43) + "&" + words.slice(1) }), []);
 });
 
-test("new script from words: the open counter is wired into loadText", () => {
-  // Both "meanwhile" checks rely on it; the vm tests replace openedNow, so this checks the real one.
-  const from = APP.indexOf("\nfunction loadText(");
-  assert.ok(from > 0);
-  assert.match(APP.slice(from, APP.indexOf("\n}\n", from)), /\n  opens\+\+;\n/);
-  assert.match(APP, /\nconst openedNow = \(\) => opens;\n/);
-});
-
 test("new script from words: a script the person opened meanwhile is never replaced", () => {
   // openScript waits for the names in use and the browser copy; a click on New script or Reopen in that gap wins,
   // and the new script waits in the recent scripts instead (TOOLS-548 review: the link opens right at page load).
@@ -257,10 +249,10 @@ test("new script from words: a script the person opened meanwhile is never repla
   const from = app.indexOf("async function openScript(");
   const body = app.slice(from, app.indexOf("\n}\n", from));
   const branch = body.slice(body.indexOf("if (args.markdown != null) {"));
-  assert.match(branch, /const was = openedNow\(\);/);
+  assert.match(branch, /const mine = takeNumber\(\);/);
   const waits = branch.indexOf("await createBrowserScript(");
-  const keep = branch.indexOf("if (made && (!safe || openedNow() !== was)) {");
-  const refuse = branch.indexOf("if (openedNow() !== was) return { error:");
+  const keep = branch.indexOf("if (made && (!safe || !isNewest(mine))) {");
+  const refuse = branch.indexOf("if (!isNewest(mine)) return { error:");
   const loads = [branch.indexOf("loadText(args.markdown, { name, handle: made.handle"), branch.indexOf("loadText(args.markdown, { name });")];
   assert.ok(waits > 0 && keep > waits && refuse > keep, "checked after the waits: a browser copy is kept, an unsaved one refused");
   assert.match(branch.slice(keep, refuse), /await remember\(made\.handle, true\)/, "the kept copy waits in the recent scripts");
