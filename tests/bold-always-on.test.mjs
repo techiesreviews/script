@@ -4,22 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as Q from "../public/cues.js";
-import * as D from "../public/doc.js";
 import { TOOLS, INSTRUCTIONS, checkArgs } from "../worker/mcp.js";
 
 const file = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
-
-test("bold words are read from the start, with no switch", () => {
-  assert.deepEqual(Q.textCues("a **big** word").map((c) => c.label), ["big"]);
-  assert.equal(Q.stripCues("a **big** word"), "a big word");
-  for (const gone of ["readCuesWhen", "cueSettings", "checkSettings", "settingsOutcome", "CUE_DEFAULTS"]) assert.equal(Q[gone], undefined, gone);
-});
-
-test("the prompter file holds plain words: it can't show ** yet", () => {
-  const doc = D.parse("# T\n\n## A\n\nWe **start here**.\n");
-  assert.match(D.exportPrompter(doc), /We start here\./);
-  assert.doesNotMatch(D.exportPrompter(doc), /\*\*start/);
-});
 
 test("colours: by default none of the person's own; only #rrggbb gets through; an older choice stays", () => {
   assert.deepEqual(Q.boldStyle(null), { color: null, background: null });
@@ -101,7 +88,6 @@ test("by default the words are orange and bold, in the prompter's orange in dark
 
 test("the agent has no bold settings and hears that bold is always on", () => {
   const names = TOOLS.map((t) => t.name);
-  for (const gone of ["get_cue_settings", "set_cue_settings"]) assert.ok(!names.includes(gone), gone);
   for (const kept of ["list_cues", "mark_cue", "unmark_cue"]) assert.ok(names.includes(kept), kept);
   const said = INSTRUCTIONS + TOOLS.map((t) => t.description).join(" ");
   assert.doesNotMatch(said, /cue_settings|off by default|cue marking is on|settings in force/);

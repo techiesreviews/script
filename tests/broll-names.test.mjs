@@ -1,18 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { underFreeName } from "../public/saving.js";
 import * as Doc from "../public/doc.js";
 import { createHandleStore } from "../public/handle-store.js";
+import { functionSource } from "./helpers.mjs";
 
 // Run the app's naming boundary with IndexedDB failures, without starting its UI.
-const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-function functionSource(name) {
-  const start = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(source)?.index;
-  assert.notEqual(start, undefined, name);
-  return source.slice(start, source.indexOf("\n}", start) + 2);
-}
 
 // `blocked`: the browser blocks the site's storage as a whole, so local storage refuses too (TOOLS-460).
 function fixture({ blocked = false } = {}) {

@@ -5,6 +5,7 @@ import { RoomClient, newRoom, makeLink, parseLink, protocols, LOG_MAX, sha256hex
 import { createOutbox } from "../public/together-adapter.js";
 import { createHash } from "node:crypto";
 import { applyOps, cloneBlocks } from "../public/together/ops.js";
+import { fakeCtx } from "./helpers.mjs";
 
 const tick = () => new Promise((r) => setImmediate(r));
 const settle = async (n = 30) => { for (let i = 0; i < n; i++) await tick(); };
@@ -14,27 +15,7 @@ async function waitFor(fn, ms = 3000) {
   return fn();
 }
 
-/* ---------- A fake Durable Object context and fake sockets ---------- */
-function fakeCtx() {
-  const data = new Map();
-  const sockets = [];
-  const ctx = {
-    alarm: null,
-    storage: {
-      get: async (k) => structuredClone(data.get(k)),
-      put: async (k, v) => { data.set(k, structuredClone(v)); },
-      setAlarm: async (t) => { ctx.alarm = t; },
-      getAlarm: async () => ctx.alarm,
-      deleteAlarm: async () => { ctx.alarm = null; },
-      deleteAll: async () => { data.clear(); ctx.erased = true; },
-      data,
-    },
-    acceptWebSocket(ws, tags) { ws.tags = tags; sockets.push(ws); },
-    getWebSockets(tag) { return sockets.filter((s) => !s.closed && (!tag || s.tags.includes(tag))); },
-    setWebSocketAutoResponse() {},
-  };
-  return ctx;
-}
+/* ---------- Fake sockets ---------- */
 // The room's side of a socket. `peer` gets what the room sends.
 class ServerSocket {
   constructor(peer) { this.peer = peer; this.att = null; this.closed = false; this.sent = []; }
@@ -421,7 +402,7 @@ test("together: a guest whose base is too old gets a fresh snapshot, and its cha
 });
 
 test("together: stop sharing ends the room for guests, and the link no longer works", async () => {
-  const { rooms, creds, host, guest } = await session([para("p1", "abc")]);
+  const { rooms, host, guest } = await session([para("p1", "abc")]);
   const g = await guest("Ana");
   const asks = [];
   host.on.message = (m) => asks.push(m);
@@ -434,7 +415,6 @@ test("together: stop sharing ends the room for guests, and the link no longer wo
   const late = await guest("Late");
   assert.equal(late.c.status, "ended");
   assert.equal(rooms.size, 1);
-  void creds;
 });
 
 const allSame = (ha, ...gs) => gs.every((g) => g.a.text() === ha.text() && !g.c.pending);

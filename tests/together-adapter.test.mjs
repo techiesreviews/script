@@ -6,7 +6,6 @@ import { readBlocks, applyToDoc, docFromSnapshot, docMeta, validAttrs, validBloc
 import { diff, validOps } from "../public/together/ops.js";
 
 const sample = readFileSync(new URL("../public/samples/demo-good-script.md", import.meta.url), "utf8");
-const copy = (doc) => D.cloneDoc(doc);
 
 // What a guest receives in a snapshot gives back the host's file byte for byte.
 test("adapter: a snapshot rebuilds the script exactly, LF and CRLF", () => {
@@ -22,7 +21,7 @@ test("adapter: a snapshot rebuilds the script exactly, LF and CRLF", () => {
 test("adapter: edits made with doc.js travel as operations and give the same file", () => {
   for (const eol of ["\n", "\r\n"]) {
     const host = D.parse(sample.replace(/\n/g, eol));
-    const guest = copy(host);
+    const guest = D.cloneDoc(host);
     const paras = host.blocks.filter((b) => b.type === "para");
     const steps = [
       (d) => D.setContent(d, paras[0].id, D.contentOf(D.blockById(d, paras[0].id)) + " More words."),

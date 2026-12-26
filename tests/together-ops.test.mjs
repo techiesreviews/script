@@ -51,10 +51,8 @@ test("ops: merge while someone types in the joined block", () => {
 });
 
 test("ops: two structure changes on one block are a conflict", () => {
-  const s = doc("abc");
   assert.throws(() => transformOps([{ type: "split", blockId: "b0", at: 1, newId: "x", attrs: {} }], [{ type: "remove", blockId: "b0" }], true), Conflict);
   assert.doesNotThrow(() => both(doc("a", "b"), [{ type: "remove", blockId: "b0" }], [{ type: "split", blockId: "b1", at: 0, newId: "x", attrs: {} }]));
-  void s;
 });
 
 // Random edits on random documents: whatever two people do at the same time, both orders agree.

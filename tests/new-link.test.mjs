@@ -245,9 +245,8 @@ test("new-script link: a guest's tab, or an address that is also an edit link, i
 test("new script from words: a script the person opened meanwhile is never replaced", () => {
   // openScript waits for the names in use and the browser copy; a click on New script or Reopen in that gap wins,
   // and the new script waits in the recent scripts instead (TOOLS-548 review: the link opens right at page load).
-  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const from = app.indexOf("async function openScript(");
-  const body = app.slice(from, app.indexOf("\n}\n", from));
+  const from = APP.indexOf("async function openScript(");
+  const body = APP.slice(from, APP.indexOf("\n}\n", from));
   const branch = body.slice(body.indexOf("if (args.markdown != null) {"));
   assert.match(branch, /const mine = takeNumber\(\);/);
   const waits = branch.indexOf("await createBrowserScript(");

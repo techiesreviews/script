@@ -12,11 +12,13 @@ import { createSaving, sameWords, underFreeName } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf, writtenStore } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-// A function or one-line const as app.js has it; "" when app.js has none of that name.
+// A function or one-line const as app.js has it; a name app.js does not have fails here.
 function source(name) {
   const fn = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(APP)?.index;
   if (fn !== undefined) return APP.slice(fn, APP.indexOf("\n}", fn) + 2);
-  return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
+  const line = new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0];
+  if (!line) throw new Error(`app.js has no ${name}`);
+  return line.replace("const", "var");
 }
 const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
@@ -70,8 +72,8 @@ function makeTab(w) {
     askedSeq: 0, numbers: 0, making: 0, LS: "", writtenStore, localStorage: kept, slash: {}, brollStatus: () => "none", deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && (a.helper || b.helper ? sameHelperHandle(a, b) : a.id === b.id && a.name === b.name)),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, placeFor: async () => null, remember: async () => {},
     openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, askingSeq: 0, scriptProblem: () => "", selectTitle: nothing, renderSaveState: nothing,
-    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], brollKey: String, listKey: String, store,
-    idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
+    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], store,
+    readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
       "loadBroll", "recogniseHelperFiles", "offerAsks", "brollIfAsks", "adoptKept", "dropKept"].map((n) => [n, nothing])),
   };
@@ -931,7 +933,7 @@ test("app: a script whose file is gone offers a copy, and stays open while its w
 function tabWithAsides(w) {
   const t = w.tab(), held = [], source2 = ["leaveScript", "keptFor", "dropKept", "holdOpen", "leftGone", "saveKept"].map(source).join("\n");
   Object.assign(t.box, {
-    Aside, sameWords, asides: [], places: [], RECENT_MAX: 9, ui: { view: "script" }, scrollY: 0, commandNow: () => null, brollShots: () => [], renderKept() {}, arrived: new Map(),
+    Aside, sameWords, asides: [], places: [], RECENT_MAX: 9, ui: { view: "script" }, scrollY: 0, commandNow: () => null, brollShots: () => [], renderKept() {},
     copies: { open: async (names) => { held.push([names].flat().filter(Boolean)); } }, isInBrowser: async () => true, adoptKept(k) { t.state.asks = k.asks; },
   });
   vm.runInContext(source2, t.box);
@@ -1180,12 +1182,12 @@ function gate() {
 const soon = (p) => Promise.race([p, settle()]); // what was asked for, or as long as a test waits
 // A tab with every way to open a script. A script "# a" is open with words typed in it, unless `empty`.
 async function tabForOpening(w, empty) {
-  const t = tabWithAgent(w), { box } = t, shown = [];
+  const t = tabWithAgent(w), { box } = t;
   let next = null, lookup = null; // the gate of what is asked for now, and of the agent's next look at the recent scripts
   t.forgotten = [];
   Object.assign(box, {
     browserSaving: true, canPick: true, FILE_TYPES: [], window: { showOpenFilePicker: async () => [box.picked] }, permitted: async (h, ask) => ask || !h.locked,
-    recentScripts: async () => { const found = [box.picked].filter(Boolean).map((handle) => ({ name: handle.name, handle })), g = lookup; lookup = null; await g?.pass(); return found; }, replaced: null, showReplaced: (r) => shown.push(r), putScript: (doc) => { t.state.doc = doc; },
+    recentScripts: async () => { const found = [box.picked].filter(Boolean).map((handle) => ({ name: handle.name, handle })), g = lookup; lookup = null; await g?.pass(); return found; }, replaced: null, showReplaced: () => {}, putScript: (doc) => { t.state.doc = doc; },
     nameTaken: async () => (n) => w.files.has(n), SAMPLE: { url: "/demo", name: "demo.md" }, fetch: async () => { await next.pass(); return { ok: true, text: async () => "# Demo\n" }; },
     forget: async (h) => { t.forgotten.push(h.name); },
     copies: { open: async () => {}, discard: async (name) => w.files.delete(name), rename: async () => false },
@@ -1246,7 +1248,7 @@ for (const [first, one] of Object.entries(WAYS)) {
           const start = async (way, id, g) => { g.video = way.video && id; t.on(null); const no = await way.before?.(t, id); if (no?.error) return [Promise.resolve(no)]; t.on(g); if (way.before) t.box.picked.getFile = t.handle(id).getFile; const p = Promise.resolve(way.do(t, id, g)).catch((e) => ({ threw: e })); await soon(Promise.race([g.reached, p])); return [p]; }; // in a list: it is not waited for here
           const [p1] = await start(one, "b", g1), before = t.state.doc && t.text();
           const [p2] = await start(two, "c", g2);
-          const marked = t.aside?.opening != null && (t.box.isOpening?.(t.aside) ?? true);
+          const marked = t.aside?.opening != null && t.box.isOpening(t.aside);
           const refused = /waiting for the person/.test((await Promise.race([p2, null]))?.error ?? "");
           const fails = how.includes("fails") && !one.unsaved, order = how.endsWith("last") ? [[g2, p2, true], [g1, p1, !how.includes("fails")]] : [[g1, p1, !how.includes("fails")], [g2, p2, true]];
           // Nobody asked for what the Studio opens by itself, so it never takes the place of what was asked for.
@@ -1327,8 +1329,7 @@ test("a read that never ends blocks no later script, and says it could not open 
 });
 
 test("Reopen keeps offering a script that was only overtaken by another one", async () => {
-  const w = browser({ b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, true), g = gate(), forgotten = [];
-  t.box.forget = async (h) => { forgotten.push(h.name); };
+  const w = browser({ b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, true), g = gate();
   t.on(g);
   t.box.lastHandle = t.handle("b");
   const p = t.box.reopen();
@@ -1337,21 +1338,20 @@ test("Reopen keeps offering a script that was only overtaken by another one", as
   g.finish();
   await soon(p);
   await settle();
-  assert.deepEqual([t.text(), forgotten], ["# c\n", []]);
+  assert.deepEqual([t.text(), t.forgotten], ["# c\n", []]);
 });
 
 test("Reopen keeps offering a script whose file is only slow to answer", async () => {
-  const w = browser({ b: "# b\n" }), t = await tabForOpening(w, true), late = [], forgotten = [];
-  t.box.forget = async (h) => { forgotten.push(h.name); };
+  const w = browser({ b: "# b\n" }), t = await tabForOpening(w, true), late = [];
   t.box.setTimeout = (fn) => { late.push(fn); };
   t.box.lastHandle = { ...t.handle("b"), getFile: () => new Promise(() => {}) };
   t.box.reopen();
   for (let i = 0; i < 2; i++) { await settle(); late.splice(0).forEach((fn) => fn()); }
   await settle();
-  assert.deepEqual(forgotten, []);
+  assert.deepEqual(t.forgotten, []);
   t.box.lastHandle.getFile = async () => { throw new Error("moved"); };
   await t.box.reopen();
-  assert.deepEqual(forgotten, ["b.md"]);
+  assert.deepEqual(t.forgotten, ["b.md"]);
 });
 
 test("an open_script that opens nothing leaves the script the person asked for alone", async () => {
@@ -1421,7 +1421,7 @@ test("a script kept aside takes its agent's answer from the moment another scrip
   await g.reached;
   assert.ok(t.aside.opening != null, "while it opens it takes none");
   await t.open(t.handle("c", null));
-  assert.equal(t.box.isOpening?.(t.aside), false);
+  assert.equal(t.box.isOpening(t.aside), false);
   g.finish();
   await p;
   assert.deepEqual([t.text(), t.box.asides.map((s) => s.handle.id), t.aside.opening], ["# c\n", ["b"], undefined]);

@@ -109,5 +109,7 @@ test("workflow: only a tested push to dev updates the preview, at that commit, t
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), order.join(" "));
   assert.equal(preview.match(/if: steps\.tip\.outputs\.current == 'true'/g)?.length, 2, "a newer commit on dev stops the deploy and the check");
   assert.doesNotMatch(preview, /continue-on-error|script-editor(?!-preview)/);
-  for (const line of workflow.split("\n").filter((l) => /wrangler" /.test(l))) assert.match(line, /--env preview/);
+  const runs = workflow.split("\n").filter((l) => /wrangler" /.test(l));
+  assert.ok(runs.length, "a wrangler run");
+  for (const line of runs) assert.match(line, /--env preview/);
 });

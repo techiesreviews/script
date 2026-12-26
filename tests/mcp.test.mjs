@@ -30,12 +30,12 @@ function fakeRelay({ tab = true, authorized = true, blocked = false, results = {
     }),
   };
 }
-async function rpc(body, { relay = fakeRelay(), token = TOKEN, origin, method = "POST", raw, now } = {}) {
+async function rpc(body, { relay = fakeRelay(), token = TOKEN, origin, method = "POST", raw } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (origin) headers.Origin = origin;
   const req = new Request(BASE, { method, headers, body: method === "POST" ? (raw ?? JSON.stringify(body)) : undefined });
-  const res = await handleMcp(req, now ? { ...relay, now } : relay);
+  const res = await handleMcp(req, relay);
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers, relay };
 }
@@ -246,7 +246,7 @@ test("sketch_shot: schema, limits, and get_script describes the B-roll", async (
   assert.match(up.description, /PUT.*PNG, JPEG or WebP, at most 6 MB.*imageId/);
   // Step K2: a use frees its place; 24 can wait; pictures from sketch_shot go in at once with Undo.
   assert.match(up.description, /Up to 24 pictures that are sent but not used yet can wait.*a call that uses one frees its place at once/);
-  assert.doesNotMatch(up.description, /12/);
+  assert.doesNotMatch(up.description, /\b12 (?:pictures|images)\b/i);
   // Step K3: cut to the frame and small; line drawings always work.
   assert.match(up.description, /cuts it to the storyboard frame \(260 : 140\), makes it at most 640 × 345 and small \(WebP or JPEG\)/);
   assert.match(INSTRUCTIONS, /Without an image tool, draw line drawings \(svg\): they always work\./);
