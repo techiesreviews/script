@@ -10,7 +10,6 @@ import { detectLayout, resolvePaths, openBrowserVideoFolder, LAYOUT_FLAT } from 
 
 export { listState, settleFolder, folderNote, detectLayout, resolvePaths };
 
-export const FOLDER_NAMES = ["script.md", "prompter.md", "recording-notes.md", "b-roll.md", "b-roll.json"];
 // Cue files are written by hand after the script is final; a folder that already has them keeps them.
 export const FOLDER_KEEP = ["prompter.md", "recording-notes.md"];
 export const RECEIPT_NAME = "save-receipt.md";
@@ -131,10 +130,9 @@ const FILE_ROLE = {
 export function resolveFolderFilePath(name, paths = resolvePaths(LAYOUT_FLAT)) {
   if (Object.hasOwn(FILE_ROLE, name)) return paths[FILE_ROLE[name]];
   if (name.startsWith(`${PICTURES}/`)) {
-    const picDir = paths.brollPicturesDir || PICTURES;
-    return `${picDir}/${name.slice(PICTURES.length + 1)}`;
+    return `${paths.brollPicturesDir}/${name.slice(PICTURES.length + 1)}`;
   }
-  const scriptPath = paths.script || "script.md";
+  const scriptPath = paths.script;
   const slash = scriptPath.lastIndexOf("/");
   return slash > 0 ? `${scriptPath.slice(0, slash)}/${name}` : name;
 }
@@ -146,16 +144,6 @@ export async function inspectVideoFolder(dir) {
     return { layout: folder.layout, paths: folder.paths, folder };
   }
   return { layout: LAYOUT_FLAT, paths: resolvePaths(LAYOUT_FLAT), folder: null };
-}
-
-/** Open a video folder (6-folder or flat) and resolve its script.md (and optional b-roll.md) file handles. */
-export async function openVideoFolder(dir) {
-  const { layout, paths, folder } = await inspectVideoFolder(dir);
-  const scriptPath = resolveFolderFilePath("script.md", paths);
-  const brollPath = resolveFolderFilePath("b-roll.md", paths);
-  const scriptHandle = await fileHandleAt(dir, scriptPath);
-  const brollHandle = await fileHandleAt(dir, brollPath);
-  return { layout, paths, folder, scriptPath, brollPath, scriptHandle, brollHandle };
 }
 
 const missing = (e) => e?.name === "NotFoundError";

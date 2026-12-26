@@ -12,7 +12,7 @@ import { DurableObject } from "cloudflare:workers";
 import { PAIR_IDLE_MS } from "../public/agent-link.js";
 
 export const ALARM_SLACK_MS = 60_000;
-export const IMAGE_PART = 256 * 1024;
+const IMAGE_PART = 256 * 1024;
 // A tab's use moves the end of the pairing at most once an hour, so a busy tab does not write on every reload.
 const TOUCH_EVERY_MS = 60 * 60 * 1000;
 const HASH_RE = /^[0-9a-f]{64}$/;

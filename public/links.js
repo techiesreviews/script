@@ -8,7 +8,7 @@ import { addLink, spokenView } from "./cues.js";
 // The prompter's own patterns: link words hold no brackets and at least one letter that is not a space; the address
 // may hold one level of brackets, as Wikipedia addresses do.
 const TEXT_LINK = /\[([^[\]]*[^\s[\]][^[\]]*)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/gi;
-export const LINK_LINE_RE = /^-\s*(?:(.+?):\s+)?(https?:\/\/\S+)\s*$/;
+const LINK_LINE_RE = /^-\s*(?:(.+?):\s+)?(https?:\/\/\S+)\s*$/;
 const ADDRESS_RE = /^https?:\/\/(?:[^\s()]|\([^\s()]*\))+$/i;
 export const LINK_LIMITS = { links: 30, url: 2000 };
 const WORDY = /[\p{L}\p{N}]/u;

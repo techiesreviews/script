@@ -15,7 +15,7 @@ function history(limit = 300) {
   const state = { doc: Doc.parse("# Throwaway\n\nOriginal words.\n"), undo: [], redo: [], asks: [], lastStep: null };
   const context = { state, Doc, Changes, together: null, Date, UNDO_LIMIT: limit, TYPING_GROUP_MS: 1000,
     getCaret: () => null, byId: (id) => Doc.blockById(state.doc, id),
-    followAnchors() {}, reanchorAll() {}, renderAll() {}, hideBar() {}, changed() {}, emit() {},
+    followAnchors() {}, reanchorAll() {}, renderAll() {}, hideBar() {}, changed() {},
     setSpan() {}, brollApi: null, Span: null, // a selection across paragraphs (TOOLS-470) is never drawn here
   };
   runInNewContext(`${section}\nthis.api = { checkpoint, undo, redo, checkpointBrollMove, queueBrollHistory };`, context);

@@ -151,12 +151,6 @@ function marksAlign(from, to) {
   at[from.length] = to.length;
   return { at, stayed };
 }
-/** Where each offset of `from` is in `to`, when only "*" marks differ between them: an anchor follows its own characters,
- *  never a search through the text. An offset on a mark goes to the next character that stays. */
-export function marksMap(from, to) {
-  const { at } = marksAlign(from, to);
-  return (x) => at[x];
-}
 /** Where a range of `from` goes in `to`: from its first character to just after its last one that stays, so its end never
  *  slides past a closing mark. */
 export function marksRange(from, to) {

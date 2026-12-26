@@ -100,7 +100,6 @@ test("saving: auto-save waits 1.5 s on the clock it is given, then writes to the
   assert.deepEqual(files.log, [["a.md", "# A\n\nOne. Two.\n"]]);
   assert.equal(script.savedText, ed.text);
   assert.equal(script.fileModified, files.disk.get("a.md").lastModified);
-  assert.equal(script.savedAt, time.t);
   assert.deepEqual(files.disk.get("a.md").text, ed.text);
   assert.ok(events.some((e) => e[0] === "written" && e[1] === "a.md"));
   // An auto-save never shows the browser's permission prompt.
@@ -838,7 +837,7 @@ test("saving: Ctrl+S where neither the browser nor a file picker can save downlo
   s.time.t = 90_000;
   await plain.save();
   assert.deepEqual(s.files.log, [["download", "demo.md", "# Demo\n\nTyped.\n"]]);
-  assert.deepEqual([s.script.savedText, s.script.fileModified, s.script.savedAt, s.script.handle], ["# Demo\n\nTyped.\n", 90_000, 90_000, null]);
+  assert.deepEqual([s.script.savedText, s.script.fileModified, s.script.handle], ["# Demo\n\nTyped.\n", 90_000, null]);
 });
 
 test("saving: drafts are kept by script name, and move with a rename", () => {

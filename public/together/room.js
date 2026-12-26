@@ -414,7 +414,7 @@ export class RoomClient {
     const ops = this.undoOps(ch);
     this.undoing = how;
     if (ch.kind === "span") this.made = ops;
-    try { this.adapter.apply(ops, { by: this.pid, local: true }); this.local(); } finally { this.undoing = false; this.made = null; }
+    try { this.adapter.apply(ops, { by: this.pid }); this.local(); } finally { this.undoing = false; this.made = null; }
     this.on.carets?.();
     return true;
   }
@@ -653,7 +653,7 @@ export class RoomClient {
       try {
         const [mine] = transformOps(diff(base, this.live), diff(base, fresh), false);
         live = applyOps(cloneBlocks(fresh), mine);
-      } catch { live = fresh; } // a clash on the same block: the host's text wins
+      } catch { /* a clash on the same block: the host's text wins */ }
     }
     if (this.pending && seen >= this.pending.seq) this.seq = Math.max(this.seq, seen);
     Object.assign(this, { v, pending: null, resyncing: false, synced: true, joining: false, mine: [] });

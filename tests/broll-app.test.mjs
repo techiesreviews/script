@@ -89,7 +89,7 @@ function stage({ guest = false } = {}) {
     FILE_TYPES: [], SAMPLE: { name: "demo-good-script.md" }, SAMPLE_BROLL: { url: "samples/demo-good-script-broll.md", name: "demo-good-script-broll.md" },
     isOpen: (a) => D.OPEN_STATUSES.includes(a.status), isBrollAnswer: (a) => a.status === "answered" && a.answer?.kind === "broll",
     byId: (id) => D.blockById(state.doc, id), wrapOf: () => null, baseName: () => "demo-good-script",
-    emit: note("emit"), changed: note("changed"), closeAsk: note("closeAsk"), validBy: (by) => by, offerAsks: note("offerAsks"),
+    changed: note("changed"), closeAsk: note("closeAsk"), validBy: (by) => by, offerAsks: note("offerAsks"),
     renderBlock: note("renderBlock"), getCaret: () => null, renderTocDots: note("renderTocDots"), renderAgent: note("renderAgent"),
     checkpointBrollMove: () => () => {}, queueBrollHistory: (run) => run(), refreshBar: note("refreshBar"), brollChanged: note("brollChanged"), schedulePersist: note("schedulePersist"),
     hideBar: note("hideBar"), closeCard: note("closeCard"), editorJump: note("editorJump"), placeOverText: note("placeOverText"),

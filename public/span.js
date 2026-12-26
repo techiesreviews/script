@@ -73,8 +73,7 @@ export function spanCopy(doc, span) {
  * at the very start of the first block. A heading keeps its text on one line; blank lines in the text make paragraphs.
  * Bold and links cut by the span are settled as a deletion in one block would be (no lone marks; a link keeps the words
  * that are left). `split`: Enter, a new block starts at the caret.
- * Works on a copy: returns { doc, id, caret: { id, offset }, removed: [ids], left, typed, rest, follow } (left: how much
- * of the first block stays before the join; typed: how long what was put in is, both as it ended up; rest: words of the
+ * Works on a copy: returns { doc, id, caret: { id, offset }, removed: [ids], rest, follow } (rest: words of the
  * last block are left after the span), or null when the edit is
  * refused because settled marks would turn the line into another kind of block (as one-block edits are refused).
  * `follow(side, start, end)`: where words the span left are now, for an ask on them: `side` "first" (a range of the first
@@ -111,7 +110,6 @@ export function replaceSpan(doc, span, text = "", { split = false } = {}) {
     }
   }
   steps.push(settled ? settled.follow : through(old, fix ? fix.gone.map(([a, b]) => ({ at: a, del: b - a })) : [{ at: left.length, del: old.length - left.length - right.length }]));
-  const kept = caret;
 
   // What is put in, at the join.
   if (put) {
@@ -206,7 +204,7 @@ export function replaceSpan(doc, span, text = "", { split = false } = {}) {
     if (to.start < 0 || !now || Doc.contentOf(now).slice(to.start, to.end) !== words) return null;
     return { ...to, quote: words };
   };
-  return { doc: next, id: block.id, caret: at, removed, left: kept, typed: caret - kept, rest, follow };
+  return { doc: next, id: block.id, caret: at, removed, rest, follow };
 }
 
 // Where a range of `text` is after these edits ([{ at, del, ins }], in the text's offsets): Cues.opsRange, or null when

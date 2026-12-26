@@ -287,7 +287,7 @@ export async function underFreeName(name, free, make) {
 /**
  * createSaving({ script, editor, files, browser, drafts, tab, gone, clock, on })
  * The caller keeps the open script's draft before it calls open() for another script.
- * - script: the open record; saving owns handle, name, inBrowser, blank, savedText, savedAt, fileModified, saving,
+ * - script: the open record; saving owns handle, name, inBrowser, blank, savedText, fileModified, saving,
  *   autoSaving, saveError, needsPermission, conflict and gone (its file is no longer there). No DOM; files and the clock are supplied below.
  * - editor: { ready(), doc(), text(), dirty(), paused() } — a script is open and the person may save it; its document
  *   object; its text as it would be saved; changed since the last save; a "/" command is being typed.
@@ -456,7 +456,6 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
             script.fileModified = written.modified;
             script.conflict = script.gone = false;
             script.savedText = text;
-            script.savedAt = clock.now();
             // A rename that fails leaves the old name; the text is saved either way.
             try { await on.written(handle); } catch { /* keeps its name */ }
           }
@@ -551,7 +550,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
             // that script's asks or words come back. Its own key only, never a name another script may go by.
             if (to !== handle.name) drafts.drop(to);
           }
-          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text, savedAt: clock.now() });
+          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text });
           return true;
         };
         if (to === from ? place() : await on.renamed(from, to, { clear: !!was, place })) {
@@ -570,7 +569,6 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         files.download(text, script.name);
         script.fileModified = clock.now(); // the downloaded copy is from now; the old file's day no longer fits it
         script.savedText = text;
-        script.savedAt = clock.now();
       }
     } catch (e) {
       if (mine === opened) script.saveError = e?.message || "Could not save.";
@@ -605,7 +603,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text));
       const place = () => {
         if (editor.doc() !== doc) return false;
-        Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, savedAt: clock.now(), needsPermission: false, conflict: false, gone: false });
+        Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
@@ -624,14 +622,14 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   }
 
   // Another script opens: its record starts from its file (a pending auto-save of the last one was flushed before).
-  function open({ handle = null, name, browser: inBrowser = false, savedText, modified = 0, fresh = false }) {
+  function open({ handle = null, name, browser: inBrowser = false, savedText, modified = 0 }) {
     opened++;
     // A waiting click without a file (the demo's Ctrl+S during its Save as) has nowhere to go once its script is left,
     // and never runs on the script opened now. Its words are in the draft the app keeps on leaving (loadText), which is
     // as new or newer, or the app found nothing unsaved.
     if (queue.waiting && !queue.waiting.handle) queue = { ...queue, waiting: null };
     Object.assign(script, {
-      name, handle, inBrowser: !!handle && inBrowser, blank: "", savedText, savedAt: fresh ? 0 : modified,
+      name, handle, inBrowser: !!handle && inBrowser, blank: "", savedText,
       fileModified: modified, saveError: "", needsPermission: false, conflict: false, gone: false,
     });
     stop();

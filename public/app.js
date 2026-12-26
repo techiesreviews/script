@@ -34,7 +34,6 @@ const ICONS = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   camera: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
   prompter: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 9h10M8 12h8M10 21h4M12 17v4"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
   warn: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
   // The Model Context Protocol mark, drawn on 195 units: "Connect your agent" while it can be connected.
   mcp: '<g transform="scale(.1231)" stroke-width="14"><path d="M25 97.85 92.88 29.97a24 24 0 0 1 33.94 0 24 24 0 0 1 0 33.94L75.56 115.18"/><path d="M76.27 114.47 126.82 63.91a24 24 0 0 1 33.94 0l.36.36a24 24 0 0 1 0 33.94L99.72 159.6a8 8 0 0 0 0 11.31l12.61 12.61"/><path d="M109.85 46.94 59.65 97.15a24 24 0 0 0 0 33.94 24 24 0 0 0 33.94 0l50.2-50.21"/></g>',
@@ -104,7 +103,6 @@ const state = {
   name: "",
   handle: null,
   savedText: "",
-  savedAt: 0,
   fileModified: 0,
   inBrowser: false, // saved in the browser, not in a file on the computer (step J)
   blank: "", // a new script's first text: left untouched, it is removed from the browser (step J)
@@ -160,9 +158,6 @@ const clock = (t) => {
   return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 };
 const baseName = () => state.name.replace(/\.(md|markdown|txt)$/i, "") || "script";
-function emit(type, ask) {
-  document.dispatchEvent(new CustomEvent("scripteditor:ask", { detail: { type, ask: structuredClone(ask) } }));
-}
 function editable(el) {
   el.contentEditable = "plaintext-only";
   if (el.contentEditable !== "plaintext-only") el.contentEditable = "true";
@@ -634,9 +629,8 @@ function fillBlock(el, b) {
   el._decos = decos.length;
   el._chips = chips;
   // Messages from the agent: one small line under the block.
-  const wrap = el.closest(".line") || el.parentElement?.closest(".line");
   const msgs = decos.filter((d) => ((d.kind === "ask" && d.ask.status === "answered") || d.kind === "landed") && d.ask.answer?.message);
-  const host = wrap || null;
+  const host = el.closest(".line");
   if (host) {
     host.querySelectorAll(":scope > .line__msg, :scope > .ask-note").forEach((m) => m.remove());
     if (askNotes.has(b.id)) {
@@ -951,7 +945,7 @@ function historyStep(undoing) {
 }
 function restore(snap, to) {
   // A step that put the agent's change in (or took it out) says what its ask becomes: undone or kept, unmarked.
-  const { back, closed } = Changes.landStep(state.asks, snap.land);
+  const { back } = Changes.landStep(state.asks, snap.land);
   // A step across paragraphs (TOOLS-470) also says which selection shows once it is taken (`span`) and where its shots
   // go (`shots`, placed in its turn below); the step it leaves for the other list carries the other side of both.
   const across = snap.span !== undefined || snap.shots ? { span: snap.otherSpan ?? null, otherSpan: snap.span ?? null } : {};
@@ -972,7 +966,6 @@ function restore(snap, to) {
     if (old && a !== z && a.replace(/\*/g, "") === z.replace(/\*/g, "")) followAnchors(b.id, z, Cues.marksRange(a, z), { skip: putBack?.back });
   }
   state.lastStep = null;
-  if (closed) emit(closed.status, closed);
   reanchorAll();
   renderAll(snap.caret && byId(snap.caret.id) ? snap.caret : null);
   hideBar();
@@ -997,7 +990,6 @@ function redo() {
 /* ---------- Ask anchors follow edits ---------- */
 function closeAsk(a, status) {
   a.status = status;
-  emit(status, a);
 }
 // Returns true when an anchor moved or was dropped.
 function reanchorBlock(id) {
@@ -1870,7 +1862,6 @@ function landAgentCues(plan, mode, by) {
   for (const p of parts) {
     arrived.set(p.ask.id, now);
     state.asks.push(p.ask);
-    emit("kept", p.ask);
   }
   markBase();
   together?.localAs("agent");
@@ -2287,7 +2278,6 @@ function addAsk({ blockId, start, end, action, typed = "", by, onlyBy = null }) 
   unmarkOver(blockId, start, end);
   const ask = Doc.makeAsk(state.doc, { blockId, start, end, action, instruction: action === "ask" ? typed : undefined, by });
   state.asks.push(ask);
-  emit("created", ask);
   renderBlock(blockId, getCaret());
   changed();
   offerAsks();
@@ -2312,7 +2302,7 @@ export function receiveAnswer(askId, answer) {
     ask.answeredBy = validBy(answer.by);
     ask.status = "answered";
     // A new text or an addition goes straight in (step F); a note shows beside its text.
-    if (Changes.goesStraightIn(ask, clean)) { emit("answered", ask); return landAnswer(ask); }
+    if (Changes.goesStraightIn(ask, clean)) return landAnswer(ask);
     renderBlock(ask.blockId, getCaret());
   } else if (clean.kind === "links") {
     // The whole script's links (step G): nothing changes when none can go in, and the ask waits for another answer.
@@ -2324,10 +2314,8 @@ export function receiveAnswer(askId, answer) {
     ask.status = "answered";
     const caret = getCaret();
     for (const id of new Set(clean.marks.map((m) => m.blockId))) renderBlock(id, caret);
-    emit("answered", ask);
     settleVoice(ask);
   }
-  if (ask.scope === "selection") emit("answered", ask);
   renderVoice();
   changed();
   return true;
@@ -2338,7 +2326,6 @@ export function takeAsk(askId, by) {
   ask.status = "taken";
   ask.takenAt = new Date().toISOString();
   if (by) ask.takenBy = validBy(by);
-  emit("taken", ask);
   if (ask.scope === "selection") renderBlock(ask.blockId, getCaret());
   if (ask.scope === "broll") renderBroll();
   renderVoice();
@@ -2351,7 +2338,6 @@ export function requestVoiceCheck() {
   for (const a of state.asks) if (a.scope === "script" && a.action === "voice" && isOpen(a)) closeAsk(a, "cancelled");
   const ask = Doc.makeAsk(state.doc, { scope: "script", action: "voice", by: me });
   state.asks.push(ask);
-  emit("created", ask);
   renderAll(getCaret());
   changed();
   offerAsks();
@@ -2364,7 +2350,6 @@ export function requestLinks() {
   for (const a of state.asks) if (a.scope === "script" && a.action === "links" && isOpen(a)) closeAsk(a, "cancelled");
   const ask = Doc.makeAsk(state.doc, { scope: "script", action: "links", by: me });
   state.asks.push(ask);
-  emit("created", ask);
   renderAgent();
   changed();
   offerAsks();
@@ -2444,7 +2429,6 @@ function landScriptLinks(ask, clean, by) {
   ask.answeredBy = by;
   checkpoint("agent", res.parts[0].blockId, before);
   if (!together?.active) state.undo.at(-1).land = { id: ask.id, status: "undone", also: res.parts.map((p) => p.ask.id) };
-  emit("answered", ask);
   closeAsk(ask, "kept");
   const now = Date.now();
   for (const p of res.parts) {
@@ -2456,7 +2440,6 @@ function landScriptLinks(ask, clean, by) {
     if (by) p.ask.answeredBy = by;
     arrived.set(p.ask.id, now);
     state.asks.push(p.ask);
-    emit("kept", p.ask);
   }
   markBase();
   together?.localAs("agent");
@@ -2476,7 +2459,6 @@ function undoChange(ask) {
   if (!res) { renderBlock(b.id, getCaret()); changed(); return; }
   checkpoint("agent-undo", b.id, before);
   if (!together?.active) state.undo.at(-1).land = { id: ask.id, status: "kept" };
-  emit("undone", ask);
   moveAsks(b.id, b.id, res.at, res.delta);
   reanchorBlock(b.id);
   followMarks();
@@ -2608,7 +2590,6 @@ $("#vcUse").addEventListener("click", () => {
     ask.answeredBy = voice.answeredBy ?? null;
     unmarkOver(b.id, r.start, r.end);
     state.asks.push(ask);
-    emit("answered", ask);
     landAnswer(ask); // the person picked the rewrite: it goes straight in, with Undo on the agent's name tag
     cueDrops.delete(ask.id); // no answer_ask waits to hear about dropped cues
   }
@@ -2698,7 +2679,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   closeCard();
   closeBroll();
   state.doc = kept ? kept.doc : Doc.parse(text);
-  saving.open({ handle, name, browser, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified, fresh });
+  saving.open({ handle, name, browser, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
   const freed = holdOpen();
   if (unused) freed.then(() => copies.discard(unused.name, unused.words)).then((gone) => { if (gone) { forget(unused.handle).catch(() => {}); dropKeys(unused.name); } }).catch(() => {});
   state.undo = kept ? kept.undo : [];
@@ -3166,7 +3147,7 @@ $("#fileInput").addEventListener("change", (e) => {
 
 function helperSaveExtras() {
   const doc = state.doc ? Doc.cloneDoc(slash.open ? Doc.withoutCommand(state.doc, slash) : state.doc) : null;
-  const brollMd = brollStatus() === "ok" ? brollApi?.exports?.()?.[0]?.text ?? null : null;
+  const brollMd = brollStatus() === "ok" ? brollApi.exports()[0].text : null;
   return { doc, brollMd };
 }
 const helperWritten = writtenStore(() => localStorage, `${LS}helperWrote:`);
@@ -3937,7 +3918,7 @@ $$("#editBar [data-act]").forEach((b) => (b.innerHTML = `${icon(ACT_ICON[b.datas
 // when a script has a linked list or B-roll asks, when the Storyboard opens, or when the agent sends B-roll; opening a
 // script without any of that downloads none of it. Until it is here, the app answers for it below: no list.
 // Bump with createBroll's: a tab opened before a release that loads the module after it stops instead of mixing them.
-const BROLL_SEAM = 8;
+const BROLL_SEAM = 9;
 let brollApi = null, brollLoading = null, brollFailed = false;
 // Before the module is here: the open script (`token`, which only opening another script changes), whether its link
 // is being looked up and the link found, the draft's "Check" flags and, for a guest, the host's list as it came last.
@@ -3974,7 +3955,7 @@ async function readKept(name, strict = false) {
 const brollHost = () => ({
   state, ui, scriptEl, $, $$, h, icon, esc, me, reduced, FILE_TYPES, SAMPLE, SAMPLE_BROLL, canPick, agent,
   isOpen, isBrollAnswer, byId, wrapOf, baseName, readContent, offsetIn, scriptView, personInput,
-  emit, changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
+  changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
   refreshBar, brollChanged, checkpointBrollMove, queueBrollHistory, schedulePersist: () => { clearTimeout(draftTimer); draftTimer = setTimeout(persistDraft, 400); },
   hideBar, closeCard, editorJump, placeOverText, positionSlash, setView, quietLine,
   getLinkKey, keyed, listKey, readKept, putLists, linkedNames: idbLinkedNames, idbPut, permitted, sameFile,
@@ -4389,7 +4370,7 @@ const relayProtocols = (key, agentKey) => ["script-editor", `t.${key}`, `a.${age
 function connectRelay() {
   clearTimeout(agent.timer);
   if (!agent.key) return;
-  try { agent.ws?.close(); } catch { /* closed */ }
+  agent.ws?.close();
   const ws = new WebSocket(relayUrl(), relayProtocols(agent.key, agent.agentKey));
   agent.ws = ws;
   agent.ready = false;
@@ -4427,7 +4408,7 @@ function onRelayMessage(m) {
   // forgets the pairing, never the mark.
   if (m.type === "ready") { agent.ready = true; agent.offer = null; agent.offerName = ""; store.set("pairedBefore", true); }
   else if (m.type === "agent") {
-    agent.info = { name: String(m.name || ""), version: String(m.version || "") };
+    agent.info = { name: String(m.name || "") };
     agent.state = "on";
     renderAgent();
   } else if (m.type === "call" && typeof m.id === "string") {
@@ -4443,7 +4424,7 @@ function forgetAgent() {
   dropWaiters();
   const ws = agent.ws;
   agent.ws = null;
-  try { ws?.close(1000, "bye"); } catch { /* closed */ }
+  ws?.close(1000, "bye");
   agent.key = null;
   agent.agentKey = null;
   agent.info = null;
@@ -4461,7 +4442,7 @@ function disconnectAgent() {
   agent.offerName = "";
   forgetAgent(); // clears any pending reconnect, the pairing and the menu state
   if (!key) return;
-  const close = () => { try { ws?.close(1000, "bye"); } catch { /* closed */ } };
+  const close = () => ws?.close(1000, "bye");
   const send = () => { try { ws.send(JSON.stringify({ type: "revoke" })); } catch { /* closed */ } setTimeout(close, 200); };
   try {
     if (!ws || ws.readyState >= WebSocket.CLOSING) ws = new WebSocket(relayUrl(), relayProtocols(key, agentKey));
@@ -4876,7 +4857,7 @@ $("#voiceGuideInput").addEventListener("change", async (e) => {
     renderVoiceGuide();
   } catch { renderVoiceGuide(`couldn't open ${file.name}`); }
 });
-setInterval(() => { try { if (agent.ws?.readyState === WebSocket.OPEN) agent.ws.send('{"type":"ping"}'); } catch { /* closed */ } }, 45_000);
+setInterval(() => { if (agent.ws?.readyState === WebSocket.OPEN) agent.ws.send('{"type":"ping"}'); }, 45_000);
 // An agent's pairing link (TOOLS-586): the fleet bridge opens https://script.techies.tools/#pair=<its key>&agent=<its
 // name> once. The key leaves the address bar at once. Never in a guest's tab.
 // - A browser that never paired takes it with no click: the first pairing.
@@ -5066,7 +5047,7 @@ function loadGuest(doc, name, sharedBroll = null) {
   closeCard();
   if (first) closeBroll();
   Object.assign(state, {
-    guest: true, locked: false, doc, name, handle: null, savedText: Doc.serialize(doc), savedAt: 0, saveError: "",
+    guest: true, locked: false, doc, name, handle: null, savedText: Doc.serialize(doc), saveError: "",
     needsPermission: false, conflict: false, gone: false, undo: [], redo: [], lastStep: null, pendingDraft: null, hint: null,
     // A fresh snapshot keeps the host's asks, placed again in the new copy; the first one starts with none.
     asks: first ? [] : fitAsks(state.asks, doc),
@@ -5161,17 +5142,13 @@ window.__scriptEditor = {
   // A drag across paragraphs still held, or its scrolling, is running (TOOLS-483).
   spanBusy: () => !!spanDrag || !!spanScroll,
   answer: receiveAnswer,
-  take: takeAsk,
   voiceCheck: () => requestVoiceCheck()?.id ?? null,
   asks: () => structuredClone(state.asks),
   markdown: () => (state.doc ? Doc.serialize(state.doc) : null),
   broll: () => (brollStatus() === "ok" ? brollShots().map(Doc.forAgent) : null),
   // The B-roll hooks answer at once while the B-roll module is here, else with a promise once it has loaded.
-  sketchAsk: () => brollHook((b) => b.requestSketches()?.id ?? null),
   planAsk: () => brollHook((b) => b.requestPlan()?.id ?? null),
   answerBroll: (askId, args) => brollHook((b) => b.answerBroll(state.asks.find((a) => a.id === askId), args, { id: "test", name: "Test" }) || true),
-  sketch: (askId, shotId, svg) => brollHook((b) => b.sketch(state.asks.find((a) => a.id === askId), shotId, svg, { id: "test", name: "Test" }) || true),
-  dropRoom: () => { try { together.room?.ws?.close(); } catch { /* closed */ } },
   room: () => (together.room ? { role: together.room.role, status: together.room.status, v: together.room.v, people: together.room.peopleList(), carets: together.room.caretList(), link: together.room.role === "host" ? together.room.link(location.origin) : null, settled: together.room.role === "guest" ? together.room.settled() : null, outbox: together.outbox.length } : null),
   ask: (blockIndex, start, end, action = "simpler", typed = "") => {
     const b = state.doc?.blocks[blockIndex];

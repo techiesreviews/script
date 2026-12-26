@@ -7,7 +7,7 @@ import { parsePairKey, sha256hex } from "./agent-link.js";
 
 // Bump with any change to the host createBroll takes or the interface it returns: app.js checks it, so a tab opened
 // before a release that loads this file after it never mixes the two.
-export const SEAM = 8;
+export const SEAM = 9;
 
 /**
  * createBroll(host) → the B-roll part, frozen. `host` is what it may use of the app (app.js brollHost): its state,
@@ -17,7 +17,7 @@ export function createBroll(host) {
   const {
     state, ui, scriptEl, $, $$, h, icon, esc, me, reduced, FILE_TYPES, SAMPLE, SAMPLE_BROLL, canPick, agent,
     isOpen, isBrollAnswer, byId, wrapOf, baseName, readContent, offsetIn, scriptView, personInput,
-    emit, changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
+    changed, closeAsk, validBy, offerAsks, renderBlock, getCaret, renderTocDots, renderAgent, agentBy,
     refreshBar, brollChanged, checkpointBrollMove, queueBrollHistory, schedulePersist, hideBar, closeCard, editorJump, placeOverText, positionSlash, setView, quietLine,
     getLinkKey, keyed, listKey, readKept, putLists, linkedNames, idbPut, permitted, sameFile, writeHandle, scriptKey,
     linkKey, readLink, listHeld, fileHeld,
@@ -485,7 +485,6 @@ export function createBroll(host) {
     const ask = Doc.makeAsk(state.doc, { scope: "broll", action: "sketch", by: me });
     ask.shots = missing.map((s) => ({ id: s.id, what: s.what, over: s.over, kind: s.kind }));
     state.asks.push(ask);
-    emit("created", ask);
     renderBroll();
     changed();
     offerAsks();
@@ -510,7 +509,6 @@ export function createBroll(host) {
     ask.answeredBy = validBy(by);
     ask.status = "answered";
     delete broll.problem[shotId];
-    emit("answered", ask);
     renderBroll();
     renderAgent();
     changed();
@@ -657,7 +655,7 @@ export function createBroll(host) {
     changed();
   }
   // `token`: the list's token as the Keep was made.
-  async function writeSketch(id, svg, token = broll.token) {
+  async function writeSketch(id, svg, token) {
     const next = await writeList((md) => Broll.setSketch(md, id, svg), { token, shots: [id], sketch: true, pics: [svg] });
     if (token !== broll.token) return;
     const { shots, sketches } = Broll.parseBroll(next);
@@ -1366,7 +1364,6 @@ export function createBroll(host) {
     ask.answer = answer;
     ask.answeredBy = validBy(by);
     ask.status = "answered";
-    emit("answered", ask);
     // The selection's highlight and chip give way to the suggestions beside the lines.
     if (ask.scope === "selection" && byId(ask.blockId)) renderBlock(ask.blockId, getCaret());
     renderBroll();
@@ -1446,7 +1443,6 @@ export function createBroll(host) {
     if (!state.doc || planAsk()) return null;
     const ask = Doc.makeAsk(state.doc, { scope: "broll", action: "plan", by: me });
     state.asks.push(ask);
-    emit("created", ask);
     renderBroll();
     changed();
     offerAsks();
@@ -1748,7 +1744,6 @@ export function createBroll(host) {
       return { error: `${waiting} of your suggestions still wait for the person's Keep or Undo; at most ${OWN_OPEN_MAX} can wait at once${waiting < OWN_OPEN_MAX ? `, so send at most ${OWN_OPEN_MAX - waiting} now` : ". Ask them to keep or undo some first"}.` };
     }
     state.asks.push(ask);
-    emit("created", ask);
     receiveBroll(ask, checked.answer, agentBy());
     return { result: "Shown to the person beside the script lines and in the storyboard. They choose Keep or Undo per change; a kept add keeps its sketch." };
   }
@@ -1764,7 +1759,6 @@ export function createBroll(host) {
       ask = ownAsk("sketch", "Your own sketches, asked for in your chat.");
       ask.shots = [];
       state.asks.push(ask);
-      emit("created", ask);
     }
     if (!ask.shots.some((s) => s.id === shot.id)) ask.shots.push({ id: shot.id, what: shot.what, over: shot.over, kind: shot.kind });
     const atOnce = receiveSketch(ask, shot.id, svg.svg, agentBy());

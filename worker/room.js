@@ -9,12 +9,12 @@
 // No Cloudflare imports, so the tests can run it with a fake ctx and fake sockets.
 import { ENDED_KEEP_MS, PROTOCOL } from "../public/together/room.js";
 
-export { ENDED_KEEP_MS, PROTOCOL };
+export { PROTOCOL };
 export const HOST_GRACE_MS = 30_000;
 export const HOST_CHECK_MS = 24 * 60 * 60 * 1000;
 export const GUESTS_MAX = 20;
-export const GUEST_MESSAGE_MAX = 512 * 1024;
-export const NAME_MAX = 40;
+const GUEST_MESSAGE_MAX = 512 * 1024;
+const NAME_MAX = 40;
 export const CLOSE = { replaced: 4001, refused: 4003, ended: 4004, full: 4005 };
 // What a guest may send. "op", "ask" and "resync" go to the host; a caret goes to everyone else.
 const TO_HOST = new Set(["op", "ask", "resync"]);
@@ -24,7 +24,7 @@ function newPid() {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
   return "g" + [...bytes].map((b) => pidChars[b % pidChars.length]).join("");
 }
-export const cleanName = (name) => String(name ?? "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
+const cleanName = (name) => String(name ?? "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
 
 export class Room {
   constructor(ctx, env) {

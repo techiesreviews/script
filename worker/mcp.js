@@ -9,7 +9,7 @@ import { SKETCH_MAX, BROLL_LIMITS, IMAGE_UPLOAD_MAX } from "../public/broll.js";
 // A cueId holds its stretch's words (list_cues): as long as the script can be, plus the block id and the count.
 const CUE_ID_MAX = SCRIPT_LIMITS.markdown + 60;
 
-export const VERSION = "0.11.0";
+const VERSION = "0.11.0";
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 // The agent's Bearer token is its key of a pairing (public/agent-link.js). The 8-hour "se2-" tokens made by
 // POST /api/agent-token until TOOLS-586 are malformed now: 401 before any relay is touched.
@@ -272,7 +272,7 @@ export const TOOLS = [
     annotations: { readOnlyHint: false },
   },
 ];
-export const PROMPTS = [{ name: "watch_script", title: "Watch the script", description: "Set up a loop that waits for asks and answers each one." }];
+const PROMPTS = [{ name: "watch_script", title: "Watch the script", description: "Set up a loop that waits for asks and answers each one." }];
 
 /* ---------- Argument checks ---------- */
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -414,7 +414,6 @@ export function bearer(request) {
 // Every op message carries the hash of the agent's key (key); the key itself never leaves this function.
 export async function handleMcp(request, { relayFor }) {
   const url = new URL(request.url);
-  if (request.method === "GET" || request.method === "DELETE") return json({ error: "Method not allowed" }, 405, { Allow: "POST" });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, { Allow: "POST" });
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) return rpcError(null, -32600, "Requests from other websites are refused.", 403);
@@ -475,7 +474,7 @@ export async function handleMcp(request, { relayFor }) {
       const args = params.arguments ?? {};
       const problem = checkArgs(name, args);
       if (problem) return rpcResult(id, textResult(problem, true));
-      const wait = name === "wait_for_asks" ? Math.min(25, Math.max(0, args.waitSeconds ?? 25)) : 0;
+      const wait = name === "wait_for_asks" ? args.waitSeconds ?? 25 : 0;
       const timeout = name === "wait_for_asks" ? (wait + 5) * 1000 : CALL_TIMEOUT_MS;
       const r = await relay.op({ op: "call", tool: name, args: name === "wait_for_asks" ? { waitSeconds: wait } : args, timeout });
       if (r.status === "unauthorized") return refused(r);

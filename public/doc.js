@@ -215,7 +215,7 @@ export function setContent(doc, id, content) {
     const lead = parsed.blocks[0].sep;
     const at = indexOf(doc, id);
     let pos = 0;
-    const made = parsed.blocks.map((pb, i) => {
+    parsed.blocks.forEach((pb, i) => {
       const last = i === parsed.blocks.length - 1;
       const head = pb.type === "heading" || pb.type === "title";
       const b = i === 0 ? block : { id: freshId(doc), type: pb.type, text: "", sep: eolize(pb.sep) };
@@ -233,9 +233,7 @@ export function setContent(doc, id, content) {
       b.text = eolize(text);
       result.pieces[i] = { id: b.id, start, prefix: head ? prefixOf(b).length : 0 };
       if (i > 0) { doc.blocks.splice(at + i, 0, b); result.created.push(b); }
-      return b;
     });
-    void made;
   }
   normalizeTitles(doc);
   // A script has one title: a "# " line that stays plain text (or became the title) hides what it hides now.
@@ -345,7 +343,7 @@ export function titleOf(doc) {
 }
 
 /* ---------- Exports ---------- */
-const collapse = (s) => s.replace(/[ \t]*\r?\n[ \t]*/g, " ").replace(/\s+/g, " ").trim();
+const collapse = (s) => s.replace(/\s+/g, " ").trim();
 const spokenParas = (doc) => outline(doc).sections.filter((s) => s.spoken).flatMap((s) => s.blocks.filter((b) => b.type === "para"));
 
 // The camera script shows only the spoken words: a link's words without its address, no link lines.
@@ -495,7 +493,7 @@ export function makeAsk(doc, { blockId, start, end, action, instruction, by, sco
     id: newId(10),
     scope,
     action,
-    instruction: (instruction ?? ACTIONS[action]?.instruction ?? "").trim() || ACTIONS[action]?.instruction || "",
+    instruction: instruction?.trim() || ACTIONS[action]?.instruction || "",
     by,
     createdAt: now.toISOString(),
     status: "waiting",
@@ -673,10 +671,8 @@ export function checkAnswer(ask, args, doc) {
         || (typeof l.url !== "string" || !safeUrl(l.url) ? `Link ${i + 1}'s url must be a full https:// address (at most ${LIMITS.url} characters, no spaces).` : "");
       if (e) return { error: e };
     }
-  } else if (a.kind !== "note" && (typeof a.text !== "string" || !a.text.trim())) {
+  } else if (typeof a.text !== "string" || !a.text.trim()) {
     return { error: `A ${a.kind} answer needs text.` };
-  } else if (a.kind === "note" && (typeof a.text !== "string" || !a.text.trim())) {
-    return { error: "A note answer needs text." };
   }
   if (a.tone != null && a.tone !== "ok" && a.tone !== "look") return { error: "tone must be ok or look." };
   const answer = cleanAnswer(ask, a);
