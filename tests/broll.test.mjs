@@ -784,6 +784,36 @@ test("Keep gives the same file as the C3 functions; Keep all is one write in ord
   assert.equal(settleBroll({ changes: [{ state: "undone" }] }), "undone");
 });
 
+test("Keep reads the list once for 20 separate What updates and agrees with keeping changes in order", (t) => {
+  const rows = Array.from({ length: 25 }, (_, i) => `| B${i + 1} | **Fox** | Line ${i} | Camera |`);
+  const md = newList("Batch").replace("\n\n##", "\n" + rows.join("\n") + "\n\n##").replaceAll("\n", "\r\n");
+  const changes = rows.slice(5).map((_, i) => ({ op: "update", id: `B${25 - i}`, what: i ? "Dog | cat" : "Fox" }));
+  // Count whole-list reads instead of timing a busy test machine.
+  const split = String.prototype.split;
+  let reads = 0;
+  const spy = t.mock.method(String.prototype, "split", function (...args) {
+    if (args[0] === "\n" && this.startsWith("# Batch")) reads++;
+    return split.apply(this, args);
+  });
+  const result = applyBrollChangesReport(md, changes);
+  spy.mock.restore();
+  assert.equal(reads, 1);
+  assert.deepEqual(result, { markdown: changes.reduce(applyBrollChange, md), applied: changes.map(() => true) });
+
+  const remove = { op: "remove", id: "B25" };
+  const add = { op: "add", kind: "broll", what: "Bird", over: "New line", how: "Camera" };
+  const mixed = [...changes, remove, changes[0], add, changes[0]];
+  assert.deepEqual(applyBrollChangesReport(md, mixed), {
+    markdown: mixed.reduce(applyBrollChange, md), applied: [...result.applied, true, false, true, true],
+  });
+  // Clearing the only text in a row changes the automatic ids of later rows.
+  const auto = "| What | Over |\n| --- | --- |\n| Fox | |\n| Cat | Here |";
+  const clear = { op: "update", id: "#1", what: "**" };
+  assert.deepEqual(applyBrollChangesReport(auto, [clear, { ...clear, id: "#2", what: "Dog" }]), {
+    markdown: applyBrollChange(auto, clear), applied: [true, false],
+  });
+});
+
 /* ---------- Step C4 review: gone shots, whole words, what the agent sees ---------- */
 test("changes for a shot that is gone: one change per shot, not kept when it can't apply, and dropped as undone", () => {
   const doc = parse(SCRIPT);

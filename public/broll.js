@@ -632,19 +632,22 @@ export function updateShot(markdown, id, fields) {
   if (next.kind !== "motion" && r.shot.kind === "motion") next.how = (next.how || "").replace(/^Motion plate(?::\s*|$)/i, "");
   if (r.table.col.kind < 0 && (next.kind === "screen") !== r.table.screen) return addShot(removeRow(md, r.i), next);
   if (needsKind(r.table, next)) { md = withKindColumn(md, r.table); r = scan(md).rows.find((x) => x.shot.id === id); }
-  const { col } = r.table;
   return lineEdit(md, (text) => {
     const lines = text.split("\n");
-    const row = rawRow(lines[r.i]);
-    while (row.cells.length < r.table.width) row.cells.push(" ");
-    const set = (k, v) => { if (col[k] >= 0 && rawText(row.cells[col[k]]) !== v) row.cells[col[k]] = ` ${cell(v)} `; };
-    set("what", next.what);
-    set("over", next.over);
-    if (col.how >= 0 && (fields?.how != null || next.kind !== r.shot.kind || next.how !== r.shot.how)) set("how", howFor(r.table, next));
-    if (col.kind >= 0 && kindOf(rawText(row.cells[col.kind])) !== next.kind) row.cells[col.kind] = ` ${KIND_NAME[next.kind]} `;
-    lines[r.i] = joinRow(row);
+    lines[r.i] = updatedRow(lines[r.i], r, next, fields);
     return lines;
   });
+}
+function updatedRow(line, r, next, fields) {
+  const { col } = r.table;
+  const row = rawRow(line);
+  while (row.cells.length < r.table.width) row.cells.push(" ");
+  const set = (k, v) => { if (col[k] >= 0 && rawText(row.cells[col[k]]) !== v) row.cells[col[k]] = ` ${cell(v)} `; };
+  set("what", next.what);
+  set("over", next.over);
+  if (col.how >= 0 && (fields?.how != null || next.kind !== r.shot.kind || next.how !== r.shot.how)) set("how", howFor(r.table, next));
+  if (col.kind >= 0 && kindOf(rawText(row.cells[col.kind])) !== next.kind) row.cells[col.kind] = ` ${KIND_NAME[next.kind]} `;
+  return joinRow(row);
 }
 function removeRow(markdown, at) {
   return lineEdit(markdown, (text) => { const lines = text.split("\n"); lines.splice(at, 1); return lines; });
@@ -971,12 +974,30 @@ export function applyBrollChange(markdown, c) {
   if (c.op === "remove") return removeShot(markdown, c.id);
   return String(markdown ?? "");
 }
+// A What edit on a row with an Over leaves the row and its id in place. If any change
+// could affect a later lookup, discard these local edits and keep the whole list in order.
+function batchWhat(md, changes) {
+  if (!Array.isArray(changes) || changes.length < 2 ||
+      !changes.every((c) => c.op === "update" && typeof c.what === "string" && c.how == null && c.kind == null)) return;
+  const { lines, rows } = scan(md);
+  const byId = new Map(rows.map((r) => [r.shot.id, r]));
+  for (const c of changes) {
+    const r = byId.get(c.id);
+    if (!r || !r.shot.over || r.table.col.id !== 0 || r.table.col.kind >= 0) return;
+    byId.delete(c.id);
+    lines[r.i] = updatedRow(lines[r.i], r, { ...r.shot, what: c.what }, c);
+  }
+  return { markdown: lines.join(md.includes("\r\n") ? "\r\n" : "\n"), applied: changes.map(() => true) };
+}
+
 /**
  * Keep several in order, in one write: each change sees the ones before it. applied[i] says whether change i
  * really applied: an update or remove whose shot is no longer in the list changes nothing and is not kept.
  */
 export function applyBrollChangesReport(markdown, changes) {
   let md = String(markdown ?? "");
+  const batch = batchWhat(md, changes);
+  if (batch) return batch;
   const applied = [];
   for (const c of changes) {
     if (c.op !== "add" && !parseBroll(md).shots.some((s) => s.id === c.id)) { applied.push(false); continue; }
