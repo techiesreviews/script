@@ -9,7 +9,7 @@ import { fakeCtx } from "./helpers.mjs";
 class FakeSocket {
   constructor() { this.sent = []; this.closed = false; this.accepted = false; }
   accept() { this.accepted = true; }
-  send(text) { if (this.closed) throw new Error("closed"); this.sent.push(JSON.parse(text)); }
+  send(text) { if (this.closed) throw new Error("closed"); this.sent.push(typeof text === "string" ? JSON.parse(text) : text); }
   close(code = 1000, reason = "") { if (this.closed) return; this.closed = true; this.code = code; this.reason = reason; }
 }
 const pairs = [];
@@ -245,6 +245,49 @@ test("relay: only the newest tab receives calls; the older one hears 4001", asyn
   assert.equal(call.type, "call");
   await relay.webSocketMessage(b, JSON.stringify({ type: "result", id: call.id, result: { ok: 1 } }));
   assert.deepEqual(await waiting, { status: "ok", result: { ok: 1 }, error: undefined });
+});
+
+test("relay: a dropped tab releases concurrent calls and an image without waiting for their timers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { relay, tab } = relayWith({ t: T0 });
+  const ws = await tab();
+  const call = () => relay.op({ op: "call", tool: "get_script", key: AH });
+  const waiting = [call(), call(), relay.image({ code: "test", type: "image/png", bytes: new Uint8Array([1]) })];
+  await settle();
+  assert.ok(ws.sent.at(-1) instanceof ArrayBuffer);
+  assert.equal(relay.pending.size, 3);
+  await relay.webSocketClose(ws, 1006);
+  assert.equal(relay.pending.size, 0);
+  assert.deepEqual(await Promise.all(waiting), waiting.map(() => ({ status: "no-tab" })));
+  assert.deepEqual(await call(), { status: "no-tab" });
+  assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "ok" });
+});
+
+test("relay: a late close releases only the old tab's calls and leaves replacement replies and timeouts alone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { relay, tab } = relayWith({ t: T0 });
+  const old = await tab();
+  const call = () => relay.op({ op: "call", tool: "get_script", key: AH, timeout: 1000 });
+  const dropped = call();
+  await settle();
+  const oldId = old.sent.at(-1).id;
+  const current = await tab();
+  const delayed = call(), silent = call();
+  await settle();
+  assert.equal(relay.pending.size, 3);
+  await relay.webSocketClose(old, 4001);
+  assert.equal(relay.pending.size, 2);
+  assert.deepEqual(await dropped, { status: "no-tab" });
+  await relay.webSocketMessage(old, JSON.stringify({ type: "result", id: oldId, result: "late" }));
+  t.mock.timers.tick(999);
+  assert.equal(relay.pending.size, 2);
+  const calls = current.sent.filter(m => m.type === "call");
+  assert.equal(calls.length, 2);
+  await relay.webSocketMessage(current, JSON.stringify({ type: "result", id: calls[0].id, result: "received" }));
+  assert.equal((await delayed).result, "received");
+  t.mock.timers.tick(1);
+  assert.deepEqual(await silent, { status: "timeout" });
+  assert.equal(relay.pending.size, 0);
 });
 
 test("relay: the agent's name is sent to a tab that comes back", async () => {
