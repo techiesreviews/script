@@ -906,6 +906,7 @@ export function quoteSelection(doc, quote) {
   return selectQuote(doc, quote);
 }
 
+// checkBrollAnswer shares one quote index across additions. A standalone selection builds its own.
 function selectQuote(doc, quote, quotes) {
   const words = String(quote ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
