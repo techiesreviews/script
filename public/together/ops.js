@@ -242,8 +242,9 @@ export function diff(before, after, caret = null) {
       // The prefix is already in order. The map tells us this id is new.
       // Keep the usual checks when ids are ambiguous.
       if (unique && typeof b.id === "string" && (!i || (prev != null && work[i - 1]?.id === prev))) {
-        work.splice(i, 0, block);
-        have.set(b.id, block);
+        const inserted = plainIO.make(block.id, block.text, block.attrs);
+        work.splice(i, 0, inserted);
+        have.set(b.id, inserted);
         ops.push(op);
         return;
       }

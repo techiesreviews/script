@@ -154,3 +154,14 @@ test("diff: a paste between paragraphs does not search the document for each ins
   assert.ok(searches < paste.length, `${searches} searches for ${paste.length} inserts`);
   assert.deepEqual(applyOps(cloneBlocks([...before]), ops), after);
 });
+
+test("diff: editing a working block leaves the earlier insert intact", () => {
+  let reads = 0;
+  // The text changes between the insert and the final text comparison.
+  const first = { id: "p0", attrs: {}, get text() { return ++reads <= 2 ? "hello world" : "hello "; } };
+  const last = { id: "p1", text: "world", attrs: {} };
+  const ops = diff([], [first, last]);
+  assert.equal(ops[0].block.text, "hello world");
+  assert.equal(ops.at(-1).type, "text");
+  assert.deepEqual(applyOps([], ops), [{ id: "p0", text: "hello ", attrs: {} }, last]);
+});
