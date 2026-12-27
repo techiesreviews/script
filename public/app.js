@@ -120,7 +120,6 @@ const state = {
   preCaret: null,
   pendingDraft: null,
   frontOpen: false,
-  hint: null,
   guest: false, // in someone else's shared script (step D): no saving, B-roll, agent, export or sharing
   locked: false, // a guest whose host stopped sharing
 };
@@ -249,7 +248,6 @@ function blockShell(b) {
   el.dataset.id = b.id;
   el.dataset.type = b.type;
   // While "Unsaved changes from … · Restore · Discard" shows, the script is read-only, so no edit is lost.
-  if (b.id === state.hint) el.dataset.placeholder = "Type / for parts"; // a brand-new script's first spoken line
   if (state.pendingDraft || state.locked) el.contentEditable = "false";
   else editable(el);
   if (b.type !== "heading") wrap.append(el);
@@ -1972,7 +1970,7 @@ bar.addEventListener("focusin", paintBarSel);
 bar.addEventListener("focusout", (e) => { if (!bar.contains(e.relatedTarget)) CSS.highlights?.delete("bar-selection"); });
 
 /* The input: an ask in the person's words, or a typed command (edit-bar.js). A grey ghost shows the rest of the suggestion
-   after the caret; Tab or the Tab key takes it, Up and Down switch it, Enter sends what is typed. */
+   after the caret; Tab or the checkmark takes it, Up and Down switch it, Enter sends what is typed. */
 const askCan = () => ({ spoken: !!barSel?.spoken, addBroll: canAddBroll(), guest: !!state.guest });
 const ASK_HISTORY = "askHistory";
 // For screen readers: the ghost is hidden from them. A suggestion waits for a pause in the typing.
@@ -1999,12 +1997,12 @@ function renderAsk() {
   if (say !== askSayWant) { askSayWant = say; sayAsk(say, blocked ? 0 : 400); }
   $("#askGhost").scrollLeft = askInput.scrollLeft;
   askTab.dataset.on = String(!!g);
-  askTab.title = g ? `Accept “${g.text}”${g.count > 1 ? ` (${g.at + 1} of ${g.count}; Up and Down switch)` : ""}` : "";
+  askTab.title = g ? `Accept “${g.text}”` : "";
   askSend.disabled = !!barSending || !plan || blocked;
   if (blocked) askInput.setAttribute("aria-invalid", "true");
   else askInput.removeAttribute("aria-invalid");
 }
-// The address field: no ghost or Tab key; Enter (or Send) links once a full address is typed.
+// The address field: no ghost or checkmark; Enter (or Send) links once a full address is typed.
 function renderLinkField() {
   $("#askGhost span").textContent = "";
   $("#askGhost b").textContent = "";
@@ -2673,7 +2671,6 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   seenMarks.clear();
   state.pendingDraft = null;
   state.frontOpen = false;
-  state.hint = null;
   setBrollFlags(kept && keptFlags(kept));
   hideBanner();
   if (kept) adoptKept(kept);
@@ -3353,7 +3350,7 @@ async function makeScript(mine) {
   const doc = { blocks: [], tail: "\n", eol: "\n" };
   const t = Doc.insertBlock(doc, null, "title", "Untitled script");
   t.sep = "";
-  const hint = Doc.insertBlock(doc, t.id, "para", "").id;
+  Doc.insertBlock(doc, t.id, "para", "");
   const text = Doc.serialize(doc);
   // Saved in the browser at once (step J); where it can't be, it waits for the first save as before.
   let made = null, name = "untitled-script.md";
@@ -3373,7 +3370,6 @@ async function makeScript(mine) {
     remember(made.handle, true).catch(() => {});
   }
   state.doc = doc;
-  state.hint = hint;
   state.savedText = text;
   renderTop();
   renderAll();
@@ -4004,7 +4000,6 @@ function brollChanged() {
   together?.sync(); // the host shares the list with guests when it changed
   const ok = brollStatus() === "ok";
   for (const b of $$('#exportMenu [data-export="broll"], #exportMenu [data-export="storyboard"]')) b.disabled = !ok;
-  for (const n of $$('#exportMenu [data-note="broll"]')) n.hidden = ok;
   renderFolderNote(); // a note about the list follows it: it clears once the list is ready
   if (ok) recogniseHelperFiles();
 }
@@ -4201,7 +4196,6 @@ function pickSlash(partId) {
   }
   // A line that held only the command gives its place to the part.
   const replaceId = Doc.lineToReplace(state.doc, id, state.asks);
-  if (replaceId && replaceId === state.hint) state.hint = null;
   const res = Doc.insertPart(state.doc, id, part.id, { replaceId });
   renderAll(res.caret);
   changed();
@@ -5023,7 +5017,7 @@ function loadGuest(doc, name, sharedBroll = null) {
   if (first) closeBroll();
   Object.assign(state, {
     guest: true, locked: false, doc, name, handle: null, savedText: Doc.serialize(doc), saveError: "",
-    needsPermission: false, conflict: false, gone: false, undo: [], redo: [], lastStep: null, pendingDraft: null, hint: null,
+    needsPermission: false, conflict: false, gone: false, undo: [], redo: [], lastStep: null, pendingDraft: null,
     // A fresh snapshot keeps the host's asks, placed again in the new copy; the first one starts with none.
     asks: first ? [] : fitAsks(state.asks, doc),
   });

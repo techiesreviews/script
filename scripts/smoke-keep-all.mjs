@@ -711,7 +711,7 @@ async function runSlimBar(width, height) {
   check(await page.eval(`(() => { const f = document.querySelector("#askForm").getBoundingClientRect(), b = document.querySelector("#boldBtn").getBoundingClientRect(), l = document.querySelector("#linkBtn").getBoundingClientRect(); const before = (x) => f.left > x.left || f.top >= x.bottom; return before(b) && before(l) && l.left > b.left; })()`), `${tag}: B, then the link icon, sit before the input`);
   check(await page.eval(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), `${tag}: no sideways scroll`);
 
-  // The ghost, and the Tab key that never changes the input's size.
+  // The ghost, and the checkmark that never changes the input's size.
   const inputBox = `(() => { const r = document.querySelector("#askInput").getBoundingClientRect(); return r.width + "x" + r.height; })()`;
   const sizeBefore = await page.eval(inputBox);
   await page.click("#askInput");
@@ -722,9 +722,9 @@ async function runSlimBar(width, height) {
   check((await page.eval(barOpen)) && (await script()) === start && !(await newAsks()).length, `${tag}: Enter with an empty input does nothing`);
   await page.send("Input.insertText", { text: "s" });
   await sleep(120);
-  check((await page.eval(ghost)) === "horter" && (await page.eval(tabOn)), `${tag}: typing s: the ghost shows the rest of Shorter and the Tab key shows`, await page.eval(ghost));
+  check((await page.eval(ghost)) === "horter" && (await page.eval(tabOn)), `${tag}: typing s: the ghost shows the rest of Shorter and the checkmark shows`, await page.eval(ghost));
   await page.shot(`${width}-bar-ghost`);
-  check((await page.eval(inputBox)) === sizeBefore, `${tag}: the Tab key doesn't change the input's size`, `${sizeBefore} ${await page.eval(inputBox)}`);
+  check((await page.eval(inputBox)) === sizeBefore, `${tag}: the checkmark doesn't change the input's size`, `${sizeBefore} ${await page.eval(inputBox)}`);
   const aligned = await page.eval(`(() => { const m = document.createElement("canvas").getContext("2d"), i = document.querySelector("#askInput"), c = getComputedStyle(i); m.font = c.font; const b = document.querySelector("#askGhost b").getBoundingClientRect(), left = i.getBoundingClientRect().left + parseFloat(c.paddingLeft) + m.measureText(i.value).width; return Math.abs(b.left - left); })()`);
   check(aligned <= 1.5, `${tag}: the ghost starts right after the typed letters`, aligned);
   const live = `document.querySelector("#askLive").textContent`;
@@ -742,12 +742,12 @@ async function runSlimBar(width, height) {
   check((await page.eval(value)) === "Shorter" && (await page.eval(`document.activeElement.id`)) === "askInput", `${tag}: Tab takes the ghost and stays in the input`, await page.eval(value));
   check(!(await page.eval(tabOn)) && (await page.eval(inputBox)) === sizeBefore, `${tag}: after Tab: no ghost, same size`);
   check(/Accepted: Shorter/.test(await page.eval(live)), `${tag}: what Tab took is read out`, await page.eval(live));
-  // The Tab key can be pressed too (no Tab key on a phone).
+  // The checkmark can be pressed too (no Tab key on a phone).
   await page.eval(`(() => { const i = document.querySelector("#askInput"); i.value = "si"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
   await sleep(80);
   await page.click("#askTab");
   await sleep(100);
-  check((await page.eval(value)) === "Simpler" && (await page.eval(`document.activeElement.id`)) === "askInput", `${tag}: pressing the Tab key takes the ghost`, await page.eval(value));
+  check((await page.eval(value)) === "Simpler" && (await page.eval(`document.activeElement.id`)) === "askInput", `${tag}: pressing the checkmark takes the ghost`, await page.eval(value));
   await closeBar();
   check(!(await page.eval(barOpen)) && (await script()) === start, `${tag}: Escape closes and changes no text`);
 
@@ -853,13 +853,13 @@ async function runSlimBar(width, height) {
   await page.click("#askInput");
   await page.send("Input.imeSetComposition", { text: "sh", selectionStart: 2, selectionEnd: 2 });
   await sleep(120);
-  check((await page.eval(ghost)) === "orter" && (await page.eval(tabOn)), `${tag}: while composing: the ghost and the Tab key show`, await page.eval(ghost));
+  check((await page.eval(ghost)) === "orter" && (await page.eval(tabOn)), `${tag}: while composing: the ghost and the checkmark show`, await page.eval(ghost));
   for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 229, ...(type === "keyDown" ? { text: "\r" } : {}) });
   await sleep(120);
   check((await page.eval(barOpen)) && !(await newAsks()).length, `${tag}: an Enter that ends a composition sends nothing`);
   await page.click("#askTab");
   await sleep(120);
-  check((await page.eval(value)) === "Shorter", `${tag}: the Tab key takes the ghost during a composition`, await page.eval(value));
+  check((await page.eval(value)) === "Shorter", `${tag}: the checkmark takes the ghost during a composition`, await page.eval(value));
   await pressKey(page, "Enter", "Enter", 13, "\r");
   const composed = await newAsks();
   check(composed[0]?.action === "shorter", `${tag}: then a normal Enter sends it`, JSON.stringify(composed.map((a) => a.action)));

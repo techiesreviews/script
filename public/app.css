@@ -476,7 +476,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .edit-bar__button[aria-pressed="true"] { border-color: var(--accent); }
 .edit-bar__ask {
   --ask-fs: 0.85rem;
-  /* The field stays at least 200 px wide while there is room: the room for the padding, Tab key and Send is added on. Under that, B takes a row of its own. */
+  /* The field stays at least 200 px wide while there is room: the room for the padding, accept button and Send is added on. Under that, B takes a row of its own. */
   display: flex; align-items: center; flex: 1 1 calc(200px + 0.5rem + 3.1rem + var(--send-size, 2rem) + 4px); gap: 2px; padding-inline-start: 0.5rem;
   border-radius: var(--radius); background: var(--raised);
 }
@@ -497,13 +497,10 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .edit-bar__field[data-state="sending"] input { color: transparent; caret-color: transparent; }
 .edit-bar__field[data-state="sending"] input::placeholder { color: transparent; }
 .edit-bar__spin { flex: none; inline-size: 0.9rem; block-size: 0.9rem; border: 2px solid var(--line-strong); border-block-start-color: var(--accent); border-radius: 50%; }
-/* The Tab key always takes its room, so showing it never changes the input's size. */
+/* The accept button always takes its room, so showing it never changes the input's size. */
 .edit-bar__tab { display: grid; place-items: center; flex: none; inline-size: 3.1rem; min-block-size: 2.25rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .edit-bar__tab[data-on="false"] { visibility: hidden; }
-.edit-bar__tab kbd {
-  padding: 0.1rem 0.4rem; border: 1px solid var(--line-strong); border-block-end-width: 2px; border-radius: var(--radius-small);
-  background: var(--surface); color: var(--muted); font: 600 0.72rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
+.edit-bar__tab .i { color: var(--muted); }
 .edit-bar__send { display: grid; place-items: center; flex: none; inline-size: 2rem; block-size: 2rem; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--muted); cursor: pointer; }
 .edit-bar__send:active:enabled { background: var(--pressed); }
 .edit-bar__send:disabled { color: var(--faint); cursor: default; }
@@ -516,7 +513,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 #script[data-span] .block { caret-color: transparent; }
 @media (hover: hover) and (pointer: fine) {
   .edit-bar__button:enabled:hover, .edit-bar__send:enabled:hover { background: var(--hover); }
-  .edit-bar__tab:hover kbd { border-color: var(--muted); color: var(--text); }
+  .edit-bar__tab:hover .i { color: var(--text); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .edit-bar:not([hidden]) { animation: lift-in 160ms var(--ease-out); }
@@ -871,8 +868,6 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 @media (pointer: coarse) { .slash-menu__item { min-block-size: 2.75rem; } }
 @media (hover: hover) and (pointer: fine) { .slash-menu__item[aria-selected="false"]:hover { background: var(--hover); } }
 @media (prefers-reduced-motion: no-preference) { .slash-menu:not([hidden]) { animation: lift-in 120ms var(--ease-out); } }
-/* "Type / for parts" on a brand-new script's empty first line (Lex kept it, 2026-10-28). */
-.block[data-placeholder]:empty::before { content: attr(data-placeholder); position: absolute; color: var(--faint); pointer-events: none; }
 
 /* ---------- Working together (step D): people in the top bar, Share to edit, joining with a name ---------- */
 .people { display: flex; align-items: center; padding-inline: 0.3rem 0.2rem; }
