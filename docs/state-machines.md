@@ -533,7 +533,7 @@ Type: explicit. Risk: low. Tests: tests/worker-relay.test.mjs covers these moves
 | --- | --- | --- | --- | --- |
 | none | first tab connects | paired | none | `worker/relay.js` fetch |
 | paired | second tab | paired | older tab closed with 4001 | `worker/relay.js` fetch |
-| paired | a tab's socket closes | paired | only calls and images waiting on that socket return `no-tab` | `worker/relay.js` webSocketClose |
+| paired | a tab's socket closes or reports an error while closed | paired | only calls and images waiting on that socket return `no-tab` | `worker/relay.js` webSocketClose |
 | paired | Disconnect or expiry | ended | none | `worker/relay.js` end |
 | paired | alarm with a tab open | paired | time extended | `worker/relay.js` alarm |
 
