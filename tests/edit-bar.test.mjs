@@ -216,12 +216,15 @@ test("bold colours: always on screen and never past the sides", () => {
   assert.equal(pop({ x: -40 }).x, 8);
 });
 
-test("the bar's markup: the word count, B, then the input with its ghost, Tab key and Send; no old buttons", () => {
+test("the bar's markup: the word count, B, then the input with its ghost, Accept and Send; no old buttons", () => {
   const html = file("public/index.html");
   const bar = html.slice(html.indexOf('<div class="edit-bar" id="editBar"'), html.indexOf('<div class="slash-menu"'));
   const order = ['id="ebLabel"', 'id="boldBtn"', 'id="boldPop"', 'id="askForm"', 'id="askGhost"', 'id="askInput"', 'id="askSending"', 'id="askTab"', 'type="submit"'].map((k) => bar.indexOf(k));
   assert.ok(order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])), `order: ${order}`);
   for (const gone of ["edit-bar__button--voice", 'id="brollBtn"', 'id="moreBtn"', 'id="suggestBroll"', 'id="brollMenu"', 'id="addBroll"', 'data-act="shorter"', 'data-act="simpler"', 'data-act="like"']) assert.ok(!bar.includes(gone), gone);
+  assert.ok(bar.includes('id="askTab" data-icon="check"'));
+  assert.ok(!html.includes("<kbd>Tab") && !html.includes("try Shorter") && !html.includes("Link a B-roll list first"));
+  assert.ok(!file("public/app.js").includes("Type / for parts"));
   assert.match(bar, /<input id="askInput"[^>]*maxlength="500"/);
   assert.match(bar, /<input id="askInput"[^>]*aria-label="[^"]+"/);
   assert.match(bar, /<input id="askInput"[^>]*enterkeyhint="send"/);
@@ -236,7 +239,7 @@ test("every command is named for screen readers", () => {
   for (const name of ["Shorter", "Simpler", "Sound like me", "B-roll", "Add B-roll", "More"]) assert.ok(hint.includes(name), name);
 });
 
-test("the Tab key takes its room all the time, so showing it never changes the input's size", () => {
+test("the accept button takes its room all the time, so showing it never changes the input's size", () => {
   const css = file("public/app.css");
   const slot = css.match(/\.edit-bar__tab \{[^}]*\}/)?.[0] ?? "";
   assert.match(slot, /flex: none/);

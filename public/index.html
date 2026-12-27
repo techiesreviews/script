@@ -64,11 +64,11 @@
         </div>
         <div class="menu__group" role="group" aria-labelledby="exportB">
           <p class="menu__head" id="exportB">B-roll</p>
-          <button class="menu-action" type="button" data-export="broll" disabled><span data-icon="film"></span><span class="menu-action__text">B-roll list (.md)<span class="menu-action__note" data-note="broll">Link a B-roll list first</span></span></button>
+          <button class="menu-action" type="button" data-export="broll" disabled><span data-icon="film"></span><span class="menu-action__text">B-roll list (.md)</span></button>
         </div>
         <div class="menu__group" role="group" aria-labelledby="exportS">
           <p class="menu__head" id="exportS">Storyboard</p>
-          <button class="menu-action" type="button" data-export="storyboard" disabled><span data-icon="board"></span><span class="menu-action__text">Storyboard (.html)<span class="menu-action__note" data-note="broll">Link a B-roll list first</span></span></button>
+          <button class="menu-action" type="button" data-export="storyboard" disabled><span data-icon="board"></span><span class="menu-action__text">Storyboard (.html)</span></button>
         </div>
       </div>
     </div>
@@ -127,10 +127,10 @@
     <form class="edit-bar__ask" id="askForm">
       <div class="edit-bar__field" id="askField" data-state="idle">
         <div class="edit-bar__ghost" id="askGhost" aria-hidden="true"><span></span><b></b></div>
-        <input id="askInput" type="text" placeholder="Ask… try Shorter or Simpler" aria-label="Ask or type a command for this selection" aria-describedby="askHint" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" maxlength="500">
+        <input id="askInput" type="text" placeholder="Ask…" aria-label="Ask or type a command for this selection" aria-describedby="askHint" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" maxlength="500">
         <div class="edit-bar__sending" id="askSending" aria-hidden="true"><span class="edit-bar__spin"></span>Sending…</div>
       </div>
-      <button class="edit-bar__tab" id="askTab" type="button" tabindex="-1" aria-label="Accept suggestion (Tab)" data-on="false"><kbd>Tab</kbd></button>
+      <button class="edit-bar__tab" id="askTab" data-icon="check" type="button" tabindex="-1" aria-label="Accept suggestion (Tab)" data-on="false"></button>
       <button class="edit-bar__send" type="submit" aria-label="Send" data-icon="send" disabled></button>
     </form>
     <div class="menu bar-menu" id="moreMenu" role="menu" aria-label="More" popover>
