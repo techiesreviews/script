@@ -773,7 +773,10 @@ const OVER_WORDS = 8;
  * When a quote would first match another line, it takes more words until it doesn't.
  */
 export function overFor(doc, selection) {
-  const list = spokenBlocks(doc);
+  return overFromBlocks(doc, selection, spokenBlocks(doc));
+}
+
+function overFromBlocks(doc, selection, list) {
   const sel = (selection || []).filter((s) => list.some((b) => b.id === s.id));
   if (!sel.length) return "";
   const a = list.findIndex((b) => b.id === sel[0].id), z = list.findIndex((b) => b.id === sel.at(-1).id);
@@ -863,37 +866,67 @@ const OPS = ["add", "update", "remove"];
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const oneLine = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 
+// Keep each paragraph's offsets alongside the text searched for all quotes in one answer.
+function quoteIndex(doc) {
+  const paras = outline(doc).sections.filter((s) => s.spoken).flatMap((s) => s.blocks.filter((b) => b.type === "para"));
+  const raw = paras.map((b) => contentOf(b));
+  const index = (views) => {
+    let joined = "";
+    const spans = paras.map((b, k) => {
+      const view = views?.[k], text = view?.plain ?? raw[k];
+      if (joined.length) joined += "\n\n";
+      const start = joined.length;
+      joined += text;
+      return { id: b.id, start, end: joined.length, map: view?.map };
+    });
+    return { joined, spans };
+  };
+  // Both the fallback search and Over need the words without cue marks. As in spokenBlocks,
+  // Over also reads links as their labels, while the quote search keeps the written links.
+  let views, plain, spoken;
+  const cueViews = () => views ??= raw.map((t) => t.includes("**") ? plainView(t) : null);
+  return {
+    raw: index(),
+    get plain() {
+      if (plain === undefined) plain = cueViews().some(Boolean) ? index(views) : null;
+      return plain;
+    },
+    get spoken() {
+      const cues = cueViews();
+      return spoken ??= paras.map((b, k) => ({ id: b.id, n: ` ${normalize(spokenText(cues[k]?.plain ?? raw[k]))} ` }));
+    },
+  };
+}
+
 /** The spoken text a quote stands for, as a selection [{ id, start, end }] across spoken paras ([] when not found).
  *  The quote must be word for word; any run of spaces or line breaks matches any other, so it may span lines. Found
  *  in the text as written first, else in the spoken text without the `**` marks of bold words (the offsets are then
  *  mapped back into the text with its marks, covering only what was quoted). */
 export function quoteSelection(doc, quote) {
+  return selectQuote(doc, quote);
+}
+
+function selectQuote(doc, quote, quotes) {
   const words = String(quote ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const paras = outline(doc).sections.filter((s) => s.spoken).flatMap((s) => s.blocks.filter((b) => b.type === "para"));
   // Whole words only: a quote may not start or end inside a word ("ackup", "spare ke").
   const edge = (w, side) => (/[\p{L}\p{N}]/u.test(side === "start" ? w[0] : w.at(-1)) ? (side === "start" ? "(?<![\\p{L}\\p{N}])" : "(?![\\p{L}\\p{N}])") : "");
   const re = new RegExp(edge(words[0], "start") + words.map(escRe).join("\\s+") + edge(words.at(-1), "end"), "u");
-  // texts: what is searched per para; map: where its characters are in the para's text (null: the same place).
-  const raw = paras.map((b) => contentOf(b));
-  const find = (texts, maps) => {
-    let joined = "";
-    const spans = paras.map((b, k) => { const text = texts[k], start = joined.length ? joined.length + 2 : 0; joined += (joined.length ? "\n\n" : "") + text; return { id: b.id, k, start, end: start + text.length }; });
+  const find = ({ joined, spans }) => {
     const m = re.exec(joined);
     if (!m) return [];
     const a = m.index, z = m.index + m[0].length;
     return spans.filter((p) => p.start < z && p.end > a).map((p) => {
-      const from = Math.max(a, p.start) - p.start, to = Math.min(z, p.end) - p.start, map = maps[p.k];
+      const from = Math.max(a, p.start) - p.start, to = Math.min(z, p.end) - p.start, map = p.map;
       return { id: p.id, start: map ? map[from] : from, end: map ? map[to - 1] + 1 : to };
     });
   };
-  const sel = find(raw, raw.map(() => null));
+  quotes ??= quoteIndex(doc);
+  const sel = find(quotes.raw);
   if (sel.length) return sel;
-  // The agent reads the spoken text without cue marks, so a quote may cross a bold edge: it is searched without the marks
-  // and mapped back (as quoteAcrossCues does), only as far as was quoted.
-  const views = raw.map((t) => plainView(t));
-  if (!views.some(Boolean)) return [];
-  return find(views.map((v, k) => (v ? v.plain : raw[k])), views.map((v) => v?.map ?? null));
+  // Search without cue marks only after trying the written text.
+  const plain = quotes.plain;
+  return plain ? find(plain) : [];
 }
 
 /** Asks answer_broll may answer: "Suggest B-roll" on a selection, a free "Ask…" on a selection, and "Plan B-roll". */
@@ -917,6 +950,7 @@ export function checkBrollAnswer(ask, args, { doc, shots = [] } = {}) {
   const touched = new Set();
   const idList = shots.length ? shots.map((s) => s.id).join(", ") : "none yet";
   const changes = [];
+  let quotes;
   for (const [i, c] of a.changes.entries()) {
     const at = `Change ${i + 1}`;
     if (!isObj(c) || !OPS.includes(c.op)) return { error: `${at}: op must be add, update or remove.` };
@@ -941,9 +975,10 @@ export function checkBrollAnswer(ask, args, { doc, shots = [] } = {}) {
       if (!oneLine(c.what)) return { error: `${at}: an add needs what.` };
       if (!oneLine(c.quote)) return { error: `${at}: an add needs quote, the exact spoken text the shot goes over.` };
       if (c.kind === "screen" && oneLine(c.how)) return { error: `${at}: a screen recording has no how.` };
-      const sel = quoteSelection(doc, c.quote);
+      quotes ??= quoteIndex(doc);
+      const sel = selectQuote(doc, c.quote, quotes);
       if (!sel.length) return { error: `${at}: the quote is not in the spoken text word for word: ${JSON.stringify(oneLine(c.quote).slice(0, 80))}.` };
-      changes.push({ op: "add", kind: c.kind, what: oneLine(c.what), how: c.kind === "screen" ? "" : oneLine(c.how), quote: oneLine(c.quote), over: overFor(doc, sel), why, ...(sketch ? { sketch } : {}), state: "open" });
+      changes.push({ op: "add", kind: c.kind, what: oneLine(c.what), how: c.kind === "screen" ? "" : oneLine(c.how), quote: oneLine(c.quote), over: overFromBlocks(doc, sel, quotes.spoken), why, ...(sketch ? { sketch } : {}), state: "open" });
       continue;
     }
     const shot = known.get(c.id);
