@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 661565 bytes; on first use: broll-app.js + broll.js, 173560 bytes
+ℹ startup: 25 files, 661565 bytes; on first use: broll-app.js + broll.js, 174344 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -126,6 +126,7 @@
 ✔ New script: storage the browser blocks opens an unsaved script, as without browser saving
 ✔ new script from words: a script the person opens during the wait stays open; the new one waits in the recent scripts (TOOLS-548)
 ✔ B-roll names: storage the browser blocks stops neither a rename nor the agent's new script
+✔ one answer reads unrelated paragraphs just as often for twenty shots as for one
 ✔ parses the demo list: 10 shots, 3 motion plates, 2 screen recordings, 10 sketches
 ✔ every demo shot is found on the demo script's lines, the range covers three lines
 ✔ a real list's shape: … inside quotes, through ranges, screen table, motion detection, not found
@@ -981,9 +982,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 979
+ℹ tests 980
 ℹ suites 0
-ℹ pass 979
+ℹ pass 980
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
