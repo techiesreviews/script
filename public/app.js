@@ -3740,8 +3740,15 @@ function watchBrowserScripts(files) {
   const watched = { ...files };
   for (const key of ["create", "rename", "discard", "remove", "afterMove"]) {
     watched[key] = async (...args) => {
-      try { return await files[key](...args); }
-      finally { recentChanged(); }
+      let result;
+      try { result = await files[key](...args); }
+      catch (error) {
+        // A failed write can leave a newly created file. A taken name never created one.
+        if (key === "create" && !error?.taken) recentChanged();
+        throw error;
+      }
+      if (result !== false) recentChanged(); // afterMove finishes without a return value
+      return result;
     };
   }
   return watched;
@@ -3759,25 +3766,28 @@ function showDelete({ button, name, pending }) {
     button.setAttribute("aria-label", `${name} is in use in another tab: not deleted`);
   }
 }
+function resetDelete(button, name) {
+  menuDeletes.delete(name);
+  button.disabled = false;
+  delete button.dataset.confirm;
+  delete button.dataset.refused;
+  button.className = "icon-btn scripts__remove";
+  button.innerHTML = icon("x");
+  button.setAttribute("aria-label", `Delete ${name}`);
+}
 function deleteButton(r) {
   const label = `Delete ${r.name}`;
   const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": label, "aria-live": "polite" });
-  function reset() {
-    if (x.disabled) return;
-    menuDeletes.delete(r.name);
-    delete x.dataset.confirm;
-    delete x.dataset.refused;
-    x.className = "icon-btn scripts__remove";
-    x.innerHTML = icon("x");
-    x.setAttribute("aria-label", label);
-  }
+  const reset = () => { if (!x.disabled) resetDelete(x, r.name); };
   const active = menuDeletes.get(r.name);
   if (active) {
     active.button = x;
     showDelete(active);
   } else x.innerHTML = icon("x");
   r.disarm = () => { if ("confirm" in x.dataset || "refused" in x.dataset) reset(); };
-  x.addEventListener("blur", () => { if (x.isConnected) reset(); });
+  // Removing a focused button during a refresh can fire blur before it disconnects.
+  const drawn = listToken;
+  x.addEventListener("blur", () => { if (drawn === listToken && x.isConnected) reset(); });
   x.addEventListener("click", async () => {
     if (menuDeletes.get(r.name)?.pending) return;
     if (!("confirm" in x.dataset)) {
@@ -3790,7 +3800,10 @@ function deleteButton(r) {
     const entry = { name: r.name, button: x, pending: true };
     menuDeletes.set(r.name, entry);
     showDelete(entry);
-    if (await deleteBrowserScript(r) || !$("#scriptMenu").matches(":popover-open")) {
+    let deleted;
+    try { deleted = await deleteBrowserScript(r); }
+    catch { resetDelete(entry.button, r.name); return; }
+    if (deleted || !$("#scriptMenu").matches(":popover-open")) {
       menuDeletes.delete(r.name);
       return;
     }

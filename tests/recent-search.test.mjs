@@ -132,3 +132,39 @@ test("browser file changes notify menus after completion independently of histor
   await Promise.all(done);
   assert.equal(changes.length, 5);
 });
+
+test("blocked changes leave the open menu alone and a partial creation refreshes it", async () => {
+  const m = menu();
+  let changes = 0;
+  m.context.recentChanged = () => { changes++; };
+  const blocked = async () => false;
+  const watched = m.context.watchBrowserScripts({
+    rename: blocked, discard: blocked, remove: blocked, afterMove: async () => {},
+    create: async (taken) => { throw Object.assign(new Error("create failed"), { taken }); },
+  });
+  for (const key of ["rename", "discard", "remove"]) assert.equal(await watched[key](), false);
+  await assert.rejects(watched.create(true));
+  assert.equal(changes, 0);
+  await watched.afterMove();
+  assert.equal(changes, 1);
+  await assert.rejects(watched.create(false));
+  assert.equal(changes, 2);
+});
+
+test("a rejected deletion releases the replacement button for a fresh confirmation", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers();
+  let attempts = 0;
+  m.context.deleteBrowserScript = () => ++attempts === 1 ? gate.promise : false;
+  await m.button().click();
+  const deleting = m.button().click();
+  await m.context.renderScriptList();
+  gate.reject(new Error("lock unavailable"));
+  await deleting;
+  assert.equal(m.button().disabled, false);
+  assert.ok(!("confirm" in m.button().dataset));
+  await m.button().click();
+  assert.equal(attempts, 1);
+  await m.button().click();
+  assert.equal(attempts, 2);
+  assert.equal(m.button().textContent, "In use elsewhere");
+});

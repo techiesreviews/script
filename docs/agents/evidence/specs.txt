@@ -620,6 +620,8 @@
 ✔ filtering cancels Delete even when the button never took focus
 ✔ a refreshed menu keeps a pending deletion and its refusal
 ✔ browser file changes notify menus after completion independently of history
+✔ blocked changes leave the open menu alone and a partial creation refreshes it
+✔ a rejected deletion releases the replacement button for a fresh confirmation
 ✔ shared facts: the pairing's keys, its idle life and the no-asks answer come from public/agent-link.js
 ✔ pairing keys: one id, a separate secret for the tab and for the agent; only well-formed keys parse
 ✔ pairing link: #pair=<agent key> gives the key, with the agent's name when the link has one; anything else gives nothing
