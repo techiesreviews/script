@@ -176,8 +176,8 @@ export function createStudioHelper({
 
   async function onHelperReady(detail = {}) {
     if (Array.isArray(detail.videos)) videos = detail.videos;
-    const targetId = detail.activeId || videos[0]?.id || "";
-    if (!targetId) return { action: "none" };
+    const targetId = detail.activeId;
+    if (!targetId || !videoById(targetId)) return { action: "none" };
 
     const st = getState();
     if (st.guest || st.hasRoomLink) return { action: "skip", reason: "guest" };
