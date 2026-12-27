@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 661565 bytes; on first use: broll-app.js + broll.js, 172578 bytes
+ℹ startup: 25 files, 661565 bytes; on first use: broll-app.js + broll.js, 173560 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -164,6 +164,7 @@
 ✔ quoteSelection finds a quote across lines, word for word, and overFor turns it into a matching Over
 ✔ checkBrollAnswer: which asks, ids, quotes, screen with how, limits; adds get an Over
 ✔ Keep gives the same file as the C3 functions; Keep all is one write in order; Undo writes nothing
+✔ Keep reads the list once for 20 separate What updates and agrees with keeping changes in order
 ✔ changes for a shot that is gone: one change per shot, not kept when it can't apply, and dropped as undone
 ✔ a quote must start and end on whole words; regex characters in the text are plain text
 ✔ what the agent sees: a plan ask gets the spoken text and the B-roll; a sketch ask only its shots
@@ -976,9 +977,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 974
+ℹ tests 975
 ℹ suites 0
-ℹ pass 974
+ℹ pass 975
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
