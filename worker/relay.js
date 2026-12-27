@@ -137,7 +137,7 @@ export class Relay extends DurableObject {
   }
 
   async webSocketError(ws) {
-    if (ws.readyState === WebSocket.CLOSED) return this.webSocketClose(ws, 1006);
+    return this.webSocketClose(ws, 1006);
   }
 
   async webSocketClose(ws, code) {
