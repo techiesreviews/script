@@ -138,3 +138,19 @@ test("ops: operations and carets from someone else are checked", () => {
   assert.ok(validCaret(null) && validCaret({ blockId: "b0", offset: 3, selEnd: 1 }));
   assert.ok(!validCaret({ blockId: "b0", offset: 1.5 }));
 });
+
+test("diff: a paste between paragraphs does not search the document for each insert", () => {
+  let searches = 0;
+  class Blocks extends Array {
+    find(...args) { searches++; return super.find(...args); }
+    findIndex(...args) { searches++; return super.findIndex(...args); }
+    some(...args) { searches++; return super.some(...args); }
+  }
+  const before = new Blocks(...doc("left", "right"));
+  const paste = Array.from({ length: 100 }, (_, i) => ({ id: "p" + i, text: "new " + i, attrs: {} }));
+  const after = [before[0], ...paste, before[1]];
+  const ops = diff(before, after);
+  assert.deepEqual(ops, paste.map((block, i) => ({ type: "insert", after: after[i].id, block })));
+  assert.ok(searches < paste.length, `${searches} searches for ${paste.length} inserts`);
+  assert.deepEqual(applyOps(cloneBlocks([...before]), ops), after);
+});
