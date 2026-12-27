@@ -263,6 +263,23 @@ test("relay: a dropped tab releases concurrent calls and an image without waitin
   assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "ok" });
 });
 
+test("relay: a socket error releases calls only when the socket is already closed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { relay, tab } = relayWith({ t: T0 });
+  const ws = await tab();
+  const waiting = relay.op({ op: "call", tool: "get_script", key: AH });
+  await settle();
+  ws.readyState = WebSocket.OPEN;
+  await relay.webSocketError(ws);
+  assert.equal(relay.pending.size, 1);
+  ws.close();
+  ws.readyState = WebSocket.CLOSED;
+  await relay.webSocketError(ws);
+  assert.equal(relay.pending.size, 0);
+  assert.deepEqual(await waiting, { status: "no-tab" });
+  await relay.webSocketClose(ws, 1006);
+});
+
 test("relay: a late close releases only the old tab's calls and leaves replacement replies and timeouts alone", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { relay, tab } = relayWith({ t: T0 });
