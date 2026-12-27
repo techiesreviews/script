@@ -964,6 +964,10 @@
 ✔ relay: a revoke with no pairing writes nothing and keeps an existing note
 ✔ relay: a tab with the wrong half, or without one, is refused as invalid and changes nothing
 ✔ relay: only the newest tab receives calls; the older one hears 4001
+✔ relay: a dropped tab releases concurrent calls and an image without waiting for their timers
+✔ relay: a socket error closes the tab and releases calls and images without a close event
+✔ relay: a late webSocketClose releases only the old tab's calls and leaves replacement replies and timeouts alone
+✔ relay: a late webSocketError releases only the old tab's calls and leaves replacement replies and timeouts alone
 ✔ relay: the agent's name is sent to a tab that comes back
 ✔ relay: a note from the 8-hour tokens is erased at its alarm or when touched, leaving nothing behind
 ✔ worker /api/relay: the two halves of one pairing reach its relay as hashes only
@@ -977,9 +981,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 975
+ℹ tests 979
 ℹ suites 0
-ℹ pass 975
+ℹ pass 979
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

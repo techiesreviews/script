@@ -263,49 +263,50 @@ test("relay: a dropped tab releases concurrent calls and an image without waitin
   assert.deepEqual(await relay.op({ op: "auth", key: AH }), { status: "ok" });
 });
 
-test("relay: a socket error releases calls only when the socket is already closed", async (t) => {
+test("relay: a socket error closes the tab and releases calls and images without a close event", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { relay, tab } = relayWith({ t: T0 });
   const ws = await tab();
   const waiting = relay.op({ op: "call", tool: "get_script", key: AH });
+  const image = relay.image({ code: "test", type: "image/png", bytes: new Uint8Array([1]) });
   await settle();
-  ws.readyState = WebSocket.OPEN;
+  assert.equal(relay.pending.size, 2);
   await relay.webSocketError(ws);
-  assert.equal(relay.pending.size, 1);
-  ws.close();
-  ws.readyState = WebSocket.CLOSED;
-  await relay.webSocketError(ws);
+  assert.equal(ws.closed, true);
   assert.equal(relay.pending.size, 0);
   assert.deepEqual(await waiting, { status: "no-tab" });
+  assert.deepEqual(await image, { status: "no-tab" });
   await relay.webSocketClose(ws, 1006);
 });
 
-test("relay: a late close releases only the old tab's calls and leaves replacement replies and timeouts alone", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { relay, tab } = relayWith({ t: T0 });
-  const old = await tab();
-  const call = () => relay.op({ op: "call", tool: "get_script", key: AH, timeout: 1000 });
-  const dropped = call();
-  await settle();
-  const oldId = old.sent.at(-1).id;
-  const current = await tab();
-  const delayed = call(), silent = call();
-  await settle();
-  assert.equal(relay.pending.size, 3);
-  await relay.webSocketClose(old, 4001);
-  assert.equal(relay.pending.size, 2);
-  assert.deepEqual(await dropped, { status: "no-tab" });
-  await relay.webSocketMessage(old, JSON.stringify({ type: "result", id: oldId, result: "late" }));
-  t.mock.timers.tick(999);
-  assert.equal(relay.pending.size, 2);
-  const calls = current.sent.filter(m => m.type === "call");
-  assert.equal(calls.length, 2);
-  await relay.webSocketMessage(current, JSON.stringify({ type: "result", id: calls[0].id, result: "received" }));
-  assert.equal((await delayed).result, "received");
-  t.mock.timers.tick(1);
-  assert.deepEqual(await silent, { status: "timeout" });
-  assert.equal(relay.pending.size, 0);
-});
+for (const event of ["webSocketClose", "webSocketError"]) {
+  test(`relay: a late ${event} releases only the old tab's calls and leaves replacement replies and timeouts alone`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { relay, tab } = relayWith({ t: T0 });
+    const old = await tab();
+    const call = () => relay.op({ op: "call", tool: "get_script", key: AH, timeout: 1000 });
+    const dropped = call();
+    await settle();
+    const oldId = old.sent.at(-1).id;
+    const current = await tab();
+    const delayed = call(), silent = call();
+    await settle();
+    assert.equal(relay.pending.size, 3);
+    await relay[event](old, 4001);
+    assert.equal(relay.pending.size, 2);
+    assert.deepEqual(await dropped, { status: "no-tab" });
+    await relay.webSocketMessage(old, JSON.stringify({ type: "result", id: oldId, result: "late" }));
+    t.mock.timers.tick(999);
+    assert.equal(relay.pending.size, 2);
+    const calls = current.sent.filter(m => m.type === "call");
+    assert.equal(calls.length, 2);
+    await relay.webSocketMessage(current, JSON.stringify({ type: "result", id: calls[0].id, result: "received" }));
+    assert.equal((await delayed).result, "received");
+    t.mock.timers.tick(1);
+    assert.deepEqual(await silent, { status: "timeout" });
+    assert.equal(relay.pending.size, 0);
+  });
+}
 
 test("relay: the agent's name is sent to a tab that comes back", async () => {
   const now = { t: T0 };
