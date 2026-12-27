@@ -12,7 +12,7 @@ function menu() {
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
     addEventListener(type, fn) { this[type] = fn; },
-    setAttribute() {}, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
+    focus() {}, setAttribute() {}, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
     querySelector(selector) { return this.children.find((el) => selector === "." + el.className); },
   });
   const list = element(), search = element(), popover = element(), opened = [];
@@ -29,7 +29,7 @@ function menu() {
   const context = vm.createContext({
     $, $$: rows, h: element, rowEnd: element, state: {}, fine: {}, icon: () => "", menuSlash: null,
     recentScripts: async () => { reads++; return ["Alpha", "Beta"].map((name) => ({ name, handle: { name } })); },
-    keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
+    sameFile: async () => false, keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
   });
   vm.runInContext(menuCode, context);
   return {
@@ -72,4 +72,63 @@ test("typing during a slow listing uses the latest query without starting more r
   await settle();
   assert.deepEqual(m.names(), ["Beta"]);
   assert.equal(m.reads(), 1);
+});
+
+test("the current script can change names without changing handles", async () => {
+  const m = menu();
+  Object.assign(m.context.state, { doc: {}, handle: null, name: "Demo" });
+  m.open();
+  await settle();
+  m.context.state.name = "Draft";
+  await m.context.refreshRows();
+  assert.deepEqual(m.names(), ["Draft", "Alpha", "Beta"]);
+});
+
+async function browserMenu() {
+  const m = menu();
+  m.context.recentScripts = async () => [{ browser: true, name: "Beta", handle: { name: "Beta" } }];
+  m.open();
+  await settle();
+  m.button = () => m.list.children[0].children[1];
+  return m;
+}
+
+test("filtering cancels Delete even when the button never took focus", async () => {
+  const m = await browserMenu();
+  await m.button().click();
+  assert.ok("confirm" in m.button().dataset);
+  m.type("other");
+  m.type("");
+  assert.ok(!("confirm" in m.button().dataset));
+});
+
+test("a refreshed menu keeps a pending deletion and its refusal", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers();
+  let attempts = 0;
+  m.context.deleteBrowserScript = () => { attempts++; return gate.promise; };
+  await m.button().click();
+  const deleting = m.button().click();
+  await m.context.renderScriptList();
+  assert.equal(m.button().disabled, true);
+  m.type("be");
+  assert.equal(m.button().disabled, true);
+  gate.resolve(false);
+  await deleting;
+  assert.equal(m.button().textContent, "In use elsewhere");
+  await m.context.renderScriptList();
+  assert.equal(m.button().textContent, "In use elsewhere");
+  assert.equal(attempts, 1);
+});
+
+test("browser file changes notify menus after completion independently of history", async () => {
+  const m = menu(), changes = [];
+  m.context.recentChanged = () => changes.push("changed");
+  const gate = Promise.withResolvers();
+  const files = Object.fromEntries(["create", "rename", "discard", "remove", "afterMove", "list"].map((key) => [key, () => gate.promise]));
+  const watched = m.context.watchBrowserScripts(files);
+  const done = Object.keys(files).map((key) => watched[key]());
+  assert.deepEqual(changes, []);
+  gate.resolve(true);
+  await Promise.all(done);
+  assert.equal(changes.length, 5);
 });
