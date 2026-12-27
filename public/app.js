@@ -3461,6 +3461,7 @@ function updateRecent(change) {
     const list = await change(old);
     if (!(await idbSet("recent", list.map((r) => (r.browser ? { name: r.name, at: r.at, browser: true } : r))))) throw new Error("Recent history could not be kept");
     lastHandle = list[0]?.handle ?? null;
+    recentChanged();
     // A kept file that fell off the list just now has no row to lead to it: it leaves memory, and its dot with it
     // (TOOLS-358). One that was never on a list read here (storage off) stays.
     for (const k of asides.filter((x) => !x.browser && !isOpening(x))) {
@@ -3688,7 +3689,7 @@ async function deleteBrowserScript(r) {
       if (kept) { kept.gone = false; asides.push(kept); holdOpen(); renderKept(); saveKept(kept); } // what its agent changed meanwhile is saved after all
       return false;
     }
-    await forget(r.handle).catch(() => {}); // Explicit deletion still works when optional history is unavailable.
+    await forget(r.handle).catch(recentChanged); // Explicit deletion still works when optional history is unavailable.
     // A browser script's keys go by its name: they go only when no other script that goes by that name is known, open,
     // kept aside or on the list (files on the computer have their own, TOOLS-361). When in doubt, they stay.
     if (!(await nameShared(r.name, r.handle))) dropKeys(r.name);
@@ -3720,6 +3721,18 @@ function rowEnd(li, r) {
   }
   return end;
 }
+// Only signal that the list changed. Each open menu reads its own fresh handles.
+let recentChannel;
+try { recentChannel = new BroadcastChannel("script-editor:recent"); } catch { /* storage off */ }
+function reloadOpenMenu() {
+  if ($("#scriptMenu").matches(":popover-open")) renderScriptList();
+}
+recentChannel?.addEventListener("message", reloadOpenMenu);
+function recentChanged() {
+  recentChannel?.postMessage(null);
+  reloadOpenMenu();
+}
+
 const rowData = new WeakMap(); // each drawn row's script
 // While the menu is open, an answer changes only the rows whose state changed, in place: keyboard focus on a row, and a
 // mouse press that has started on it, stay put (release review on PR #78).
@@ -3738,22 +3751,23 @@ let listToken = 0, listFor = null; // listFor: the open script the rows were dra
 async function renderScriptList() {
   const token = ++listToken;
   listFor = state.handle;
+  const ul = $("#scriptList");
+  ul.replaceChildren(); // Enter must never open a row left over from an earlier list.
   const rows = [];
   let currentListed = false;
   for (const r of await recentScripts()) {
-    const current = !!state.doc && (await sameFile(r.handle, state.handle));
+    if (token !== listToken) return;
+    const current = !!state.doc && (await sameFile(r.handle, listFor));
     currentListed ||= current;
     const kept = current ? null : await keptFor(r.handle);
-    rows.push({ ...r, current, ai: kept ? Aside.status(kept) : "" });
+    rows.push({ ...r, current, kept });
   }
   // The open script is always in the list, also the sample or a new script without a file.
   if (state.doc && !currentListed) rows.unshift({ handle: null, name: state.name, at: 0, current: true });
   if (token !== listToken) return;
-  const q = $("#scriptSearch").value.trim().toLowerCase();
-  const ul = $("#scriptList");
-  ul.replaceChildren();
-  for (const r of rows) {
-    if (q && !r.name.toLowerCase().includes(q)) continue;
+  if (listFor !== state.handle) return renderScriptList();
+  for (const { kept, ...r } of rows) {
+    r.ai = kept && asides.includes(kept) ? Aside.status(kept) : "";
     const li = h("li", "scripts__row");
     const open = h("button", "scripts__open", { type: "button" });
     if (r.current) open.setAttribute("aria-current", "true");
@@ -3782,7 +3796,7 @@ async function renderScriptList() {
       x.addEventListener("click", async () => {
         if (!("confirm" in x.dataset)) { x.dataset.confirm = ""; delete x.dataset.refused; x.className = "scripts__delete"; x.textContent = "Delete"; x.setAttribute("aria-label", `Delete ${r.name}`); return; }
         x.disabled = true;
-        if (await deleteBrowserScript(r)) return renderScriptList();
+        if (await deleteBrowserScript(r)) return;
         // Said on the button itself; leaving it, or another click, brings back the question.
         delete x.dataset.confirm;
         x.disabled = false;
@@ -3800,29 +3814,45 @@ async function renderScriptList() {
         try { await forget(r.handle); } catch { return; }
         const kept = await keptFor(r.handle); // no row leads to it any more: its dot goes too
         if (kept) { kept.removed = true; dropKept(kept.handle); }
-        renderScriptList();
       });
       li.append(x);
     }
     ul.append(li);
   }
-  if (!ul.children.length) {
-    const li = h("li", "scripts__empty");
-    li.textContent = q ? "No match" : "No recent scripts";
-    ul.append(li);
+  ul.append(h("li", "scripts__empty"));
+  filterScriptList();
+}
+// Filter the rows in place, including the latest query if typing began during the read.
+function filterScriptList() {
+  if (listFor !== state.handle) return renderScriptList();
+  const ul = $("#scriptList");
+  const empty = ul.querySelector(".scripts__empty");
+  if (!empty) return; // still loading
+  const q = $("#scriptSearch").value.trim().toLowerCase();
+  let matched = false;
+  for (const li of $$("#scriptList .scripts__row")) {
+    const hide = !rowData.get(li).name.toLowerCase().includes(q);
+    if (li.hidden !== hide) li.hidden = hide;
+    matched ||= !hide;
   }
+  empty.hidden = matched;
+  if (!matched) empty.textContent = q ? "No match" : "No recent scripts";
 }
 $("#scriptMenu").addEventListener("toggle", (e) => {
-  if (e.newState !== "open") return;
+  if (e.newState !== "open") {
+    ++listToken;
+    $("#scriptList").replaceChildren();
+    return;
+  }
   $("#scriptSearch").value = "";
   renderScriptList();
   if (fine.matches) $("#scriptSearch").focus();
 });
-$("#scriptSearch").addEventListener("input", renderScriptList);
+$("#scriptSearch").addEventListener("input", filterScriptList);
 $("#scriptSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  $("#scriptList .scripts__open")?.click();
+  $("#scriptList .scripts__row:not([hidden]) .scripts__open")?.click();
 });
 $("#menuOpen").addEventListener("click", async () => {
   if (menuSlash) menuSlash.switching = true;
