@@ -225,6 +225,11 @@ test("studio helper: loads script on helperready, avoids clobbering active typin
     exportPrompter: (doc) => exportPrompter(doc),
   });
 
+  for (const activeId of ["", "gone"]) {
+    assert.deepEqual(await helper.onHelperReady({ videos: [{ id: "vid-1" }], activeId }), { action: "none" });
+    assert.equal(loaded.length, 0);
+  }
+
   // 1. Initial helperready loads active video script.
   const r1 = await helper.onHelperReady({ videos: [{ id: "vid-1", title: "Video One" }, { id: "vid-2", title: "Video Two" }], activeId: "vid-1" });
   assert.equal(r1.action, "loaded");
