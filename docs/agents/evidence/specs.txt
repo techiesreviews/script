@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 674823 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 675794 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -314,6 +314,18 @@
 ✔ followRoomEdit: a host's ask goes through a guest's edit: closed when the edit fell inside, kept when it only spans its words
 ✔ alignChars: where each character of the old text is in the new, by the longest run kept in order
 ✔ a lone stretch with spaces around it on its line also loses its marks with its last words (no rule line)
+✔ writeQuota keeps an unfinished blank out of Recents without freeing its name
+✔ closeQuota keeps an unfinished blank out of Recents without freeing its name
+✔ historyQuota keeps an unfinished blank out of Recents without freeing its name
+✔ failed write keeps an unfinished blank out of Recents without freeing its name
+✔ a refused creation cannot hide a future blank at the unused name
+✔ a failed check can show a row but cannot add it to persistent history
+✔ another tab writes during the check for an unfinished blank
+✔ a blank with another tab's draft stays visible
+✔ a blank with another tab's broll stays visible
+✔ a blank with another tab's brollList stays visible
+✔ a blank with another tab's recent stays visible
+✔ untracked blank scripts and a competing tab's words remain visible after failed restoration
 ✔ discard retires a recovered draft without querying another tab's locks
 ✔ save retires a recovered draft without querying another tab's locks
 ✔ identical replacement remains recoverable with its metadata
@@ -642,7 +654,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 674823 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 675794 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -672,6 +684,11 @@
 ✔ a browser script another tab has open is not deleted, and nothing of it goes (TOOLS-656)
 ✔ optional history failure never blocks cleanup of the browser copy after Save as
 ✔ the browser label survives a reload, without changing a real disk filename
+✔ both Deleted scripts buttons after blocked
+✔ both Deleted scripts buttons after directory error
+✔ both Deleted scripts buttons after list error
+✔ both Deleted scripts buttons after empty
+✔ both Deleted scripts buttons after held
 ✔ deleted scripts can be reached with and without a script open
 ✔ answer_ask names the recovered script when opening
 ✔ answer_ask names the recovered script when set aside
@@ -1053,9 +1070,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1051
+ℹ tests 1068
 ℹ suites 0
-ℹ pass 1051
+ℹ pass 1068
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
