@@ -151,17 +151,42 @@ test("diff: a paste between paragraphs does not search the document for each ins
   const after = [before[0], ...paste, before[1]];
   const ops = diff(before, after);
   assert.deepEqual(ops, paste.map((block, i) => ({ type: "insert", after: after[i].id, block })));
-  assert.ok(searches < paste.length, `${searches} searches for ${paste.length} inserts`);
+  assert.equal(searches, 0);
   assert.deepEqual(applyOps(cloneBlocks([...before]), ops), after);
 });
 
 test("diff: editing a working block leaves the earlier insert intact", () => {
   let reads = 0;
-  // The text changes between the insert and the final text comparison.
+  // The insert and the split check read the original text. The final comparison sees the edit.
   const first = { id: "p0", attrs: {}, get text() { return ++reads <= 2 ? "hello world" : "hello "; } };
   const last = { id: "p1", text: "world", attrs: {} };
   const ops = diff([], [first, last]);
   assert.equal(ops[0].block.text, "hello world");
   assert.equal(ops.at(-1).type, "text");
   assert.deepEqual(applyOps([], ops), [{ id: "p0", text: "hello ", attrs: {} }, last]);
+});
+
+test("diff: repeated ids still look up the insertion point and insert only once", () => {
+  let lookups = 0;
+  class Blocks extends Array {
+    findIndex(...args) { lookups++; return super.findIndex(...args); }
+  }
+  const before = new Blocks(...doc("left", "right"));
+  const extra = { id: "n", text: "new", attrs: {} };
+  const ops = diff(before, [before[0], extra, { ...extra }, before[1]]);
+  assert.equal(lookups, 1);
+  assert.deepEqual(ops, [{ type: "insert", after: "b0", block: extra }]);
+  assert.deepEqual(applyOps(cloneBlocks([...before]), ops), [before[0], extra, before[1]]);
+});
+
+test("diff: a paste after a split follows the new paragraph", () => {
+  const before = doc("Hello world");
+  const after = doc("Hello ", "world", "one", "two");
+  const ops = diff(before, after);
+  assert.deepEqual(ops, [
+    { type: "split", blockId: "b0", at: 6, newId: "b1", attrs: after[1].attrs },
+    { type: "insert", after: "b1", block: after[2] },
+    { type: "insert", after: "b2", block: after[3] },
+  ]);
+  assert.deepEqual(applyOps(cloneBlocks(before), ops), after);
 });
