@@ -69,7 +69,7 @@ async function exclusiveWriter(handle) {
         if (error.name === "NoModificationAllowedError") return writer;
         throw error;
       }
-      await probe.abort();
+      await cancelWriter(probe);
     }
     throw new DOMException("Exclusive file writes unavailable", "NotSupportedError");
   } catch (error) {
