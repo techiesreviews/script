@@ -149,7 +149,7 @@ test("browser file changes notify menus after completion independently of histor
   assert.deepEqual(changes, []);
   gate.resolve(true);
   await Promise.all(done);
-  assert.equal(changes.length, 5);
+  assert.equal(changes.length, 4, "renames notify only after updating history");
 });
 
 test("blocked changes leave the open menu alone and a partial creation refreshes it", async () => {
@@ -196,8 +196,7 @@ test("an open menu keeps rows and focus during a second tab's refresh, a closed 
   m.context.recentScripts = async () => { const rows = await load(); await gate.promise; return rows.reverse(); };
   m.broadcast();
   assert.deepEqual(m.names(), ["Alpha", "Beta"]);
-  await m.enter();
-  assert.deepEqual(m.opened, [], "Enter must not open a stale first match");
+  assert.deepEqual(m.opened, []);
   gate.resolve();
   await settle();
   assert.deepEqual(m.names(), ["Beta", "Alpha"]);
@@ -237,4 +236,69 @@ test("a refresh waits for a row press to finish and leaves focus in search if th
   await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(m.list.children[0] === row, false);
   assert.equal(m.document.activeElement, m.search);
+});
+
+test("Enter during a refresh uses the fresh match unless the search changes or closes", async () => {
+  for (const action of ["wait", "type", "close", "blur"]) {
+    const m = menu(), gate = Promise.withResolvers();
+    m.open();
+    await settle();
+    m.context.recentScripts = () => gate.promise;
+    m.search.focus();
+    m.broadcast();
+    m.enter();
+    assert.deepEqual(m.opened, []);
+    if (action === "type") m.type("bet");
+    if (action === "close") m.close();
+    if (action === "blur") m.search.blur();
+    gate.resolve([{ name: "Beta", handle: { name: "Beta" } }]);
+    await settle();
+    assert.deepEqual(m.opened, action === "wait" ? ["Beta"] : []);
+  }
+});
+
+test("Delete stays armed across a refresh but not when the file leaves the list", async () => {
+  const m = await browserMenu(), load = m.context.recentScripts;
+  await m.button().click();
+  await m.context.renderScriptList();
+  assert.ok("confirm" in m.button().dataset);
+  m.context.recentScripts = async () => [];
+  await m.context.renderScriptList();
+  m.context.recentScripts = load;
+  await m.context.renderScriptList();
+  assert.ok(!("confirm" in m.button().dataset));
+});
+
+test("deleting a browser file refreshes the menu even without a history write", async () => {
+  assert.match(source, /const copies = watchBrowserScripts\(createLeftCopies\(/);
+  const m = await browserMenu();
+  const watched = m.context.watchBrowserScripts({ remove: async () => {
+    m.context.recentScripts = async () => [];
+    return true;
+  } });
+  m.context.deleteBrowserScript = () => watched.remove("Beta");
+  await m.button().click();
+  await m.button().click();
+  await settle();
+  assert.deepEqual(m.names(), []);
+});
+
+test("filtering after a title change reads the list once under the new name", async () => {
+  const m = menu();
+  Object.assign(m.context.state, { doc: {}, handle: null, name: "Demo" });
+  m.open();
+  await settle();
+  m.context.state.name = "Draft";
+  await m.type("d");
+  await settle();
+  assert.deepEqual(m.names(), ["Draft"]);
+  assert.equal(m.reads(), 2);
+});
+
+test("Delete confirmation does not transfer to a different file of the same name", async () => {
+  const m = await browserMenu();
+  await m.button().click();
+  m.context.sameFile = async () => false;
+  await m.context.renderScriptList();
+  assert.ok(!("confirm" in m.button().dataset));
 });

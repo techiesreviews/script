@@ -3655,7 +3655,13 @@ async function followTitle(handle) {
     }, { clear: true, free: true, wait: LATER_MS });
   } finally { if (!renamed) undo(); }
   if (!renamed) return;
-  await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)));
+  // Notify menus only after history catches up with the new file name.
+  try {
+    await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)));
+  } catch (error) {
+    recentChanged(); // The file moved even though its history could not be saved.
+    throw error;
+  }
 }
 // Is another script known that goes by this name (not the file `handle`): the open one, one kept aside, one whose place
 // is kept, or a browser script on the list? A script open without a file counts too (keep the data). Files on the
@@ -3738,7 +3744,7 @@ const rowData = new WeakMap(); // each drawn row's script
 // Listing stays read-only here: a menu refresh must never trigger another refresh.
 function watchBrowserScripts(files) {
   const watched = { ...files };
-  for (const key of ["create", "rename", "discard", "remove", "afterMove"]) {
+  for (const key of ["create", "discard", "remove", "afterMove"]) {
     watched[key] = async (...args) => {
       let result;
       try { result = await files[key](...args); }
@@ -3756,12 +3762,13 @@ function watchBrowserScripts(files) {
 
 // A refresh can replace the button while we wait for a save or another tab's lock.
 const menuDeletes = new Map();
-function showDelete({ button, name, pending }) {
+function showDelete({ button, name, pending, armed }) {
   button.disabled = pending;
   delete button.dataset.confirm;
   button.className = "scripts__delete";
-  button.textContent = pending ? "Delete" : "In use elsewhere";
-  if (!pending) {
+  button.textContent = armed || pending ? "Delete" : "In use elsewhere";
+  if (armed) button.dataset.confirm = "";
+  else if (!pending) {
     button.dataset.refused = "";
     button.setAttribute("aria-label", `${name} is in use in another tab: not deleted`);
   }
@@ -3792,9 +3799,9 @@ function deleteButton(r) {
     if (menuDeletes.get(r.name)?.pending) return;
     if (!("confirm" in x.dataset)) {
       reset();
-      x.dataset.confirm = "";
-      x.className = "scripts__delete";
-      x.textContent = "Delete";
+      const armed = { name: r.name, button: x, pending: false, armed: true, handle: r.handle };
+      menuDeletes.set(r.name, armed);
+      showDelete(armed);
       return;
     }
     const entry = { name: r.name, button: x, pending: true };
@@ -3803,7 +3810,7 @@ function deleteButton(r) {
     let deleted;
     try { deleted = await deleteBrowserScript(r); }
     catch { resetDelete(entry.button, r.name); return; }
-    if (deleted || !$("#scriptMenu").matches(":popover-open")) {
+    if (deleted || !entry.button.isConnected || !$("#scriptMenu").matches(":popover-open")) {
       menuDeletes.delete(r.name);
       return;
     }
@@ -3828,7 +3835,7 @@ async function refreshRows() {
 }
 let listToken = 0, drawnList = 0, listFor = null, listName = "";
 // Keep the pressed row in place until the click that follows pointerup.
-let listPress = null;
+let listPress = null, pendingEnter = false;
 $("#scriptList").addEventListener("pointerdown", (e) => {
   if (e.isPrimary && e.button === 0) listPress = { id: e.pointerId, resume: listPress?.resume };
 });
@@ -3878,6 +3885,14 @@ async function drawScriptList(token, rows) {
         target = row;
         break;
       }
+    }
+  }
+  // Never carry a confirmation to another file that took the old name.
+  for (const [name, entry] of menuDeletes) {
+    if (entry.pending) continue;
+    const row = rows.find((r) => r.browser && !r.current && r.name === name);
+    if (!row || (entry.armed && !(await sameFile(row.handle, entry.handle)))) {
+      if (token === listToken && menuDeletes.get(name) === entry) menuDeletes.delete(name);
     }
   }
   if (token !== listToken) return;
@@ -3934,6 +3949,7 @@ async function drawScriptList(token, rows) {
   }
   ul.append(h("li", "scripts__empty"));
   filterScriptList();
+  if (pendingEnter && $("#scriptMenu").matches(":popover-open")) openFirstMatch();
   if (restore && !restore.hidden) {
     const [open, remove] = restore.children;
     (wasOpenButton || !remove ? open : remove).focus();
@@ -3958,6 +3974,7 @@ function filterScriptList(typing = false) {
   if (!matched) empty.textContent = q ? "No match" : "No recent scripts";
 }
 $("#scriptMenu").addEventListener("toggle", (e) => {
+  pendingEnter = false;
   if (e.newState !== "open") {
     ++listToken;
     listPress = null;
@@ -3970,11 +3987,20 @@ $("#scriptMenu").addEventListener("toggle", (e) => {
   renderScriptList();
   if (fine.matches) $("#scriptSearch").focus();
 });
-$("#scriptSearch").addEventListener("input", () => filterScriptList(true));
+function openFirstMatch() {
+  pendingEnter = false;
+  $("#scriptList .scripts__row:not([hidden]) .scripts__open")?.click();
+}
+$("#scriptSearch").addEventListener("blur", () => { pendingEnter = false; });
+$("#scriptSearch").addEventListener("input", () => {
+  pendingEnter = false;
+  filterScriptList(true);
+});
 $("#scriptSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  if (drawnList === listToken) $("#scriptList .scripts__row:not([hidden]) .scripts__open")?.click();
+  if (drawnList === listToken) openFirstMatch();
+  else pendingEnter = true;
 });
 $("#menuOpen").addEventListener("click", async () => {
   if (menuSlash) menuSlash.switching = true;
