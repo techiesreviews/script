@@ -3830,14 +3830,14 @@ async function renderScriptList(notice = "", retry) {
       if (refocus && r.name === retry.name) replacement = x;
       x.innerHTML = icon("x");
       let selected, checking;
-      const refuse = (message) => {
+      const refuse = (message, reason = message) => {
         selected = null;
         delete x.dataset.confirm;
         x.disabled = false;
         x.dataset.refused = "";
         x.className = "scripts__delete";
         x.textContent = message;
-        x.setAttribute("aria-label", `${label}: ${message}. Not deleted.`);
+        x.setAttribute("aria-label", `${label}: ${reason}. Not deleted.`);
         if (x.isConnected) x.focus();
       };
       x.addEventListener("click", async () => {
@@ -3867,6 +3867,7 @@ async function renderScriptList(notice = "", retry) {
         try {
           const item = await deleteBrowserScript(chosen);
           if (item) {
+            $("#scriptNotice").textContent = "";
             rowData.delete(li);
             li.className = "scripts__recovery";
             li.removeAttribute?.("data-unseen");
@@ -3880,7 +3881,10 @@ async function renderScriptList(notice = "", retry) {
           }
           refuse("In use elsewhere");
         } catch (error) {
-          refuse(error.name === "NotSupportedError" ? "This browser can’t undo Delete" : "Couldn’t delete file");
+          if (error.name === "NotSupportedError") {
+            $("#scriptNotice").textContent = "This browser can’t undo Delete";
+            refuse("Not deleted", $("#scriptNotice").textContent);
+          } else refuse("Couldn’t delete file");
         }
       });
       x.addEventListener("blur", () => {

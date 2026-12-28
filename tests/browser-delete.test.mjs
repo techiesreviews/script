@@ -128,7 +128,9 @@ for (const reason of ["renamed", "missing", "different handle", "changed time", 
 
 test("confirming the unchanged script moves it to holding and offers Undo on its row", async () => {
   const m = await menu();
+  m.ctx.$("#scriptNotice").textContent = "Restored Beta.md";
   await m.button.click();
+  assert.equal(m.ctx.$("#scriptNotice").textContent, "");
   assert.deepEqual(m.held, ["first"]);
   assert.deepEqual(m.removed, []);
   assert.equal(m.files.size, 0);
@@ -184,7 +186,8 @@ test("a browser without exclusive writes explains why Delete is unavailable", as
   const m = await menu();
   m.hooks.unsupported = true;
   await m.button.click();
-  assert.match(m.button.textContent, /browser can.t undo delete/i);
+  assert.match(m.ctx.$("#scriptNotice").textContent, /browser can.t undo delete/i);
+  assert.equal(m.button.textContent, "Not deleted");
   assert.ok(m.files.has("Beta.md"));
   assert.deepEqual(m.held, []);
 });
