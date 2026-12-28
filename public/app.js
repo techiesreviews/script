@@ -3410,8 +3410,7 @@ async function reopen() {
 }
 
 /* ---------- Recent scripts: the switcher under the file name ---------- */
-async function openRecent(handle) {
-  const mine = takeNumber();
+async function openRecent(handle, mine = takeNumber()) {
   await permitted(handle, true);
   if (state.doc && (await sameFile(handle, state.handle))) return false; // the agent opened it meanwhile: not read again
   return openHandle(handle, { mine });
@@ -3791,7 +3790,6 @@ function deleteButton(r) {
     active.button = x;
     showDelete(active);
   } else x.innerHTML = icon("x");
-  r.disarm = () => { if ("confirm" in x.dataset || "refused" in x.dataset) reset(); };
   // Removing a focused button during a refresh can fire blur before it disconnects.
   const drawn = drawnList;
   x.addEventListener("blur", () => { if (drawn === drawnList && x.isConnected) reset(); });
@@ -3809,16 +3807,21 @@ function deleteButton(r) {
     showDelete(entry);
     let deleted;
     try { deleted = await deleteBrowserScript(r); }
-    catch { resetDelete(entry.button, r.name); return; }
+    catch {
+      if (menuDeletes.get(r.name) === entry) resetDelete(entry.button, r.name);
+      return;
+    }
+    // A replacement row can already have its own confirmation or deletion.
+    if (menuDeletes.get(r.name) !== entry) return;
     // While the menu reopens, the old button has gone but its row may be coming back.
     const rowGone = drawnList === listToken && !entry.button.isConnected;
     if (deleted || rowGone || !$("#scriptMenu").matches(":popover-open")) {
-      menuDeletes.delete(r.name);
+      resetDelete(entry.button, r.name);
       return;
     }
     entry.pending = false;
     showDelete(entry);
-    if (entry.button.isConnected) entry.button.focus();
+    if (entry.button.isConnected && (!document.activeElement || document.activeElement === document.body)) entry.button.focus();
   });
   return x;
 }
@@ -3837,7 +3840,7 @@ async function refreshRows() {
 }
 let listToken = 0, drawnList = 0, listFor = null, listName = "";
 // Keep the pressed row in place until the click that follows pointerup.
-let listPress = null, pendingEnter = false;
+let listPress = null, pendingEnter = null;
 $("#scriptList").addEventListener("pointerdown", (e) => {
   if (e.isPrimary && e.button === 0) listPress = { id: e.pointerId, resume: listPress?.resume };
 });
@@ -3880,18 +3883,21 @@ async function drawScriptList(token, rows) {
   const previous = rowData.get(focused?.parentElement);
   let target;
   if (previous) {
-    // Two files on the computer can share a name. Restore focus only to the same file.
-    for (const row of rows) {
-      if (row.name !== previous.name || !!row.browser !== !!previous.browser) continue;
-      if (row.browser || row.handle === previous.handle || await sameFile(row.handle, previous.handle)) {
-        target = row;
-        break;
+    // Try the old name first. A rename can leave the same file under another name.
+    for (const sameName of [true, false]) {
+      for (const row of rows) {
+        if ((row.name === previous.name) !== sameName || !!row.browser !== !!previous.browser) continue;
+        if (row.handle === previous.handle || await sameFile(row.handle, previous.handle)) {
+          target = row;
+          break;
+        }
+        if (token !== listToken || document.activeElement !== focused) break;
       }
+      if (target || token !== listToken || document.activeElement !== focused) break;
     }
   }
-  // Never carry a confirmation or refusal to another file that took the old name.
+  // Never carry a delete button's state to another file that took the old name.
   for (const [name, entry] of menuDeletes) {
-    if (entry.pending) continue;
     const row = rows.find((r) => r.browser && !r.current && r.name === name);
     if (!row || !(await sameFile(row.handle, entry.handle))) {
       if (token === listToken && menuDeletes.get(name) === entry) menuDeletes.delete(name);
@@ -3926,12 +3932,7 @@ async function drawScriptList(token, rows) {
     open.append(rowEnd(li, r));
     rowData.set(li, r);
     if (r.current) open.insertAdjacentHTML("beforeend", icon("check"));
-    open.addEventListener("click", async () => {
-      if (menuSlash && !r.current && r.handle) menuSlash.switching = true; // the "/" command stays out of the script left
-      $("#scriptMenu").hidePopover();
-      if (r.current || !r.handle) return void takeNumber(); // the open script is the one asked for last
-      if (!(await openRecent(r.handle)) && menuSlash) menuSlash.switching = false; // nothing opened: back to the menu's rules
-    });
+    open.addEventListener("click", () => openMenuRow(r, takeNumber()));
     li.append(open);
     if (r.handle && r.browser && !r.current) {
       // A script in the browser has no other copy: × asks once more, as "Delete", before it is gone.
@@ -3958,7 +3959,7 @@ async function drawScriptList(token, rows) {
   }
 }
 // Filter the rows in place, including the latest query if typing began during the read.
-function filterScriptList(typing = false) {
+function filterScriptList() {
   if (listChanged()) return renderScriptList();
   const ul = $("#scriptList");
   const empty = ul.querySelector(".scripts__empty");
@@ -3967,7 +3968,6 @@ function filterScriptList(typing = false) {
   let matched = false;
   for (const li of $$("#scriptList .scripts__row")) {
     const r = rowData.get(li);
-    if (typing) r.disarm?.();
     const hide = !r.name.toLowerCase().includes(q);
     if (li.hidden !== hide) li.hidden = hide;
     matched ||= !hide;
@@ -3976,7 +3976,7 @@ function filterScriptList(typing = false) {
   if (!matched) empty.textContent = q ? "No match" : "No recent scripts";
 }
 $("#scriptMenu").addEventListener("toggle", (e) => {
-  pendingEnter = false;
+  pendingEnter = null;
   if (e.newState !== "open") {
     ++listToken;
     listPress = null;
@@ -3989,20 +3989,32 @@ $("#scriptMenu").addEventListener("toggle", (e) => {
   renderScriptList();
   if (fine.matches) $("#scriptSearch").focus();
 });
-function openFirstMatch() {
-  pendingEnter = false;
-  $("#scriptList .scripts__row:not([hidden]) .scripts__open")?.click();
+async function openMenuRow(r, mine) {
+  if (menuSlash && !r.current && r.handle) menuSlash.switching = true;
+  $("#scriptMenu").hidePopover();
+  if (r.current || !r.handle) return;
+  if (!(await openRecent(r.handle, mine)) && isNewest(mine) && menuSlash) menuSlash.switching = false;
 }
-$("#scriptSearch").addEventListener("blur", () => { pendingEnter = false; });
+function openFirstMatch() {
+  const mine = pendingEnter;
+  pendingEnter = null;
+  const open = $("#scriptList .scripts__row:not([hidden]) .scripts__open");
+  if (!open || mine < askedSeq) return;
+  askedSeq = mine;
+  return openMenuRow(rowData.get(open.parentElement), mine);
+}
+$("#scriptSearch").addEventListener("blur", () => { pendingEnter = null; });
 $("#scriptSearch").addEventListener("input", () => {
-  pendingEnter = false;
-  filterScriptList(true);
+  pendingEnter = null;
+  for (const [name, entry] of menuDeletes) if (!entry.pending) resetDelete(entry.button, name);
+  filterScriptList();
 });
 $("#scriptSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  if (drawnList === listToken) openFirstMatch();
-  else pendingEnter = true;
+  // Reserve the turn now. Only a match can take it, and only if nothing newer opened.
+  pendingEnter = ++numbers;
+  if (drawnList === listToken) return openFirstMatch();
 });
 $("#menuOpen").addEventListener("click", async () => {
   if (menuSlash) menuSlash.switching = true;

@@ -214,7 +214,7 @@ Type: implicit. Risk: medium. Tests: tests/drafts.test.mjs takes every way to op
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| idle, opening or open | Enter in the file name menu's search field | opening, or stay on the current script | wait for the latest list and open its first visible match unless the search changes, loses focus or closes | `public/app.js` drawScriptList, scriptSearch keydown, openRecent |
+| idle, opening or open | Enter in the file name menu's search field | opening, or stay on the current script | reserve a turn on Enter and open the first visible match when ready. Stay put with no match. Cancel on typing, blur, closing the menu or a newer open | `public/app.js` drawScriptList, scriptSearch keydown, openRecent |
 | idle, opening or open | a file, recent script, Reopen, "Open that version" or a Studio pick | opening | none | `public/app.js` openFile, openField, openRecent, reopen, reloadFromDisk, `public/studio-helper.js` onVideoSelect |
 | idle, opening or open | the demo, New script, a script link or the agent's new script | opening | no new script is being made (New script); a name another tab just took: the next free one | `public/app.js` openSample, newScript, openScript; "a double click on New script…", "New script takes the next free name…" |
 | idle, opening or open | the agent's open_script | looked up | no question of the agent's is on screen | `public/app.js` openScript |

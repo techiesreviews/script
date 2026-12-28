@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { functionSource } from "./helpers.mjs";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 const menuCode = source.slice(source.indexOf("let recentChannel;"), source.indexOf('$("#menuOpen").addEventListener'));
@@ -45,6 +46,7 @@ function menu() {
     recentScripts: async () => { reads++; return ["Alpha", "Beta"].map((name) => ({ name, handle: { name } })); },
     sameFile: async (a, b) => a?.name === b?.name, keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
   });
+  vm.runInContext(source.slice(source.indexOf("let askedSeq ="), source.indexOf("let making =")), context);
   vm.runInContext(menuCode, context);
   return {
     context, names, opened, list, search, document, listeners, broadcast,
@@ -102,7 +104,7 @@ test("the current script can change names without changing handles", async () =>
 
 async function browserMenu() {
   const m = menu();
-  m.context.recentScripts = async () => [{ browser: true, name: "Beta", handle: { name: "Beta" } }];
+  m.context.recentScripts = async () => [{ browser: true, name: "Beta", handle: { name: "Beta", id: 1 } }];
   m.open();
   await settle();
   m.button = () => m.list.children[0].children[1];
@@ -335,4 +337,117 @@ test("a refused deletion leaves no notice for a row that has gone", async () => 
   gate.resolve(false);
   await deleting;
   assert.equal(vm.runInContext("menuDeletes.size", m.context), 0);
+});
+
+function delayedSearch(current = false) {
+  const m = menu(), gate = Promise.withResolvers(), first = { name: "First" };
+  if (current) Object.assign(m.context.state, { doc: {}, handle: first, name: first.name });
+  m.context.recentScripts = () => gate.promise;
+  m.context.permitted = async () => true;
+  m.context.openHandle = async (handle, { mine }) => {
+    if (vm.runInContext("askedSeq", m.context) === mine) m.opened.push(handle.name);
+  };
+  vm.runInContext(functionSource("openRecent"), m.context);
+  m.open();
+  m.enter();
+  return { ...m, finish() { gate.resolve([{ name: first.name, handle: first }]); return settle(); } };
+}
+
+for (const current of [false, true]) {
+  test(`delayed Enter cannot replace a newer open when the first row is ${current ? "current" : "another file"}`, async () => {
+    const m = delayedSearch(current);
+    const newer = vm.runInContext("takeNumber()", m.context);
+    await m.finish();
+    assert.equal(vm.runInContext("askedSeq", m.context), newer);
+    assert.deepEqual(m.opened, []);
+  });
+}
+
+test("Enter reserves its place before a later request starts a slow lookup", async () => {
+  const m = delayedSearch();
+  const later = vm.runInContext("++numbers", m.context);
+  await m.finish();
+  assert.deepEqual(m.opened, ["First"]);
+  assert.ok(vm.runInContext("askedSeq", m.context) < later);
+});
+
+test("focus follows the renamed file even when another file takes its old name", async () => {
+  const m = await browserMenu();
+  const renamed = m.list.children[0].children[0];
+  renamed.focus();
+  m.context.sameFile = async (a, b) => a.id === b?.id;
+  m.context.recentScripts = async () => [
+    { browser: true, name: "Beta", handle: { name: "Beta", id: 2 } },
+    { browser: true, name: "Changed", handle: { name: "Changed", id: 1 } },
+  ];
+  await m.context.renderScriptList();
+  assert.ok(m.document.activeElement === m.list.children[1].children[0]);
+});
+
+test("typing after a title change cancels Delete before the list reloads", async () => {
+  const m = await browserMenu();
+  await m.button().click();
+  assert.ok("confirm" in m.button().dataset);
+  m.context.state.name = "New title";
+  m.type("b");
+  await settle();
+  assert.ok(!("confirm" in m.button().dataset));
+});
+
+test("the replacement file keeps its Delete button when the old deletion finishes", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers();
+  m.context.deleteBrowserScript = () => gate.promise;
+  await m.button().click();
+  const deleting = m.button().click();
+  m.context.sameFile = async (a, b) => a.id === b?.id;
+  m.context.recentScripts = async () => [{ browser: true, name: "Beta", handle: { name: "Beta", id: 2 } }];
+  await m.context.renderScriptList();
+  const disabledDuring = !!m.button().disabled;
+  gate.resolve(true);
+  await deleting;
+  assert.equal(!!m.button().disabled, false);
+  assert.equal(disabledDuring, false);
+  assert.ok(!("refused" in m.button().dataset));
+});
+
+test("late failures from an old deletion leave the replacement's confirmation alone", async () => {
+  for (const reply of ["refused", "rejected"]) {
+    const m = await browserMenu(), gate = Promise.withResolvers();
+    m.context.deleteBrowserScript = () => gate.promise;
+    await m.button().click();
+    const deleting = m.button().click();
+    m.context.sameFile = async () => false;
+    await m.context.renderScriptList();
+    await m.button().click();
+    if (reply === "refused") gate.resolve(false);
+    else gate.reject(new Error("save failed"));
+    await deleting;
+    assert.ok("confirm" in m.button().dataset);
+    assert.ok(!("refused" in m.button().dataset));
+  }
+});
+
+test("successful deletion releases a redrawn button even when the browser reuses the handle", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers();
+  m.context.deleteBrowserScript = () => gate.promise;
+  await m.button().click();
+  const deleting = m.button().click();
+  await m.context.renderScriptList();
+  assert.equal(m.button().disabled, true);
+  gate.resolve(true);
+  await deleting;
+  assert.equal(m.button().disabled, false);
+});
+
+test("a late refusal leaves focus in the search field when the user moved there", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers();
+  m.context.deleteBrowserScript = () => gate.promise;
+  await m.button().click();
+  const deleting = m.button().click();
+  m.search.focus();
+  m.type("be");
+  gate.resolve(false);
+  await deleting;
+  assert.ok(m.document.activeElement === m.search);
+  assert.ok("refused" in m.button().dataset);
 });
