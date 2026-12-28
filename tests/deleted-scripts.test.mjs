@@ -195,6 +195,26 @@ test("export never queues a different file for cleanup when its name is busy", a
   assert.equal(m.trash.size, 0);
 });
 
+test("Delete names an unsaved note and a retry restores the reply with the unchanged script", async () => {
+  const m = setup(), chosen = await m.copies.prepareRemoval((await m.copies.list())[0]);
+  m.raw.clear();
+  const note = { text: null, asks: [{ status: "answered", answer: { kind: "note", text: "Check this" } }] };
+  const kept = { handle: chosen.handle, writes: Promise.resolve(false) };
+  const page = vm.createContext({
+    copies: m.copies, deleting: [], keptFor: async () => kept, persistKept: () => false,
+    holdOpen() {}, renderKept() {}, dropKept() {}, lastHandle: null, nameShared: async () => false, saving: { idle() {} },
+  });
+  vm.runInContext(functionSource("deleteBrowserScript"), page);
+  await assert.rejects(page.deleteBrowserScript(chosen), { name: "UnsavedAnswer" });
+  assert.equal(m.trash.size, 0);
+  page.persistKept = () => m.raw.set("tabDraft:abc:" + name, JSON.stringify(note));
+  const item = await page.deleteBrowserScript(chosen);
+  const restored = await m.restart().restore(item.id);
+  const key = "tabDraft:restore" + item.id.replaceAll("-", "") + "-0:" + restored;
+  assert.deepEqual(JSON.parse(m.raw.get(key)), note);
+  assert.equal(await m.live.get(restored).text(), "first");
+});
+
 test("Delete cannot interrupt a B-roll picture write and Restore keeps the finished picture", async () => {
   const m = setup(), key = "brollList:" + name;
   const picture = "B1 | River | data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
