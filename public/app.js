@@ -33,6 +33,7 @@ const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>',
   camera: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
   prompter: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 9h10M8 12h8M10 21h4M12 17v4"/>',
   warn: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
@@ -3778,7 +3779,7 @@ async function refreshRows() {
   }
 }
 let listToken = 0, listFor = null; // listFor: the open script the rows were drawn for
-async function renderScriptList(notice = "") {
+async function renderScriptList(notice = "", retry) {
   const token = ++listToken;
   listFor = state.handle;
   const rows = [];
@@ -3794,14 +3795,11 @@ async function renderScriptList(notice = "") {
   if (token !== listToken) return;
   const q = $("#scriptSearch").value.trim().toLowerCase();
   const ul = $("#scriptList");
+  const refocus = retry && document.activeElement === retry.button;
+  let replacement;
   ul.replaceChildren();
-  if (notice) {
-    const status = h("li", "scripts__empty");
-    status.setAttribute("role", "status");
-    status.textContent = notice;
-    ul.append(status);
-    ul.scrollTop = 0;
-  }
+  $("#scriptNotice").textContent = notice;
+  if (notice) ul.scrollTop = 0;
   for (const r of rows) {
     const label = displayName(r.name, !!r.browser);
     if (q && !label.toLowerCase().includes(q)) continue;
@@ -3829,6 +3827,7 @@ async function renderScriptList(notice = "") {
     if (r.handle && r.browser && !r.current) {
       // Confirm on this row before moving the script to Deleted scripts.
       const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${label}`, "aria-live": "polite" });
+      if (refocus && r.name === retry.name) replacement = x;
       x.innerHTML = icon("x");
       let selected, checking;
       const refuse = (message) => {
@@ -3851,7 +3850,7 @@ async function renderScriptList(notice = "") {
           if (checking !== check) return; // the button lost focus
           checking = null;
           if (token !== listToken || !x.isConnected) return;
-          if (!chosen) return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`);
+          if (!chosen) return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
           if (busy) return refuse("In use elsewhere");
           selected = { ...chosen, title: label };
           x.dataset.confirm = "";
@@ -3871,6 +3870,7 @@ async function renderScriptList(notice = "") {
             rowData.delete(li);
             li.className = "scripts__recovery";
             li.removeAttribute?.("data-unseen");
+            showDeleted(true);
             void checkDeletedScripts(item.id);
             const undo = recoveryRow(item, "Undo");
             li.replaceChildren(undo);
@@ -3879,7 +3879,9 @@ async function renderScriptList(notice = "") {
             return;
           }
           refuse("In use elsewhere");
-        } catch { refuse("Couldn’t delete file"); }
+        } catch (error) {
+          refuse(error.name === "NotSupportedError" ? "This browser can’t undo Delete" : "Couldn’t delete file");
+        }
       });
       x.addEventListener("blur", () => {
         if (!x.isConnected || x.disabled) return;
@@ -3909,6 +3911,7 @@ async function renderScriptList(notice = "") {
     li.textContent = q ? "No match" : "No recent scripts";
     ul.append(li);
   }
+  if (refocus) (replacement ?? $("#scriptSearch")).focus();
 }
 function recoveryRow(item, action) {
   const button = h("button", "scripts__recover", { type: "button", "aria-live": "polite" });
@@ -3939,6 +3942,7 @@ function recoveryRow(item, action) {
 }
 
 async function restoredScript(name, button, label) {
+  void refreshDeleted();
   if (!state.doc) {
     try { lastHandle = await (await scriptsDir()).getFileHandle(name); }
     catch { return; }
@@ -3958,10 +3962,27 @@ async function restoredScript(name, button, label) {
   }
 }
 
+let deletedCheck = 0;
+function showDeleted(available) {
+  deletedCheck++;
+  $("#menuDeleted").hidden = $("#emptyDeleted").hidden = !available;
+}
+async function refreshDeleted() {
+  const check = ++deletedCheck;
+  try {
+    const available = !!(await deletedFolder(false)) && await (await recovery()).hasDeleted();
+    if (check === deletedCheck) showDeleted(available);
+  } catch {
+    // Let the person try again when the browser couldn't read the list.
+    if (check === deletedCheck) showDeleted(true);
+  }
+}
 if (browserSaving && !roomLink) {
-  $("#menuDeleted").hidden = $("#emptyDeleted").hidden = false;
+  void refreshDeleted();
+  window.addEventListener("focus", refreshDeleted);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshDeleted(); });
   // A visit or another deletion starts the clock even after an offline session.
-  setTimeout(checkDeletedScripts, 5000);
+  setTimeout(() => checkDeletedScripts().then(refreshDeleted), 5000);
   $("#deletedMenu").addEventListener("toggle", async event => {
     if (event.newState !== "open") return;
     const ul = $("#deletedList"), message = h("li", "scripts__empty", { role: "status" });

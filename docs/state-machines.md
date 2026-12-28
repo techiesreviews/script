@@ -398,6 +398,7 @@ Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks ar
 | free | create | in use | name not taken | `public/saving.js` create |
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
+| closed | Delete unavailable | closed | the browser cannot lock, move or restore a file safely. Keep the original and explain why. | `public/deleted-scripts.js` hold |
 | closed | confirmed Delete | held | pending saves finish, the recovery record is saved and the row, file, time, size and bytes still match under the lock. Move the file by handle. | `public/saving.js` remove and `public/deleted-scripts.js` hold |
 | held | Undo or Restore | restoring | mark the original before copying. Use a fresh random suffix even if the old name is free. Require an exclusive browser writer and an empty destination. | `public/deleted-scripts.js` restore |
 | restoring | verified copy and saved details | restored | lock the destination again, compare all bytes, save drafts, history and B-roll, then record the new name | `public/deleted-scripts.js` copyToFreeName |

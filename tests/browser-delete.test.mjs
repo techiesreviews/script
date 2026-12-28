@@ -31,6 +31,7 @@ async function menu({ arm = true } = {}) {
     },
   };
   const hold = async (choice, verify) => {
+    if (hooks.unsupported) throw new DOMException("Exclusive file writes unavailable", "NotSupportedError");
     const current = await verify();
     if (hooks.blocked) throw Error("move refused");
     held.push(await (await current.getFile()).text());
@@ -41,16 +42,16 @@ async function menu({ arm = true } = {}) {
   const h = (_, className) => ({
     className, dataset: {}, children: [], isConnected: true,
     append(item) { this.children.push(item); }, replaceChildren(...nodes) { this.children = nodes; },
-    addEventListener(type, fn) { this[type] = fn; }, setAttribute(key, value) { this[key] = value; }, focus() {},
+    addEventListener(type, fn) { this[type] = fn; }, setAttribute(key, value) { this[key] = value; }, focus() { ctx.document.activeElement = this; },
   });
-  const list = h(), asides = [];
+  const list = h(), asides = [], notice = h(), search = Object.assign(h(), { value: "" });
   const ctx = vm.createContext({
-    checkDeletedScripts() {},
+    checkDeletedScripts() {}, showDeleted() {},
     recoveryRow: (item, action) => {
       assert.equal(item.id, "holding-id");
       return { textContent: action };
     },
-    h, $: (id) => id === "#scriptList" ? list : { value: "" }, icon: () => "", rowEnd: h,
+    h, $: (id) => id === "#scriptList" ? list : id === "#scriptNotice" ? notice : search, icon: () => "", rowEnd: h,
     document: {}, lastHandle: null, state: {}, rowData: new WeakMap(), listToken: 0, listFor: null,
     copies, recentScripts: copies.list, deleting: [], saving: { idle: async () => {} }, nameShared: async () => false,
     asides, keptFor: async () => asides[0], dropKept: () => asides.splice(0),
@@ -146,6 +147,7 @@ test("Delete refuses a different file before arming, even if its path and timest
 
 test("a replacement before the first click gets a fresh row and never inherits confirmation", async () => {
   const m = await menu({ arm: false }), gate = Promise.withResolvers();
+  m.button.focus();
   m.files.set("Beta.md", file("other"));
   m.hooks.check = gate.promise;
   const click = m.button.click();
@@ -155,10 +157,11 @@ test("a replacement before the first click gets a fresh row and never inherits c
   await m.button.click(); // a second click during verification cannot confirm anything
   gate.resolve();
   await click;
-  const notice = m.list.children.find((li) => li.role === "status");
+  const notice = m.ctx.$("#scriptNotice");
   assert.match(notice.textContent, /Beta\.md changed.*choose.*again/i);
   const row = m.list.children.find((li) => li.className === "scripts__row");
   const fresh = row.children[1];
+  assert.equal(m.ctx.document.activeElement, fresh);
   assert.notEqual(fresh, m.button);
   assert.ok(!("confirm" in fresh.dataset));
   assert.ok(!("confirm" in m.button.dataset));
@@ -167,4 +170,21 @@ test("a replacement before the first click gets a fresh row and never inherits c
   assert.ok("confirm" in fresh.dataset, "the new row needs its own confirmation");
   assert.deepEqual(m.removed, []);
   assert.deepEqual(m.dropped, []);
+});
+
+test("the search field takes focus if the script disappears before confirmation", async () => {
+  const m = await menu({ arm: false });
+  m.button.focus();
+  m.files.clear();
+  await m.button.click();
+  assert.equal(m.ctx.document.activeElement, m.ctx.$("#scriptSearch"));
+});
+
+test("a browser without exclusive writes explains why Delete is unavailable", async () => {
+  const m = await menu();
+  m.hooks.unsupported = true;
+  await m.button.click();
+  assert.match(m.button.textContent, /browser can.t undo delete/i);
+  assert.ok(m.files.has("Beta.md"));
+  assert.deepEqual(m.held, []);
 });
