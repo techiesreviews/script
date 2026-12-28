@@ -50,7 +50,7 @@ function setup() {
                 writers.delete(n);
                 hooks.afterClose?.(n);
               },
-              async abort() { writers.delete(n); },
+              async abort() { writers.delete(n); hooks.afterAbort?.(n); },
             };
           },
           async move(to, dest) {
@@ -198,9 +198,10 @@ for (const reason of ["unsupported", "full", "failMove", "ignoresMode", "allowsT
 test("a crash just after moving and a full disk on restore leave a recoverable file", async () => {
   const m = setup();
   m.hooks.afterMove = () => { throw Error("crash"); };
-  await m.remove().catch(() => {});
+  const recovered = await m.remove();
   delete m.hooks.afterMove;
   const [item] = await m.restart().list();
+  assert.deepEqual(recovered, item);
   assert.equal(await m.trash.get(item.id).text(), "first");
   m.hooks.full = true;
   await assert.rejects(m.restart().restore(item.id));
@@ -222,7 +223,7 @@ test("expiry uses only a held id and 30 trusted days, never a reused name or the
   }
   m.hooks.now = time + RETENTION;
   m.hooks.full = true;
-  await d.expire().catch(() => {});
+  await assert.rejects(d.expire(), /quota/);
   assert.ok(m.trash.has(item.id));
   m.hooks.full = false;
   await d.expire();
@@ -407,6 +408,22 @@ test("a writer that ignores Web Locks cannot enter between the empty check and w
   assert.equal(blocked, restored);
   assert.equal(await m.live.get(restored).text(), "first");
 });
+
+for (const stage of ["write", "readback"]) {
+  test(stage + " failure stays primary when abort also fails", async t => {
+    const m = setup(), item = await m.remove();
+    const warn = t.mock.method(console, "warn", () => {});
+    const full = new DOMException("Full", "QuotaExceededError");
+    if (stage === "write") m.hooks.beforeWrite = () => { throw full; };
+    else m.hooks.badReadback = true;
+    m.hooks.afterAbort = n => { if (restoredPattern.test(n)) throw Error("abort failed"); };
+    await assert.rejects(m.restart().restore(item.id), stage === "write" ? error => error === full : /Restored file changed/);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /cancel/i);
+    assert.equal(await m.trash.get(item.id).text(), "first");
+    assert.equal((await m.restart().list())[0].id, item.id);
+  });
+}
 
 for (const reason of ["ignoresMode", "allowsTwo", "badReadback", "writeQuota", "closeQuota", "historyQuota"]) {
   test(reason + " at restore keeps the full original available after restart", async () => {
