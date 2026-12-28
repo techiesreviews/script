@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { functionSource } from "./helpers.mjs";
+import * as Aside from "../public/aside.js";
 
 function setup() {
   const events = [], document = {};
@@ -44,7 +45,39 @@ test("deleted scripts can be reached with and without a script open", () => {
   assert.ok(html.includes("Deleted scripts") && html.includes("30 days"));
 });
 
+for (const opening of [true, false]) {
+  test("answer_ask names the recovered script when " + (opening ? "opening" : "set aside"), () => {
+    const aside = { name: setup().copy, browser: true, asks: [{ id: "one", scope: "script" }] };
+    const ctx = vm.createContext({ Aside, asides: [aside], state: { asks: [] }, store: new Map(),
+      WebSocket: { OPEN: 1 }, isOpening: () => opening });
+    vm.runInContext(functionSource("displayName") + "\n" + functionSource("handleCall"), ctx);
+    let reply;
+    ctx.handleCall({ id: 1, tool: "answer_ask", args: { askId: "one" } },
+      { readyState: 1, send: message => { reply = JSON.parse(message); } });
+    assert.match(reply.error, opening ? /beta\.md is opening now/ : /beta\.md, which is not open now/);
+    assert.doesNotMatch(reply.error, /-restored-/);
+  });
+}
+
 for (const action of ["Restore", "Undo"]) {
+  test(action + " shows work in progress, then offers a retry on failure", async () => {
+    const { ctx, item, held } = setup();
+    const work = Promise.withResolvers();
+    held.restore = () => work.promise;
+    const row = ctx.recoveryRow(item, action);
+    const pending = row.click();
+    await Promise.resolve();
+    assert.equal(row.disabled, true);
+    assert.equal(row.children[2].textContent, "Restoring…");
+    assert.equal(row["aria-busy"], "true");
+    assert.equal(row["aria-label"], "Restoring beta.md");
+    work.reject(Error("quota"));
+    await pending;
+    assert.equal(row.disabled, false);
+    assert.equal(row["aria-busy"], "false");
+    assert.equal(row.children[2].textContent, "Try again");
+  });
+
   test(action + " passes the private path once but shows the original title", async () => {
     const { ctx, item, events, copy } = setup();
     const row = ctx.recoveryRow(item, action);
@@ -54,6 +87,7 @@ for (const action of ["Restore", "Undo"]) {
     assert.deepEqual(events, ["unique-id", [copy, row]]);
     assert.equal(row.children[0].textContent, item.name);
     assert.equal(row["aria-label"], "Restored " + item.name);
+    assert.equal(row["aria-busy"], "false");
   });
 }
 

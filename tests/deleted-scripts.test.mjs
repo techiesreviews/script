@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLeftCopies, tabLocks } from "../public/saving.js";
 import { createDeletedScripts, RETENTION, trustedTime } from "../public/deleted-scripts.js";
+import { createDrafts } from "../public/drafts.js";
 
 const name = "beta.md", time = 1700000000000;
 const restoredPattern = /^beta-restored-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\.md$/;
@@ -101,6 +102,39 @@ function setup() {
   const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks, hold: deleted.hold });
   const remove = async () => copies.remove(await copies.prepareRemoval((await copies.list())[0]));
   return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts };
+}
+
+for (const action of ["discard", "save"]) {
+  test(action + " retires a recovered draft without querying another tab's locks", async () => {
+    const m = setup();
+    m.raw.delete("draft:" + name);
+    m.raw.set("tabDraft:abc:" + name, JSON.stringify({ text: "unsaved", at: 2 }));
+    const item = await m.remove();
+    const key = await m.restart().restore(item.id);
+    const store = {
+      keys: prefix => [...m.raw.keys()].filter(k => k.startsWith(prefix)),
+      get: k => JSON.parse(m.raw.get(k) ?? "null"),
+      set: (k, draft) => m.raw.set(k, JSON.stringify(draft)), del: k => m.raw.delete(k),
+    };
+    const open = tab => createDrafts({ store, tab, gone: async () => false });
+    const drafts = open("editor");
+    const live = "tabDraft:restore123-1:" + key;
+    store.set(live, { text: "another tab", at: 1 });
+    const copy = drafts.offer(key, "first");
+    assert.equal(copy.draft.text, "unsaved");
+    if (action === "discard") drafts.discard(copy);
+    else {
+      drafts.restore(copy);
+      drafts.keep(key, copy.draft);
+      drafts.wrote(key, copy.draft.text);
+    }
+    drafts.keep(key, { text: "newer" });
+    drafts.wrote(key, "newer");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(m.raw.has(copy.id), false);
+    assert.equal(open("another").offer(key, "newer").draft.text, "another tab");
+    assert.equal(store.get(live).text, "another tab");
+  });
 }
 
 for (const [label, words] of [["identical replacement", "first"], ["outside writer after final check", "other"]]) {
@@ -407,6 +441,16 @@ test("a writer that ignores Web Locks cannot enter between the empty check and w
   assert.match(blocked, restoredPattern);
   assert.equal(blocked, restored);
   assert.equal(await m.live.get(restored).text(), "first");
+});
+
+test("a failed probe cancellation still reports an unsupported browser", async t => {
+  const m = setup();
+  m.hooks.allowsTwo = true;
+  const warn = t.mock.method(console, "warn", () => {});
+  m.hooks.afterAbort = () => { throw Error("abort failed"); };
+  await assert.rejects(m.remove(), { name: "NotSupportedError" });
+  assert.equal(warn.mock.callCount(), 2);
+  assert.equal(await m.live.get(name).text(), "first");
 });
 
 for (const stage of ["write", "readback"]) {
