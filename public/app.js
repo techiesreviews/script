@@ -3691,9 +3691,11 @@ async function deletedFolder(create) {
   try { return await root.getDirectoryHandle("deleted-scripts", { create }); }
   catch (error) { if (!create && error.name === "NotFoundError") return null; throw error; }
 }
-let recoveryPromise;
+let recoveryPromise, recoveryFailures = 0;
 function recovery() {
-  recoveryPromise ??= import("./deleted-scripts.js").then(({ createDeletedScripts, trustedTime }) =>
+  // Browsers can remember a failed module request for the life of this page.
+  const retry = recoveryFailures ? "?retry=" + recoveryFailures : "";
+  recoveryPromise ??= import("./deleted-scripts.js" + retry).then(({ createDeletedScripts, trustedTime }) =>
     createDeletedScripts({
       dir: scriptsDir, locks: navigator.locks, precision: 1000,
       holding: deletedFolder,
@@ -3706,7 +3708,11 @@ function recovery() {
         if (!(quota - usage > 1024 * 1024)) return null;
         return trustedTime();
       },
-    }));
+    })).catch(error => {
+    recoveryPromise = null;
+    recoveryFailures++;
+    throw error;
+  });
   return recoveryPromise;
 }
 async function checkDeletedScripts(newId) {
@@ -3849,7 +3855,7 @@ async function renderScriptList(notice = "", retry) {
           let chosen, busy;
           try { [chosen, busy] = await check; }
           catch {
-            // Either check can fail. Refuse this click and show the refreshed list.
+            // Unreadable file or unexpected rejection. A failed lock query already counts as busy.
             if (checking !== check || token !== listToken || !x.isConnected) return;
             checking = null;
             return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
@@ -3934,6 +3940,9 @@ function recoveryRow(item, action) {
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     button.disabled = true;
+    label.textContent = "Restoring…";
+    button.setAttribute("aria-label", `Restoring ${item.name}`);
+    button.setAttribute("aria-busy", "true");
     let restored;
     try { restored = await (await recovery()).restore(item.id); }
     catch {
@@ -3942,7 +3951,7 @@ function recoveryRow(item, action) {
       button.setAttribute("aria-label", `Couldn’t restore ${item.name}. Try again`);
       if (button.isConnected && document.activeElement === document.body) button.focus();
       return;
-    }
+    } finally { button.setAttribute("aria-busy", "false"); }
     label.textContent = "Restored";
     when.textContent = "";
     button.setAttribute("aria-label", `Restored ${item.name}`);
@@ -4721,8 +4730,11 @@ function handleCall(call, ws = agent.ws) {
     }
     if (tool === "open_script") return void openScript(args, agentBy()).then(send, failed);
     const kept = tool === "answer_ask" && !state.asks.some((a) => a.id === args.askId) ? Aside.findAsk(asides, args.askId) : null;
-    if (kept && isOpening(kept.aside)) return send({ error: `${kept.aside.name} is opening now. Answer this ask again in a moment; once it is open, list_asks shows it.` });
-    if (kept) return send(Aside.takesAnswer(kept.ask) ? answerKept(kept.aside, kept.ask, args) : { error: `This ask is in ${kept.aside.name}, which is not open now. Ask the person to open it, then answer it there.` });
+    if (kept) {
+      const title = displayName(kept.aside.name, kept.aside.browser);
+      if (isOpening(kept.aside)) return send({ error: `${title} is opening now. Answer this ask again in a moment. Once it is open, list_asks shows it.` });
+      return send(Aside.takesAnswer(kept.ask) ? answerKept(kept.aside, kept.ask, args) : { error: `This ask is in ${title}, which is not open now. Ask the person to open it, then answer it there.` });
+    }
     if (!state.doc) return send({ error: NO_SCRIPT });
     if (tool === "get_script") return send({ result: scriptInfo() });
     if (tool === "set_script") {
