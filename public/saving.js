@@ -58,13 +58,21 @@ export function tabLocks() {
   };
 }
 
-// Runs fn alone among the tabs, under one lock. Where the lock can't be asked for, fn runs all the same. A lock another
-// tab keeps for longer than `wait` is not waited for any longer: that is an error and fn never runs, so a write that
-// hangs in one tab leaves the others usable ("Not saved", their words kept, and the next save tries again). That error
-// is marked `late`, and the request is taken back, so none piles up behind a tab that hangs.
+// A timeout cancels the request. A late grant must never run the step.
 export const LOCK_WAIT_MS = 10_000;
-// `mode`: "shared" to run beside other holders of a shared lock. The lock is asked for at once, before any wait.
+
+// For work that can run in one tab, keep going if Web Locks are unavailable.
 export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") {
+  return runLocked(locks, name, fn, wait, { mode, optional: true });
+}
+
+// All tabs use the file name, even when one cannot look up the file's id.
+// Keep the lock from the read through the end of the write.
+export function withDiskLock(locks, handle, fn, wait = LOCK_WAIT_MS) {
+  return runLocked(locks, `script-editor:write-file:${handle.name.toLowerCase()}`, fn, wait, { mode: "exclusive" });
+}
+
+function runLocked(locks, name, fn, wait, { mode, optional = false }) {
   return new Promise((resolve, reject) => {
     let step = "waiting";
     const asked = new AbortController();
@@ -73,9 +81,24 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") 
       reject(Object.assign(new Error("Another tab is still saving this. Try again."), { late: true }));
       asked.abort();
     }, wait);
-    const run = async () => { step = "running"; clearTimeout(late); return fn(); };
-    new Promise((done) => done(locks.request(name, { mode, signal: asked.signal }, () => (step === "waiting" ? run() : null))))
-      .then(resolve, (e) => (step === "waiting" ? run().then(resolve, reject) : reject(e)));
+    const run = async (lock) => {
+      if (step !== "waiting") return;
+      step = "running";
+      clearTimeout(late);
+      if (!optional && (lock?.name !== name || lock.mode !== mode)) {
+        throw new Error("The browser couldn’t lock this file. Try saving again.");
+      }
+      return fn();
+    };
+    // A request can throw before returning a promise. Never retry a step that already started.
+    const request = async () => locks.request(name, { mode, signal: asked.signal }, run);
+    request().then(
+      value => !optional && step === "waiting" ? run() : value,
+      error => {
+        if (step === "waiting") return run();
+        throw error;
+      },
+    ).then(resolve, reject);
   });
 }
 

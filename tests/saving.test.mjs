@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { functionSource } from "./helpers.mjs";
 
 // The saving module through its own interface, with a folder in memory, a clock the test moves and local storage in a
 // Map. The browser check `scripts/smoke-saving.mjs` runs the same paths in the real editor.
-const { alone, createSaving, createLeftCopies, tabLocks, writeHandle, fingerprint, AUTOSAVE_MS } = await import("../public/saving.js");
+const { alone, withDiskLock, createSaving, createLeftCopies, tabLocks, writeHandle, fingerprint, AUTOSAVE_MS } = await import("../public/saving.js");
 const { createScriptKeys } = await import("../public/script-keys.js");
 const { isHelperHandle, helperKeyOf } = await import("../public/studio-helper.js");
 
@@ -1688,15 +1689,21 @@ function webLocks() {
 }
 
 // The lock app.js takes for a write into a file on the computer, as it stands there.
-const appFileHeld = (locks, wait) => new Function("alone", "fileIdLocks", "isHelperHandle", "helperKeyOf",
-  `${/^const fileHeld = .*;$/m.exec(readFileSync(new URL("../public/app.js", import.meta.url), "utf8"))[0]}\nreturn fileHeld;`)((l, name, fn) => alone(l, name, fn, wait), locks, isHelperHandle, helperKeyOf);
+function appFileHeld(locks, wait) {
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const manager = /^const fileIdLocks = .*;$/m.exec(app)[0];
+  const hold = app.slice(app.indexOf("const fileHeld ="), app.indexOf("const listHeld ="));
+  return new Function("alone", "withDiskLock", "navigator", "tabLocks", "isHelperHandle", "helperKeyOf",
+    manager + "\n" + hold + "\nreturn fileHeld;")(
+    alone, (l, handle, fn) => withDiskLock(l, handle, fn, wait), { locks }, tabLocks, isHelperHandle, helperKeyOf);
+}
 
 // Tabs with one file on the computer open, each through a handle of its own and with script keys of its own over one
 // store, as in the browser. `unread`: this tab can't read the ids, so it knows the file by its name only.
 // `gate`: a tab's write waits for it, after its look at the file.
 function sharedFile(text) {
   const world = { text, modified: 1, locks: webLocks(), writes: [], ids: new Map(), made: 0 };
-  world.tab = async ({ wait, unread = false } = {}) => {
+  world.tab = async ({ wait, unread = false, tab, drafts } = {}) => {
     const s = setup({ handle: null }), handle = { name: "a.md", path: "disk/a.md" }, locks = world.locks();
     const t = { s, handle, gate: null, ask: null };
     Object.assign(s.ports.files, {
@@ -1710,13 +1717,180 @@ function sharedFile(text) {
       sameFile: async (x, y) => x.path === y.path, lock: (fn) => locks.request("ids", fn), newId: () => `id${++world.made}`, handOver: async () => null,
     });
     t.key = await keys.forFile(handle);
-    t.saving = createSaving({ ...s.ports, keys: { of: keys.keyOf, adopt: keys.adopt } });
+    t.scriptKey = () => keys.keyOf(s.script.handle, s.script.name);
+    t.saving = createSaving({ ...s.ports, tab, drafts: drafts ?? s.ports.drafts, keys: { of: keys.keyOf, adopt: keys.adopt } });
     t.saving.open({ handle, name: "a.md", savedText: world.text, modified: world.modified });
     s.ed.text = world.text;
     return t;
   };
   return world;
 }
+
+// Both tabs can open the same disk file. A later tab can recover either tab's draft.
+function diskTabs() {
+  const world = sharedFile("original"), drafts = new Map();
+  let next = 0;
+  const storage = {
+    get: k => structuredClone(drafts.get(k)),
+    set(k, value) { drafts.set(k, structuredClone(value)); return true; },
+    del: k => drafts.delete(k), keys: prefix => [...drafts.keys()].filter(k => k.startsWith(prefix)),
+  };
+  const tab = async (locks) => {
+    const t = await world.tab({ tab: String(++next), drafts: storage }), { s } = t;
+    s.ports.files.heldFile = appFileHeld(locks);
+    // The app persists the current text on completion, including edits made while waiting.
+    const persist = new Function("state", "saving", "scriptKey", "draftNow",
+      "let draftTimer; " + functionSource("persistDraft") + "\nreturn persistDraft;")(
+      s.script, t.saving, t.scriptKey, () => s.ports.editor.dirty() ? { text: s.ed.text, at: s.time.t, asks: [] } : null);
+    s.script.doc = s.ed.doc;
+    s.ports.on.done = persist;
+    return t;
+  };
+  return { world, tab };
+}
+
+for (const [kind, locks] of [
+  ["missing", undefined],
+  ["rejected", { request: async () => { throw Error("unavailable"); } }],
+  ["throwing", { request() { throw Error("unavailable"); } }],
+  ["not granted", { request: async (name, options, fn) => fn(null) }],
+  ["shared instead of exclusive", { request: async (name, options, fn) => fn({ name, mode: "shared" }) }],
+]) {
+  test("disk writes: two tabs keep both edits when the lock is " + kind, async () => {
+    const { world, tab } = diskTabs();
+    const a = await tab(locks), b = await tab(locks);
+    const reads = Promise.withResolvers(), first = Promise.withResolvers(), second = Promise.withResolvers();
+    for (const t of [a, b]) {
+      t.s.ports.files.file = async () => {
+        const snapshot = world.text;
+        await reads.promise;
+        return { lastModified: 1, text: async () => snapshot };
+      };
+    }
+    a.gate = first.promise;
+    b.gate = second.promise;
+    a.s.ed.text = "first tab";
+    b.s.ed.text = "second tab";
+    a.saving.schedule();
+    a.s.time.run(AUTOSAVE_MS);
+    const click = b.saving.save();
+    await settle();
+    reads.resolve();
+    await settle();
+    first.resolve();
+    await a.saving.idle();
+    second.resolve();
+    await click;
+    assert.deepEqual(world.writes, []);
+    assert.equal(world.text, "original");
+    for (const t of [a, b]) {
+      assert.ok(t.s.script.saveError);
+      assert.equal(t.s.script.savedText, "original");
+      assert.equal(t.saving.drafts.get(t.key).text, t.s.ed.text);
+      assert.equal(t.s.time.timers.size, 0);
+    }
+    const reopened = await tab(world.locks());
+    const copies = reopened.saving.drafts.all(reopened.key);
+    assert.deepEqual(copies.map(c => c.draft.text).sort(), ["first tab", "second tab"]);
+    const offered = reopened.saving.drafts.offer(reopened.key, world.text);
+    reopened.saving.drafts.restore(offered);
+    reopened.s.ed.text = offered.draft.text;
+    await reopened.saving.save();
+    assert.equal(world.text, offered.draft.text);
+    assert.equal(reopened.saving.drafts.offer(reopened.key, world.text).draft.text,
+      world.text === "first tab" ? "second tab" : "first tab");
+  });
+}
+
+test("disk writes: leaving during a delayed lock request keeps the old draft and the new script separate", async () => {
+  const { world, tab } = diskTabs(), gate = Promise.withResolvers();
+  let grant;
+  const a = await tab({ request(name, options, fn) { grant = fn; return gate.promise; } });
+  a.s.ed.text = "before switching";
+  a.saving.flush();
+  await until(() => grant);
+  a.saving.open({ handle: { name: "next.md" }, name: "next.md", savedText: "next", modified: 2 });
+  a.s.ed.text = "next";
+  gate.reject(Error("unavailable"));
+  await a.saving.idle();
+  await grant({ name: "script-editor:write-file:a.md", mode: "exclusive" });
+  assert.deepEqual(world.writes, []);
+  assert.equal(a.s.script.saveError, "");
+  assert.equal(a.s.script.savedText, "next");
+  assert.equal(a.saving.drafts.offer(a.key, world.text).draft.text, "before switching");
+});
+
+test("disk writes: saveLeft and Save as keep unsaved text when the browser cannot lock the file", async () => {
+  const { world, tab } = diskTabs(), a = await tab(undefined);
+  const { s, saving, handle, key } = a;
+  s.ed.text = "leaving";
+  s.ports.files.pickSave = async () => handle;
+  await saving.saveAs();
+  assert.ok(s.script.saveError);
+  assert.equal(saving.drafts.get(key).text, "leaving");
+  saving.open({ handle: null, name: "other", savedText: "other", modified: 0 });
+  const result = await saving.saveLeft({ handle, name: handle.name, browser: false, text: "later reply", savedText: "original" });
+  assert.equal(result, null);
+  assert.deepEqual(world.writes, []);
+  assert.equal(saving.drafts.get(key).text, "later reply");
+  assert.equal(s.script.saveError, "");
+});
+
+test("disk writes: retry checks the file again before saving the latest edit", async () => {
+  const { world, tab } = diskTabs();
+  const gate = Promise.withResolvers(), a = await tab({ request: () => gate.promise });
+  const b = await tab(world.locks());
+  a.s.ed.text = "earlier";
+  const pending = a.saving.save({ auto: true });
+  await settle();
+  a.s.ed.text = "latest";
+  b.s.ed.text = "saved elsewhere";
+  await b.saving.save();
+  gate.reject(Error("unavailable"));
+  await pending;
+  assert.equal(a.saving.drafts.get(a.key).text, "latest");
+  a.s.ports.files.heldFile = appFileHeld(world.locks());
+  await a.saving.save();
+  assert.ok(a.s.script.conflict);
+  assert.deepEqual(world.writes, ["saved elsewhere"]);
+  await a.saving.saveMine();
+  assert.deepEqual(world.writes, ["saved elsewhere", "latest"]);
+  assert.equal(a.saving.drafts.get(a.key), undefined);
+});
+
+test("disk writes: a slow read and its write share one exclusive lock", async () => {
+  const { world, tab } = diskTabs(), locks = world.locks();
+  const a = await tab(locks), b = await tab(world.locks());
+  const reading = Promise.withResolvers(), writing = Promise.withResolvers();
+  let reads = 0, writingStarted = false;
+  const file = a.s.ports.files.file, write = a.s.ports.files.write;
+  a.s.ports.files.file = async () => { reads++; await reading.promise; return file(); };
+  a.s.ports.files.write = (...args) => { writingStarted = true; return write(...args); };
+  b.s.ports.files.file = () => { reads++; return file(); };
+  a.gate = writing.promise;
+  a.s.ed.text = "first";
+  b.s.ed.text = "second";
+  const first = a.saving.save();
+  await until(() => reads === 1);
+  const second = b.saving.save();
+  await settle();
+  assert.equal((await locks.query()).pending.length, 1);
+  reading.resolve();
+  await until(() => writingStarted);
+  assert.equal(reads, 1);
+  writing.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(world.writes, ["first"]);
+  assert.ok(b.s.script.conflict);
+  assert.equal(b.saving.drafts.get(b.key).text, "second");
+});
+
+test("a Studio save still reaches the helper without Web Locks", async () => {
+  const helper = { helper: true, videoId: "demo" };
+  for (const locks of [undefined, { request: async () => { throw Error("unavailable"); } }]) {
+    assert.equal(await appFileHeld(locks)(helper, () => "checked"), "checked");
+  }
+});
 
 test("saving, two tabs: a file on the computer saved in both at once keeps the first tab's words, and the second is asked (TOOLS-656)", async () => {
   const world = sharedFile("# A\n"), a = await world.tab(), b = await world.tab();
