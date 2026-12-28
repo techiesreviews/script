@@ -103,8 +103,97 @@ function setup() {
   const deleted = restart();
   const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks, hold: deleted.hold });
   const remove = async () => copies.remove(await copies.prepareRemoval((await copies.list())[0]));
-  return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts, locks };
+  return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts, locks, copies };
 }
+
+for (const path of ["unused blank", "export", "later listing"]) {
+  async function cleanup(m) {
+    const handle = await m.dir.getFileHandle(name);
+    if (path === "unused blank") return m.copies.discard(name, "", handle);
+    if (path === "later listing") await m.copies.open(name);
+    await m.copies.afterMove(name, "first", handle);
+    if (path === "later listing") {
+      assert.ok(m.live.has(name), "another tab is still using the copy");
+      await m.copies.open(null);
+      await m.copies.list();
+    }
+  }
+  function original() {
+    const m = setup();
+    if (path === "unused blank") m.live.set(name, file(""));
+    // Model a browser that allows permanent removal, so a fallback would lose the file.
+    m.dir.removeEntry = async n => m.live.delete(n);
+    const page = vm.createContext({
+      state: {}, places: [], asides: [], keyFor: (_, n) => n, sameFile: (a, b) => a.isSameEntry(b),
+      recovery: async () => m.deleted, showDeleted: visible => { m.visible = visible; },
+      checkDeletedScripts: id => { m.expiry = id; },
+    });
+    vm.runInContext(["displayName", "nameShared", "holdBrowserScript"].map(functionSource).join("\n"), page);
+    m.copies = createLeftCopies({ store: new Map(), dir: async () => m.dir, locks: m.locks, hold: page.holdBrowserScript });
+    return m;
+  }
+  test("automatic cleanup restores the " + path + " with its drafts, replies and B-roll", async () => {
+    const m = original();
+    const reply = JSON.stringify({ text: null, asks: [{ status: "answered", answer: { kind: "note", text: "Check this" } }] });
+    m.raw.set("tabDraft:agent:" + name, reply);
+    await cleanup(m);
+    const items = await m.restart().list();
+    assert.equal(items.length, 1, "one script in Deleted scripts");
+    assert.equal(m.visible, true);
+    assert.equal(m.expiry, items[0].id);
+    assert.equal(m.live.has(name), false);
+    assert.deepEqual(m.copies.names(), []);
+    assert.equal(m.db.get("brollList:" + name), null);
+    m.live.set(name, file("replacement"));
+    const restored = await m.restart().restore(items[0].id);
+    assert.equal(await m.live.get(name).text(), "replacement");
+    assert.equal(await m.live.get(restored).text(), path === "unused blank" ? "" : "first");
+    assert.deepEqual(restoredDrafts(m, restored), ["draft", "words", reply].sort());
+    assert.equal(m.db.get("brollList:" + restored), "shots");
+  });
+  test("automatic cleanup leaves the " + path + " intact when holding fails", async () => {
+    for (const reason of ["full", "unsupported", "failMove"]) {
+      const m = original(), before = m.live.get(name);
+      m.hooks[reason] = true;
+      await cleanup(m);
+      assert.equal(m.live.get(name), before, reason);
+      assert.equal(m.trash.size, 0);
+      assert.deepEqual(m.copies.names(), [], "failed recovery leaves the script visible");
+      assert.equal(m.raw.get("draft:" + name), "draft");
+      assert.equal(m.db.get("brollList:" + name), "shots");
+      assert.deepEqual(m.db.get("recent"), [m.history]);
+    }
+  });
+  test("automatic cleanup checks the " + path + " again after saving the recovery record", async () => {
+    const m = original();
+    m.hooks.beforeRead = key => { if (key.startsWith("deletedScript:")) m.live.set(name, file("other")); };
+    await cleanup(m);
+    assert.equal(await m.live.get(name)?.text(), "other");
+    assert.equal(m.trash.size, 0);
+    assert.equal(m.raw.get("draft:" + name), "draft");
+  });
+}
+
+test("automatic cleanup refuses a different handle with the same name and words", async () => {
+  for (const operation of ["discard", "afterMove"]) {
+    const m = setup();
+    m.dir.removeEntry = async n => m.live.delete(n);
+    const old = { name, isSameEntry: async () => false };
+    await m.copies[operation](name, "first", old);
+    assert.equal(await m.live.get(name)?.text(), "first");
+    assert.equal(m.trash.size, 0);
+    assert.deepEqual(m.copies.names(), []);
+  }
+});
+
+test("export never queues a different file for cleanup when its name is busy", async () => {
+  const m = setup();
+  await m.copies.open(name);
+  await m.copies.afterMove(name, "first", { name, isSameEntry: async () => false });
+  await m.copies.open(null);
+  assert.deepEqual((await m.copies.list()).map(r => r.name), [name]);
+  assert.equal(m.trash.size, 0);
+});
 
 test("Delete cannot interrupt a B-roll picture write and Restore keeps the finished picture", async () => {
   const m = setup(), key = "brollList:" + name;

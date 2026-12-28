@@ -107,7 +107,7 @@ const state = {
   savedText: "",
   fileModified: 0,
   inBrowser: false, // saved in the browser, not in a file on the computer (step J)
-  blank: "", // a new script's first text: left untouched, it is removed from the browser (step J)
+  blank: "", // a new script's first text: left untouched, it moves to Deleted scripts (step J)
   saving: false,
   autoSaving: false,
   saveError: "",
@@ -2667,7 +2667,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   state.doc = kept ? kept.doc : Doc.parse(text);
   saving.open({ handle, name, browser, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
   const freed = holdOpen();
-  if (unused) freed.then(() => copies.discard(unused.name, unused.words)).then((gone) => { if (gone) { forget(unused.handle).catch(() => {}); dropKeys(unused.name); } }).catch(() => {});
+  if (unused) freed.then(() => copies.discard(unused.name, unused.words, unused.handle)).catch(() => {});
   state.undo = kept ? kept.undo : [];
   state.redo = kept ? kept.redo : [];
   state.lastStep = null;
@@ -3193,7 +3193,7 @@ const saving = createSaving({
     heldFile: (handle, fn) => fileHeld(handle, fn),
   },
   // Scripts saved in the browser (step J), named after their title. A copy of one whose file is gone takes another name.
-  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text), discard: (name, text) => copies.discard(name, text) } : null,
+  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text), discard: (name, text, handle) => copies.discard(name, text, handle) } : null,
   drafts: store,
   // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
   // asked, no other tab counts as closed.
@@ -3228,7 +3228,7 @@ const saving = createSaving({
       remember(handle, browser).catch(() => {});
       // A script that moved to a file lets go of its browser copy's name first, so the cleanup can take it.
       const freed = holdOpen();
-      if (was) Promise.all([freed, forget(was).catch(() => {})]).then(() => copies.afterMove(was.name, words)).catch(() => {}); // Optional history must not block the browser copy's existing cleanup policy.
+      if (was) freed.then(() => copies.afterMove(was.name, words, was)).catch(() => {});
     },
   },
 });
@@ -3375,7 +3375,7 @@ async function makeScript(mine) {
   }
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
   if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }, mine))) {
-    if (made) copies.discard(made.handle.name, text).catch(() => {}); // left there, it is an empty script in the switcher
+    if (made) copies.discard(made.handle.name, text, made.handle).catch(() => {}); // left there, it is an empty script in the switcher
     return;
   }
   if (made) {
@@ -3514,11 +3514,11 @@ function scriptsDir() {
 }
 // The scripts in the browser, for all tabs (saving.js): saves into one script run one at a time, a new or renamed
 // script never lands on a name another tab is taking, and a browser copy left behind by a move to a file is kept off
-// the list and deleted on a later listing, never while a tab has it open or saves into it, and never with words the
+// the list and moved to Deleted scripts on a later listing, never while a tab has it open or saves into it, and never with words the
 // tab that moved it did not know. Web Locks tell the tabs apart; a browser without them gets one tab's stand-in.
 const copies = createLeftCopies({
   store, dir: scriptsDir, locks: navigator.locks ?? tabLocks(),
-  hold: async (chosen, verify) => (await recovery()).hold(chosen, verify),
+  hold: holdBrowserScript,
 });
 // The open script and the ones kept aside for the agent, those in the browser, are held against the other tabs'
 // deletes, renames and cleanups: called whenever the open script, its place or its name changes, or one is kept aside.
@@ -3691,13 +3691,13 @@ async function followTitle(handle) {
 // is kept, or a browser script on the list? A script open without a file counts too (keep the data). Files on the
 // computer have keys of their own (TOOLS-361): one open, kept aside or with a kept place counts only while it still
 // goes by its name (storage refused); files on the list do not.
-async function nameShared(name, handle) {
+async function nameShared(name, handle, checkList = true) {
   if (state.doc && state.name === name && !state.handle) return true;
   const known = [
     ...(state.doc ? [{ name: state.name, handle: state.handle }] : []),
     ...asides.map((s) => ({ name: s.name, handle: s.handle })),
     ...places.map((p) => ({ name: p.handle?.name, handle: p.handle })),
-    ...(await recentScripts()).filter((x) => x.browser).map((x) => ({ name: x.name, handle: x.handle })),
+    ...(checkList ? (await recentScripts()).filter((x) => x.browser) : []),
   ].filter((k) => keyFor(k.handle, k.name) === name);
   for (const k of known) if (k.handle && !(await sameFile(k.handle, handle))) return true;
   return false;
@@ -3739,6 +3739,17 @@ async function checkDeletedScripts(newId) {
   } catch { /* unavailable storage or a busy tab: keep the files */ }
 }
 
+async function holdBrowserScript(chosen, verify, { automatic = false } = {}) {
+  const deleted = await recovery();
+  if (!automatic) return deleted.hold(chosen, verify);
+  // Cleanup already holds the inventory lock. Reading Recents here would start cleanup again.
+  const { name, handle } = chosen;
+  const item = await deleted.hold({ ...chosen, title: displayName(name, true), shared: await nameShared(name, handle, false) }, verify);
+  showDeleted(true);
+  void checkDeletedScripts(item.id);
+  return item;
+}
+
 async function deleteBrowserScript(r) {
   if (await copies.elsewhere(r.name)) return false;
   // An answer for it has nowhere to go now; a write of it on its way ends before the file goes, and none follows.
@@ -3769,11 +3780,6 @@ async function deleteBrowserScript(r) {
   } finally {
     deleting.splice(deleting.indexOf(r.handle), 1);
   }
-}
-function dropKeys(name) {
-  saving.drafts.drop(name);
-  // Unless a new script has the name by now.
-  keyed(() => listHeld(name, async () => { if (!(await browserHas(name))) await putLists(name); })).catch(() => {}); // another tab keeps the lock: they stay, and the name stays taken
 }
 
 // The end of a row: for a script kept aside (TOOLS-358) a spinner and "AI working", then "AI done" and the orange dot
