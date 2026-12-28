@@ -8,7 +8,7 @@ import { functionSource } from "./helpers.mjs";
 // Like a path-based browser handle, an old handle can still read a new file under its name.
 const file = (words, modified = 1) => new File([words], "Beta.md", { lastModified: modified });
 async function menu({ arm = true } = {}) {
-  const files = new Map([["Beta.md", file("first")]]), removed = [], dropped = [];
+  const files = new Map([["Beta.md", file("first")]]), removed = [], held = [], dropped = [];
   const locks = tabLocks(), hooks = {};
   const handle = (name) => ({
     name, kind: "file", isSameEntry: async (other) => name === other.name && !hooks.different,
@@ -30,16 +30,28 @@ async function menu({ arm = true } = {}) {
       files.delete(name);
     },
   };
-  const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks });
+  const hold = async (choice, verify) => {
+    const current = await verify();
+    if (hooks.blocked) throw Error("move refused");
+    held.push(await (await current.getFile()).text());
+    files.delete(choice.name);
+    return { id: "holding-id", name: choice.name };
+  };
+  const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks, hold });
   const h = (_, className) => ({
     className, dataset: {}, children: [], isConnected: true,
-    append(item) { this.children.push(item); }, replaceChildren() { this.children = []; },
+    append(item) { this.children.push(item); }, replaceChildren(...nodes) { this.children = nodes; },
     addEventListener(type, fn) { this[type] = fn; }, setAttribute(key, value) { this[key] = value; }, focus() {},
   });
   const list = h(), asides = [];
   const ctx = vm.createContext({
+    checkDeletedScripts() {},
+    recoveryRow: (item, action) => {
+      assert.equal(item.id, "holding-id");
+      return { textContent: action };
+    },
     h, $: (id) => id === "#scriptList" ? list : { value: "" }, icon: () => "", rowEnd: h,
-    state: {}, rowData: new WeakMap(), listToken: 0, listFor: null,
+    document: {}, lastHandle: null, state: {}, rowData: new WeakMap(), listToken: 0, listFor: null,
     copies, recentScripts: copies.list, deleting: [], saving: { idle: async () => {} }, nameShared: async () => false,
     asides, keptFor: async () => asides[0], dropKept: () => asides.splice(0),
     holdOpen: async () => {}, renderKept() {}, saveKept: () => dropped.push("wrote to another file"),
@@ -52,7 +64,7 @@ async function menu({ arm = true } = {}) {
     await button.click();
     assert.ok("confirm" in button.dataset);
   }
-  return { ctx, list, button, files, removed, dropped, hooks, locks };
+  return { ctx, list, button, files, removed, held, dropped, hooks, locks };
 }
 
 test("an old Delete confirmation cannot remove a replacement during a menu refresh", async () => {
@@ -113,12 +125,14 @@ for (const reason of ["renamed", "missing", "different handle", "changed time", 
   });
 }
 
-test("confirming the unchanged script removes only it and its associated data", async () => {
+test("confirming the unchanged script moves it to holding and offers Undo on its row", async () => {
   const m = await menu();
   await m.button.click();
-  assert.deepEqual(m.removed, ["first"]);
+  assert.deepEqual(m.held, ["first"]);
+  assert.deepEqual(m.removed, []);
   assert.equal(m.files.size, 0);
-  assert.deepEqual(m.dropped, ["history", "draft and B-roll"]);
+  assert.deepEqual(m.dropped, []);
+  assert.equal(m.list.children[0].children[0].textContent, "Undo");
 });
 
 test("Delete refuses a different file before arming, even if its path and timestamp match", async () => {

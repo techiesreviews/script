@@ -1273,8 +1273,77 @@ async function runStudioReturn() {
   await page.close();
 }
 
+// Two tabs in a fresh Chrome profile. The writer deliberately ignores the editor's locks.
+// Only the time in the first case is simulated. Both cases move real browser files.
+async function runDeleteRecovery(late) {
+  const page = await openTab(1280, 800);
+  try {
+    const other = await openTab(1280, 800, "", page.context);
+    for (const tab of [other, page]) {
+      await tab.send("Page.navigate", { url: BASE + "/" });
+      await tab.until(`document.readyState === "complete" && !!document.querySelector("#emptyNew")`, "the opening screen");
+    }
+    const name = "recovery.md", draft = JSON.stringify({ text: "draft", at: 123, asks: [] });
+    const write = (text, replace) => other.eval(`(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts", { create: true });
+      if (${replace}) await dir.removeEntry("recovery.md");
+      const file = await dir.getFileHandle("recovery.md", { create: true });
+      const w = await file.createWritable();
+      await w.write(${JSON.stringify(text)});
+      await w.close();
+      return (await file.getFile()).lastModified;
+    })()`);
+    await page.eval(`document.querySelector("#emptyNew").click(); true`);
+    await page.until(`!document.querySelector("#layout").hidden`, "an open script");
+    const stamp = await write("first", false);
+    await idbPut(page, "brollList:" + name, "shots");
+    await page.eval(`localStorage.setItem("script-editor:draft:recovery.md", ${JSON.stringify(draft)}); true`);
+    await menuOpen(page);
+    const button = `(${row(name)}).querySelector("button[aria-label='Delete recovery.md']")`;
+    await page.eval(`${button}.click(); true`);
+    await page.until(`${button}.hasAttribute("data-confirm")`, "Delete is armed");
+    if (late) {
+      await page.eval(`(() => {
+        const move = FileSystemFileHandle.prototype.move;
+        FileSystemFileHandle.prototype.move = async function (...args) {
+          if (this.name === "recovery.md") await new Promise(resolve => { window.resumeMove = resolve; });
+          return move.apply(this, args);
+        };
+        return true;
+      })()`);
+    } else {
+      await page.eval(`(() => {
+        const d = Object.getOwnPropertyDescriptor(File.prototype, "lastModified");
+        Object.defineProperty(File.prototype, "lastModified", { ...d, get() {
+          return this.name === "recovery.md" ? ${stamp} : d.get.call(this);
+        } });
+        return true;
+      })()`);
+      await write("first", true);
+    }
+    await page.eval(`${button}.click(); true`);
+    if (late) {
+      await page.until("!!window.resumeMove", "paused after the final check");
+      await write("other", false);
+      await page.eval("window.resumeMove(); true");
+    }
+    const undo = 'document.querySelector("#scriptList .scripts__recover")';
+    await page.until(`${undo}?.textContent.includes("Undo")`, "Undo on the row");
+    if (late) {
+      await page.closeTab();
+      await other.eval('document.querySelector("#emptyDeleted").click(); true');
+      await other.until('!!document.querySelector("#deletedList button")', "Restore in the other tab");
+      await other.eval('document.querySelector("#deletedList button").click(); true');
+    } else await page.eval(`${undo}.click(); true`);
+    await other.until(fileHas(name, late ? "other" : "first"), "the exact file moved is back");
+    check(await readScript(other, name) === (late ? "other" : "first"), "restored all words");
+    check(await idbGet(other, "brollList:" + name) === JSON.stringify("shots"), "restored B-roll");
+    check(await other.eval('localStorage.getItem("script-editor:draft:recovery.md")') === draft, "restored the draft");
+  } finally { await page.close(); }
+}
+
 // SMOKE_ONLY=slash (or desktop, phone, edges, focus, samename, removed, deletesame, board, deletekept, boardcaret, opencancel,
-// ownkeys, migrate, deletefirst, reloadheld, migratefull, migratelist, movedcopy, migratedraft, copiesread, samekey,
+// ownkeys, migrate, deletefirst, deleterecovery, reloadheld, migratefull, migratelist, movedcopy, migratedraft, copiesread, samekey,
 // twotabs, handrace, handinuse, asidetwotabs, studio)
 // runs one part.
 const only = process.env.SMOKE_ONLY || "";
@@ -1294,6 +1363,10 @@ try {
   if (!only || only === "ownkeys") await runOwnKeys();
   if (!only || only === "migrate") await runMigrate();
   if (!only || only === "deletefirst") await runDeleteThenNew();
+  if (!only || only === "deleterecovery") {
+    await runDeleteRecovery(false);
+    await runDeleteRecovery(true);
+  }
   if (!only || only === "reloadheld") await runReloadHeld();
   if (!only || only === "migratefull") await runMigrateFull();
   if (!only || only === "migratelist") await runMigrateList();

@@ -2579,7 +2579,7 @@ const canPick = "showOpenFilePicker" in window;
 // Scripts saved in the browser (step J): its own private file system, where the browser can write to it.
 const browserSaving = !!navigator.storage?.getDirectory && typeof FileSystemFileHandle === "function" && "createWritable" in FileSystemFileHandle.prototype;
 // File handles, B-roll links and lists, and the files' ids, kept in the browser (handle-store.js).
-const { get: idbGet, read: idbRead, put: idbPut, putAll: idbPutAll, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames } = createHandleStore();
+const { get: idbGet, read: idbRead, put: idbPut, putAll: idbPutAll, fill: idbFill, set: idbSet, linkedNames: idbLinkedNames, editRecent, erase, keepDeleted } = createHandleStore();
 
 // What this tab keeps of the open script as it is now (drafts.js), or null when the file holds everything.
 function draftNow() {
@@ -3488,7 +3488,10 @@ function scriptsDir() {
 // script never lands on a name another tab is taking, and a browser copy left behind by a move to a file is kept off
 // the list and deleted on a later listing, never while a tab has it open or saves into it, and never with words the
 // tab that moved it did not know. Web Locks tell the tabs apart; a browser without them gets one tab's stand-in.
-const copies = createLeftCopies({ store, dir: () => scriptsDir(), locks: navigator.locks ?? tabLocks() });
+const copies = createLeftCopies({
+  store, dir: scriptsDir, locks: navigator.locks ?? tabLocks(),
+  hold: async (chosen, verify) => (await recovery()).hold(chosen, verify),
+});
 // The open script and the ones kept aside for the agent, those in the browser, are held against the other tabs'
 // deletes, renames and cleanups: called whenever the open script, its place or its name changes, or one is kept aside.
 const holdOpen = () => copies.open([...(state.inBrowser && state.handle ? [state.name] : []), ...asides.filter((s) => s.browser && !s.gone).map((s) => s.handle.name)]);
@@ -3671,9 +3674,37 @@ async function nameShared(name, handle) {
   for (const k of known) if (k.handle && !(await sameFile(k.handle, handle))) return true;
   return false;
 }
-// Its draft and B-roll keys go too: a browser script's keys are by its name (a script opened later under the same name
-// starts without them), unless another script that goes by that name is known (nameShared; when in doubt they stay).
-// False: another tab has it open, and nothing of it went.
+// Keep the bytes under a private id outside the scripts folder. A browser without real cross-tab
+// locks or a move operation cannot safely delete. It still lets the person open their script.
+async function deletedFolder(create) {
+  const root = await navigator.storage.getDirectory();
+  try { return await root.getDirectoryHandle("deleted-scripts", { create }); }
+  catch (error) { if (!create && error.name === "NotFoundError") return null; throw error; }
+}
+let recoveryPromise;
+function recovery() {
+  recoveryPromise ??= import("./deleted-scripts.js").then(({ createDeletedScripts, trustedTime }) =>
+    createDeletedScripts({
+      dir: scriptsDir, locks: navigator.locks, precision: 1000,
+      holding: deletedFolder,
+      idb: { read: idbRead, put: keepDeleted, editRecent, erase },
+      local: { ...localRaw, keys: () => Object.keys(localStorage).filter(k => k.startsWith(LS)).map(k => k.slice(LS.length)) },
+      taken: async name => (await nameTaken())(name),
+      clock: async () => {
+        if (location.protocol !== "https:") return null;
+        const { usage, quota } = await navigator.storage.estimate();
+        if (!(quota - usage > 1024 * 1024)) return null;
+        return trustedTime();
+      },
+    }));
+  return recoveryPromise;
+}
+async function checkDeletedScripts(newId) {
+  try {
+    if (newId || await deletedFolder(false)) await (await recovery()).expire(newId);
+  } catch { /* unavailable storage or a busy tab: keep the files */ }
+}
+
 async function deleteBrowserScript(r) {
   if (await copies.elsewhere(r.name)) return false;
   // An answer for it has nowhere to go now; a write of it on its way ends before the file goes, and none follows.
@@ -3685,7 +3716,7 @@ async function deleteBrowserScript(r) {
     try {
       if (kept) { kept.gone = true; await kept.writes; await holdOpen(); }
       await saving.idle();
-      removed = await copies.remove(r);
+      removed = await copies.remove({ ...r, shared: await nameShared(r.name, r.handle) });
     } finally {
       if (kept && !removed) { kept.gone = false; holdOpen(); renderKept(); }
     }
@@ -3694,11 +3725,8 @@ async function deleteBrowserScript(r) {
       return false;
     }
     if (kept) dropKept(kept.handle);
-    await forget(r.handle).catch(() => {}); // Explicit deletion still works when optional history is unavailable.
-    // A browser script's keys go by its name: they go only when no other script that goes by that name is known, open,
-    // kept aside or on the list (files on the computer have their own, TOOLS-361). When in doubt, they stay.
-    if (!(await nameShared(r.name, r.handle))) dropKeys(r.name);
-    return true;
+    if (lastHandle && await sameFile(lastHandle, r.handle)) lastHandle = null;
+    return removed;
   } finally {
     deleting.splice(deleting.indexOf(r.handle), 1);
   }
@@ -3789,7 +3817,7 @@ async function renderScriptList(notice = "") {
     });
     li.append(open);
     if (r.handle && r.browser && !r.current) {
-      // A script in the browser has no other copy: × asks once more, as "Delete", before it is gone.
+      // Confirm on this row before moving the script to Deleted scripts.
       const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${r.name}`, "aria-live": "polite" });
       x.innerHTML = icon("x");
       let selected, checking;
@@ -3828,7 +3856,18 @@ async function renderScriptList(notice = "") {
         selected = null;
         delete x.dataset.confirm;
         try {
-          if (await deleteBrowserScript(chosen)) return renderScriptList();
+          const item = await deleteBrowserScript(chosen);
+          if (item) {
+            rowData.delete(li);
+            li.className = "scripts__recovery";
+            li.removeAttribute?.("data-unseen");
+            void checkDeletedScripts(item.id);
+            const undo = recoveryRow(item, "Undo");
+            li.replaceChildren(undo);
+            if (li.isConnected && token === listToken && document.activeElement === document.body &&
+              $("#scriptMenu").matches(":popover-open")) undo.focus();
+            return;
+          }
           refuse("In use elsewhere");
         } catch { refuse("Couldn’t delete file"); }
       });
@@ -3861,6 +3900,80 @@ async function renderScriptList(notice = "") {
     ul.append(li);
   }
 }
+function recoveryRow(item, action) {
+  const button = h("button", "scripts__recover", { type: "button", "aria-live": "polite" });
+  const name = h("span", "scripts__name"), when = h("span", "scripts__when"), label = h("span", "scripts__action");
+  name.textContent = item.name;
+  when.textContent = item.date ? clock(item.date) : "";
+  label.textContent = action;
+  button.append(name, when, label);
+  button.setAttribute("aria-label", `${action} ${item.name}` + (item.date ? ", deleted " + when.textContent : ""));
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    let restored;
+    try { restored = await (await recovery()).restore(item.id); }
+    catch {
+      button.disabled = false;
+      label.textContent = "Try again";
+      button.setAttribute("aria-label", `Couldn’t restore ${item.name}. Try again`);
+      if (button.isConnected && document.activeElement === document.body) button.focus();
+      return;
+    }
+    name.textContent = restored;
+    label.textContent = "Restored";
+    when.textContent = "";
+    button.setAttribute("aria-label", `Restored ${restored}`);
+    await restoredScript(restored, button);
+  });
+  return button;
+}
+
+async function restoredScript(name, button) {
+  if (!state.doc) {
+    try { lastHandle = await (await scriptsDir()).getFileHandle(name); }
+    catch { return; }
+    $("#reopenLabel").textContent = `Reopen ${name}`;
+    $("#emptyReopen").hidden = false;
+  }
+  const inList = $("#scriptList").contains(button);
+  if ($("#scriptMenu").matches(":popover-open")) {
+    await renderScriptList(inList ? `Restored ${name}` : "");
+  }
+  if (document.activeElement !== document.body) return;
+  if (inList && $("#scriptMenu").matches(":popover-open")) {
+    const row = [...$$("#scriptList .scripts__row")].find(li => rowData.get(li)?.name === name);
+    (row?.querySelector(".scripts__open") ?? $("#scriptSearch")).focus();
+  } else if ($("#deletedMenu").matches(":popover-open")) {
+    ($("#deletedList button:enabled") ?? $("#deletedTitle")).focus();
+  }
+}
+
+if (browserSaving && !roomLink) {
+  $("#menuDeleted").hidden = $("#emptyDeleted").hidden = false;
+  // A visit or another deletion starts the clock even after an offline session.
+  setTimeout(checkDeletedScripts, 5000);
+  $("#deletedMenu").addEventListener("toggle", async event => {
+    if (event.newState !== "open") return;
+    const ul = $("#deletedList"), message = h("li", "scripts__empty", { role: "status" });
+    message.textContent = "Loading…";
+    ul.replaceChildren(message);
+    $("#deletedTitle").focus();
+    let items;
+    try { items = await (await recovery()).list(); }
+    catch { message.textContent = "Couldn’t read deleted scripts"; return; }
+    if (!message.isConnected) return;
+    if (!items.length) { message.textContent = "No deleted scripts"; return; }
+    ul.replaceChildren();
+    for (const item of items) {
+      const row = h("li", "scripts__recovery");
+      row.append(recoveryRow(item, "Restore"));
+      ul.append(row);
+    }
+    if (document.activeElement === $("#deletedTitle")) ul.querySelector("button").focus();
+  });
+}
+
 $("#scriptMenu").addEventListener("toggle", (e) => {
   if (e.newState !== "open") return;
   $("#scriptSearch").value = "";
