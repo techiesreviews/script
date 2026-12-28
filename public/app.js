@@ -3804,13 +3804,15 @@ function deleteButton(r) {
       showDelete(armed);
       return;
     }
-    const entry = { name: r.name, button: x, pending: true };
+    const entry = { name: r.name, button: x, pending: true, handle: r.handle };
     menuDeletes.set(r.name, entry);
     showDelete(entry);
     let deleted;
     try { deleted = await deleteBrowserScript(r); }
     catch { resetDelete(entry.button, r.name); return; }
-    if (deleted || !entry.button.isConnected || !$("#scriptMenu").matches(":popover-open")) {
+    // While the menu reopens, the old button has gone but its row may be coming back.
+    const rowGone = drawnList === listToken && !entry.button.isConnected;
+    if (deleted || rowGone || !$("#scriptMenu").matches(":popover-open")) {
       menuDeletes.delete(r.name);
       return;
     }
@@ -3887,11 +3889,11 @@ async function drawScriptList(token, rows) {
       }
     }
   }
-  // Never carry a confirmation to another file that took the old name.
+  // Never carry a confirmation or refusal to another file that took the old name.
   for (const [name, entry] of menuDeletes) {
     if (entry.pending) continue;
     const row = rows.find((r) => r.browser && !r.current && r.name === name);
-    if (!row || (entry.armed && !(await sameFile(row.handle, entry.handle)))) {
+    if (!row || !(await sameFile(row.handle, entry.handle))) {
       if (token === listToken && menuDeletes.get(name) === entry) menuDeletes.delete(name);
     }
   }

@@ -302,3 +302,37 @@ test("Delete confirmation does not transfer to a different file of the same name
   await m.context.renderScriptList();
   assert.ok(!("confirm" in m.button().dataset));
 });
+
+test("a refusal while reopening the list stays with the same file", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers(), load = m.context.recentScripts;
+  const rows = Promise.withResolvers();
+  m.context.deleteBrowserScript = () => gate.promise;
+  await m.button().click();
+  const deleting = m.button().click();
+  m.button().isConnected = false;
+  m.close();
+  m.context.$("#scriptMenu").matches = () => true;
+  m.context.recentScripts = () => rows.promise;
+  m.open();
+  gate.resolve(false);
+  await deleting;
+  rows.resolve(await load());
+  await settle();
+  assert.ok("refused" in m.button().dataset);
+  m.context.sameFile = async () => false;
+  await m.context.renderScriptList();
+  assert.ok(!("refused" in m.button().dataset));
+});
+
+test("a refused deletion leaves no notice for a row that has gone", async () => {
+  const m = await browserMenu(), gate = Promise.withResolvers();
+  m.context.deleteBrowserScript = () => gate.promise;
+  await m.button().click();
+  const deleting = m.button().click();
+  m.button().isConnected = false;
+  m.context.recentScripts = async () => [];
+  await m.context.renderScriptList();
+  gate.resolve(false);
+  await deleting;
+  assert.equal(vm.runInContext("menuDeletes.size", m.context), 0);
+});

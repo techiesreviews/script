@@ -229,3 +229,24 @@ test("only successful history writes notify open menus", async () => {
   await f.run("forget(file)");
   assert.equal(changes, 2);
 });
+
+test("a title rename refreshes menus once after history succeeds or fails", async () => {
+  for (const ok of [true, false]) {
+    const f = fixture(), events = [], file = { name: "old.md", move() {} };
+    Object.assign(f.context, {
+      state: { handle: file, name: file.name, inBrowser: true, doc: {} },
+      Doc: { scriptFileName: () => "new.md", titleFileName: () => "new.md" },
+      nameTaken: async () => () => false, LATER_MS: 1,
+      saving: { drafts: { ready: async () => () => {}, move() {} } },
+      moveKeys: async (from, to, move) => move(), holdOpen() {}, renderTop() {},
+      idbSet: async () => { events.push("write"); return ok; },
+      recentChanged: () => events.push("refresh"),
+      files: { rename: async () => { events.push("rename"); return true; } },
+    });
+    f.run(functionSource("watchBrowserScripts") + "\n" + functionSource("followTitle"));
+    const change = f.run("const copies = watchBrowserScripts(files); followTitle(state.handle)");
+    if (ok) await change;
+    else await assert.rejects(change, /Recent history could not be kept/);
+    assert.deepEqual(events, ["rename", "write", "refresh"]);
+  }
+});

@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 668304 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 668459 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -585,7 +585,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 668304 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 668459 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -615,6 +615,7 @@
 ✔ a browser script another tab has open is not deleted, and nothing of it goes (TOOLS-656)
 ✔ optional history failure never blocks cleanup of the browser copy after Save as
 ✔ only successful history writes notify open menus
+✔ a title rename refreshes menus once after history succeeds or fails
 ✔ recent search filters the open list and Enter opens the first visible match
 ✔ typing during a slow listing uses the latest query without starting more reads
 ✔ the current script can change names without changing handles
@@ -631,6 +632,8 @@
 ✔ deleting a browser file refreshes the menu even without a history write
 ✔ filtering after a title change reads the list once under the new name
 ✔ Delete confirmation does not transfer to a different file of the same name
+✔ a refusal while reopening the list stays with the same file
+✔ a refused deletion leaves no notice for a row that has gone
 ✔ shared facts: the pairing's keys, its idle life and the no-asks answer come from public/agent-link.js
 ✔ pairing keys: one id, a separate secret for the tab and for the agent; only well-formed keys parse
 ✔ pairing link: #pair=<agent key> gives the key, with the agent's name when the link has one; anything else gives nothing
@@ -1004,9 +1007,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1002
+ℹ tests 1005
 ℹ suites 0
-ℹ pass 1002
+ℹ pass 1005
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
