@@ -146,7 +146,7 @@ test("optional storage writes report success or failure and settle even when onl
   }
 });
 
-test("optional history failure never blocks an explicit browser-script deletion", async () => {
+test("a successful move to holding leaves cleanup to the recovery transaction", async () => {
   const old = { ...row("browser.md"), browser: true };
   const f = fixture([["recent", [{ name: old.name, at: 1, browser: true }]]]);
   const kept = { handle: old.handle, doc: "retained words and asks", writes: Promise.resolve() };
@@ -166,7 +166,7 @@ test("optional history failure never blocks an explicit browser-script deletion"
   assert.equal(kept.gone, true);
   assert.deepEqual(f.dropped, [old.name]);
   assert.equal(deleted, true);
-  assert.equal(keysDropped, true);
+  assert.equal(keysDropped, false);
   assert.equal(f.run("deleting.length"), 0);
 });
 

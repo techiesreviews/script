@@ -46,6 +46,10 @@ _Avoid_: auto-save (in screens), Save button
 A new script kept in the browser until the person moves it to a file on their computer.
 _Avoid_: local draft, cache
 
+**Deleted scripts**
+
+Browser scripts you can restore for at least 30 days in the same browser profile on the same site. The browser holds them separately from scripts you can open.
+
 **New-script link**:
 A link to the editor with a script's words after `#new=`; opening it makes a new browser script with those words and changes no other script.
 _Avoid_: import link, share link (that is Share to edit)

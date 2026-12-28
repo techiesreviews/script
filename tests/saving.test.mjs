@@ -1822,7 +1822,14 @@ test("alone: the step runs once, also where the lock can't be asked for, and nev
 async function lockedTabs(files) {
   const { dir } = await tabs(files), locks = webLocks();
   const store = { get: () => null, set() {} };
-  return { dir, tab: (own = locks(), wait) => createLeftCopies({ store, dir: async () => dir, locks: own, wait }) };
+  // This fixture isolates the lock lifetime. The recovery tests exercise the real move.
+  const hold = async (chosen, verify) => {
+    await verify();
+    await dir.moveToHolding(chosen.name);
+    return true;
+  };
+  dir.moveToHolding = async name => files.delete(name);
+  return { dir, tab: (own = locks(), wait) => createLeftCopies({ store, dir: async () => dir, locks: own, wait, hold }) };
 }
 
 test("saving, two tabs: a tab suspended halfway a save or a delete of a browser script does not block the other tab's save for good (TOOLS-656)", { timeout: 5000 }, async () => {
@@ -1834,7 +1841,7 @@ test("saving, two tabs: a tab suspended halfway a save or a delete of a browser 
   saving.open({ handle: { name: "x.md" }, name: "x.md", browser: true, savedText: "# X\n", modified: 1 });
   s.ed.text = "# X\n\nMore.\n";
   let wake, asleep;
-  dir.removeEntry = () => asleep;
+  dir.moveToHolding = () => asleep;
   for (const hangs of [() => a.saving("x.md", () => asleep), (selected) => a.remove(selected)]) {
     asleep = new Promise((r) => { wake = r; });
     const other = hangs(await a.prepareRemoval((await a.list())[0]));

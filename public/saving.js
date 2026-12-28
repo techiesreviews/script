@@ -96,7 +96,7 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") 
 //   tabs' saves into one script run one after the other, so the second sees the first's words before it writes. A new
 //   script (`create`) and a script taking another name (`rename`) write under that name's lock too.
 export const LEFT_COPIES_KEY = "movedCopies"; // where the names of the copies left behind are kept (app.js browserHas reads it too)
-export function createLeftCopies({ store, dir, locks = tabLocks(), write = writeHandle, wait = LOCK_WAIT_MS }) {
+export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write = writeHandle, wait = LOCK_WAIT_MS }) {
   const KEY = LEFT_COPIES_KEY, PRINTS = "movedCopyPrints"; // the names, and each copy's fingerprint as the tab that moved it knew it
   const names = () => { const v = store.get(KEY); return Array.isArray(v) ? v : []; };
   const prints = () => { const v = store.get(PRINTS); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
@@ -185,7 +185,7 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
 
   // Handles can follow a replacement at the same path. Compare the listed file and its bytes on the
   // first click, then repeat the check under the exclusive lock immediately before removal.
-  async function verifiedDirectory({ name, handle, modified, bytes }) {
+  async function verifiedHandle({ name, handle, modified, bytes }) {
     const d = await dir();
     const current = await d.getFileHandle(name);
     if (handle.name !== name || !(await handle.isSameEntry(current))) throw new Error("The file changed");
@@ -193,22 +193,19 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     if (file.lastModified !== modified || file.size !== bytes.length) throw new Error("The file changed");
     const now = new Uint8Array(await file.arrayBuffer());
     if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw new Error("The file changed");
-    return d;
+    return current;
   }
   async function prepareRemoval({ name, handle, file }) {
     if (!file || file.name !== name) throw new Error("Cannot verify this file");
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length !== file.size) throw new Error("The file changed");
     const chosen = { name, handle, modified: file.lastModified, bytes };
-    await verifiedDirectory(chosen);
+    await verifiedHandle(chosen);
     return chosen;
   }
   // False means another tab holds the file. A failed check or removal must never look like success.
-  const remove = async (chosen) => !!(await unused(chosen.name, async () => {
-    const d = await verifiedDirectory(chosen);
-    await d.removeEntry(chosen.name);
-    return true;
-  }));
+  const remove = async (chosen) => (await unused(chosen.name, () =>
+    hold(chosen, () => verifiedHandle(chosen)))) ?? false;
 
   // Right after the move. `words`: the copy as the moving tab last wrote or read it; only a copy that still holds
   // them is the script that moved. It goes at once when no tab uses it. A copy with other words (saved into by another
