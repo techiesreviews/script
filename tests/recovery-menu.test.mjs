@@ -13,7 +13,8 @@ function setup() {
     setAttribute(k,v) { this[k] = v; },
     focus() { document.activeElement = this; },
   });
-  const held = { async restore(id) { events.push(id); return "beta-restored-1.md"; } };
+  const copy = "beta-restored-" + crypto.randomUUID().replaceAll("-", "") + ".md";
+  const held = { async restore(id) { events.push(id); return copy; } };
   const ctx = vm.createContext({
     h, clock: () => "11:00", document, recovery: async () => held,
     restoredScript: async (name, button) => events.push([name, button]),
@@ -21,7 +22,7 @@ function setup() {
   });
   vm.runInContext(functionSource("recoveryRow"), ctx);
   const item = { id: "unique-id", name: "beta.md", date: 1 };
-  return { ctx, item, events, held };
+  return { ctx, item, events, held, copy };
 }
 
 test("deleted scripts can be reached with and without a script open", () => {
@@ -34,12 +35,14 @@ test("deleted scripts can be reached with and without a script open", () => {
 
 for (const action of ["Restore", "Undo"]) {
   test(action + " uses the holding id only once and keeps the new name", async () => {
-    const { ctx, item, events } = setup();
+    const { ctx, item, events, copy } = setup();
     const row = ctx.recoveryRow(item, action);
     assert.equal(row.tag, "button");
     assert.ok(row["aria-label"].includes(action) && row["aria-label"].includes(item.name));
     await Promise.all([row.click(), row.click()]);
-    assert.deepEqual(events, ["unique-id", ["beta-restored-1.md", row]]);
+    assert.deepEqual(events, ["unique-id", [copy, row]]);
+    assert.equal(row.children[0].textContent, copy);
+    assert.equal(row["aria-label"], "Restored " + copy);
   });
 }
 

@@ -380,6 +380,8 @@ Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks ar
 | closed | file present, no tab holds it |
 | left behind | listed for clean-up |
 | held | the file is in Deleted scripts under its own id |
+| restoring | the original remains available while the editor copies the file and its details |
+| restored | the verified copy is a closed browser script and the original is hidden until expiry |
 
 **Must always hold**
 
@@ -397,9 +399,10 @@ Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks ar
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
 | closed | confirmed Delete | held | pending saves finish, the recovery record is saved and the row, file, time, size and bytes still match under the lock. Move the file by handle. | `public/saving.js` remove and `public/deleted-scripts.js` hold |
-| held | Undo or Restore | closed | lock a free name, restore the details, then move the file back. If the name is taken, use a numbered name. | `public/deleted-scripts.js` restore |
-| held | restore fails before the move | held | the file and recovery record remain available for retry | `public/deleted-scripts.js` restore |
-| held | expiry | free | lock and check that id again. Keep it unless 30 trusted days have passed and storage accepts a write. Never touch the original name. | `public/deleted-scripts.js` expire |
+| held | Undo or Restore | restoring | mark the original before copying. Use a fresh random suffix even if the old name is free. Require an exclusive browser writer and an empty destination. | `public/deleted-scripts.js` restore |
+| restoring | verified copy and saved details | restored | lock the destination again, compare all bytes, save drafts, history and B-roll, then record the new name | `public/deleted-scripts.js` copyToFreeName |
+| restoring | interruption or failure | restoring | keep the original visible and suspend expiry. A retry uses a fresh random name and leaves partial copies alone. | `public/deleted-scripts.js` restore |
+| held or restored | expiry | free | lock and check the held id again. Keep it unless 30 trusted days have passed and storage accepts a write. Leave the original name and restored copy alone. | `public/deleted-scripts.js` expire |
 | closed | deletion refused | closed | if the list changed, the file cannot be verified or removal fails, keep history, the draft and B-roll | `public/saving.js` prepareRemoval and remove, `public/app.js` deleteBrowserScript |
 | in use | deleted from the recent list in another tab | in use | the button says "In use elsewhere" | `public/app.js` deleteBrowserScript; "a browser script another tab has open is not deleted…" |
 

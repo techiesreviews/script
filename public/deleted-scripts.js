@@ -1,10 +1,31 @@
 // The holding directory is a sibling of scripts, never part of its inventory or export.
-// Only its files count as deleted. The record is durable before the file enters and until it leaves.
+// Save the record before the move. Keep the backup after a verified restore until normal expiry.
 export const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const record = id => "deletedScript:" + id;
 const link = name => "broll:" + name;
 const listKey = name => "brollList:" + name;
 const validId = id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
+
+// Never reserve the old path, even when it looks free. A competing empty file there
+// would be indistinguishable from our own reservation. Use fresh randomness on every try.
+function restoredName(original) {
+  const dot = original.lastIndexOf(".");
+  const extension = dot > 0 ? original.slice(dot) : ".md";
+  const title = (dot > 0 ? original.slice(0, dot) : original).replace(/-restored-[a-f0-9]{32}$/i, "");
+  const suffix = "-restored-" + crypto.randomUUID().replaceAll("-", "");
+  // Keep the editor's 100-unit base and fit the whole filename in 255 UTF-8 bytes.
+  const encoder = new TextEncoder();
+  let room = 255 - encoder.encode(suffix + extension).length;
+  let stem = "";
+  for (const letter of title || "Script") {
+    const size = encoder.encode(letter).length;
+    if (size > room || stem.length + letter.length + suffix.length > 100) break;
+    stem += letter;
+    room -= size;
+  }
+  if (!stem) throw new Error("Script extension too long");
+  return stem.trimEnd() + suffix + extension;
+}
 
 // Never expire on the device clock alone. A stale response, an offline tab or a large clock
 // discrepancy postpones cleanup. No script information leaves the browser.
@@ -22,6 +43,38 @@ export async function trustedTime(request = fetch, localTime = Date.now()) {
 async function exists(folder, name) {
   try { await folder.getFileHandle(name); return true; }
   catch (e) { if (e.name === "NotFoundError") return false; throw e; }
+}
+
+// A Web Lock only coordinates editor tabs. Require a browser writer lock too. Older browsers
+// may silently ignore the mode option, so prove that a normal writer cannot open alongside it.
+async function exclusiveWriter(handle) {
+  let recognized = false;
+  const writer = await handle.createWritable({
+    get mode() { recognized = true; return "exclusive"; },
+    keepExistingData: true,
+  });
+  try {
+    if (recognized) {
+      let probe;
+      try { probe = await handle.createWritable(); }
+      catch (error) {
+        if (error.name === "NoModificationAllowedError") return writer;
+        throw error;
+      }
+      await probe.abort();
+    }
+    throw new Error("Exclusive file writes unavailable");
+  } catch (error) {
+    await writer.abort();
+    throw error;
+  }
+}
+
+async function contents(handle) {
+  const file = await handle.getFile();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length !== file.size) throw new Error("Incomplete file");
+  return bytes;
 }
 
 export function createDeletedScripts({ dir, holding, local, idb, locks, taken, now = Date.now, clock, precision = 0 }) {
@@ -49,6 +102,9 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
   async function hold(chosen, verify) {
     const { name, shared } = chosen, id = crypto.randomUUID();
     return forItem(id, () => forName(name, async () => {
+      // Do not put a script out of reach on a browser that cannot safely restore it.
+      const original = await (await dir()).getFileHandle(name);
+      await (await exclusiveWriter(original)).abort();
       const folder = await holding(true);
       if (await exists(folder, id) || await idb.read(record(id))) throw new Error("Recovery id in use");
       const history = (await idb.read("recent"))?.find(r => r.browser && r.name === name);
@@ -104,52 +160,98 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     const items = [];
     for (const id of await heldIds()) {
       const item = await details(id);
-      if (item.id === id) items.push({ id, name: item.name, date: item.date });
+      if (item.id === id && !item.restoredAs) items.push({ id, name: item.name, date: item.date });
     }
     return items.sort((a, b) => b.date - a.date);
+  }
+
+  async function reserved(name) {
+    return localCopies(name).length > 0 || await idb.read(link(name)) != null ||
+      await idb.read(listKey(name)) != null || (await idb.read("recent"))?.some(r => r.browser && r.name === name);
+  }
+
+  async function restoreDetails(item, name) {
+    if (await reserved(name)) throw new Error("Script details changed");
+    // The original tab can still write its own draft key. Give each restored draft a
+    // separate slot that the editor already reads as a copy from a closed tab.
+    const restored = new Map();
+    let list = item.list;
+    for (const [prefix, raw] of item.local) {
+      if (prefix === "brollList:") {
+        // Bring the old local format forward under the same transaction as the link.
+        list ??= JSON.parse(raw);
+        continue;
+      }
+      const key = "tabDraft:restore" + item.id.replaceAll("-", "") + "-" + restored.size + ":" + name;
+      if (local.read(key) !== null) throw new Error("Draft changed");
+      local.write(key, raw);
+      restored.set(key, raw);
+    }
+    // Leave partial copies alone on failure. A retry skips those names.
+    const draftsSafe = () => {
+      const current = localCopies(name);
+      return current.length === restored.size && current.every(([prefix, raw]) => restored.get(prefix + name) === raw);
+    };
+    await idb.editRecent(rows => {
+      if (!draftsSafe()) throw new Error("Draft changed");
+      if (rows.some(r => r.browser && r.name === name)) throw new Error("History changed");
+      const row = { ...item.history, name, browser: true, at: item.history?.at ?? item.date ?? now() };
+      return [row, ...rows];
+    }, [[link(name), item.link ?? null, null], [listKey(name), list ?? null, null]]);
+    if (!draftsSafe()) throw new Error("Draft changed");
+  }
+
+  async function copyToFreeName(dest, name, bytes, item) {
+    if (await exists(dest, name) || await reserved(name)) return false;
+    // create:true can return a file that another tab just made. Never write until the
+    // browser excludes other writers and we can see that the destination is empty.
+    const target = await dest.getFileHandle(name, { create: true });
+    let writer;
+    try { writer = await exclusiveWriter(target); }
+    catch (error) {
+      if (error.name === "NoModificationAllowedError") return false;
+      throw error;
+    }
+    try {
+      if ((await target.getFile()).size !== 0 || await reserved(name)) return false;
+      await writer.write(bytes);
+      await writer.close();
+      writer = null;
+    } finally { if (writer) await writer.abort().catch(() => {}); }
+
+    // close publishes the bytes and releases the lock. Reopen the actual path and
+    // lock it again before reading back, so a change in that gap never gets our data.
+    const published = await dest.getFileHandle(name);
+    const guard = await exclusiveWriter(published);
+    try {
+      const actual = await contents(published);
+      if (actual.length !== bytes.length || !bytes.every((value, i) => value === actual[i])) {
+        throw new Error("Restored file changed");
+      }
+      await restoreDetails(item, name);
+      // No delete by name on either side. An interruption before this durable marker
+      // leaves the original visible in Deleted scripts, even if the copy also exists.
+      await idb.put(record(item.id), { ...item, restoring: false, restoredAs: name });
+      return true;
+    } finally { await guard.abort(); }
   }
 
   async function restore(id) {
     return forItem(id, async () => {
       const folder = await holding(false), dest = await dir();
       const item = await details(id);
-      if (!folder || item?.id !== id) throw new Error("No longer in Deleted scripts");
+      if (!folder || item?.id !== id || item.restoredAs) throw new Error("No longer in Deleted scripts");
       const handle = await folder.getFileHandle(id);
-      if (typeof handle.move !== "function") throw new Error("Move unavailable");
-      const stem = item.name.replace(/\.[^.]+$/, "");
-      for (let i = 0; i < 1000; i++) {
-        const name = i ? stem.slice(0, 100) + "-restored-" + i + item.name.slice(stem.length) : item.name;
-        if (await exists(dest, name) || await taken(name)) continue;
-        const placed = await exclusive("script:" + name, () => forName(name, async () => {
-          if (await exists(dest, name) || localCopies(name).length || await idb.read(link(name)) != null ||
-            await idb.read(listKey(name)) != null) return false;
-          // Place metadata first. On interruption the holding copy is still complete, and
-          // another restore skips any names with partially restored data.
-          const written = [];
-          try {
-            for (const [prefix, raw] of item.local) {
-              local.write(prefix + name, raw);
-              written.push([prefix + name, raw]);
-            }
-            await idb.editRecent(rows => {
-              const row = { ...item.history, name, browser: true, at: item.history?.at ?? item.date ?? now() };
-              return [row, ...rows.filter(r => !(r.browser && r.name === name))];
-            }, [[link(name), item.link ?? null, null], [listKey(name), item.list ?? null, null]]);
-          } catch (error) {
-            // A partial quota failure must not fill more storage on each retry.
-            if (!(await exists(dest, name))) {
-              for (const [key, raw] of written) if (local.read(key) === raw) local.remove(key);
-            }
-            throw error;
-          }
-          if (await exists(dest, name)) return false;
-          await handle.move(dest, name);
-          return true;
-        }));
-        if (placed) {
-          await idb.erase(record(id)).catch(() => {});
-          return name;
-        }
+      await idb.put(record(id), { ...item, restoring: true });
+      const source = await exclusiveWriter(handle);
+      let bytes;
+      try { bytes = await contents(handle); }
+      finally { await source.abort(); }
+      for (let i = 0; i < 8; i++) {
+        const name = restoredName(item.name);
+        if (name.toLowerCase() === item.name.toLowerCase() || await exists(dest, name) || await taken(name)) continue;
+        const placed = await exclusive("script:" + name, () => forName(name, () => copyToFreeName(dest, name, bytes, item)));
+        if (placed) return name;
       }
       throw new Error("No free script name");
     });
@@ -164,7 +266,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     for (const id of ids) {
       await forItem(id, async () => {
         const item = await idb.read(record(id)), folder = await holding(false);
-        if (!folder || item?.id !== id || !(await exists(folder, id))) return;
+        if (!folder || item?.id !== id || item.restoring || item.date == null || !(await exists(folder, id))) return;
         // Start on the first trustworthy reading AFTER the move, never backdate an offline deletion.
         if (!item.since) return idb.put(record(id), { ...item, since: time + precision });
         if (newId || !Number.isSafeInteger(item.since) || item.since <= 0 || time - item.since < RETENTION) return;
