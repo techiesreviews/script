@@ -2849,6 +2849,9 @@ function renderKept() {
 }
 // The agent's answer to an ask in a script kept aside: it lands there as in the open script, and goes to its file.
 function answerKept(s, ask, args) {
+  if (s.browser && deleting.some(h => h.name === s.handle.name)) {
+    return { error: `Delete is in progress for ${displayName(s.name, true)}. If the ask is still listed afterwards, answer it again.` };
+  }
   const { answer, plan, error } = Changes.checkAgentAnswer(s.doc, ask, args, s.asks);
   if (error) return { error };
   const r = Aside.answer(s, ask, answer, agentBy(), Date.now(), { undoLimit: UNDO_LIMIT });
@@ -2883,9 +2886,9 @@ function saveKept(s) {
     .then((w) => {
       // What the file holds now, also for a script taken off the list meanwhile (on.left no longer finds it there).
       if (w) Object.assign(s, { savedText: w.text, fileModified: w.modified });
-      persistKept(s);
+      return persistKept(s);
     })
-    .catch(() => {});
+    .catch(() => false);
 }
 // The draft of a script kept aside, under its own key; none once it was deleted. When the same script is open under
 // that key, the copy there is the open script's.
@@ -2893,7 +2896,7 @@ function persistKept(s) {
   if (s.gone) return;
   const key = keyFor(s.handle, s.name);
   if (state.doc && key === scriptKey()) return;
-  saving.drafts.keep(key, keptDraft(s), s.handle);
+  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails: s.browser });
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
@@ -3745,7 +3748,12 @@ async function deleteBrowserScript(r) {
     // Release our hold, but keep the script and its place until removal actually succeeds.
     let removed = false;
     try {
-      if (kept) { kept.gone = true; await kept.writes; await holdOpen(); }
+      // New replies are blocked. Let accepted replies save their words and drafts first.
+      if (kept) {
+        if (await kept.writes === false && !persistKept(kept)) throw new Error("Unsaved answer");
+        kept.gone = true;
+        await holdOpen();
+      }
       await saving.idle();
       removed = await copies.remove({ ...r, shared: await nameShared(r.name, r.handle) });
     } finally {
