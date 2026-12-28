@@ -23,10 +23,12 @@
     </div>
     <div class="menu menu--scripts" id="scriptMenu" popover>
       <input class="menu__search" id="scriptSearch" type="search" placeholder="Search scripts" aria-label="Search scripts" autocomplete="off" spellcheck="false">
+      <div id="scriptNotice" role="status" tabindex="-1"></div>
       <ul class="scripts" id="scriptList" aria-label="Recent scripts"></ul>
       <div class="menu__divider"></div>
       <button class="menu-action" id="menuOpen" type="button"><span data-icon="open"></span><span class="menu-action__text">Open a script…</span></button>
       <button class="menu-action" id="menuNew" type="button"><span data-icon="plus"></span><span class="menu-action__text">New script</span></button>
+      <button class="menu-action" id="menuDeleted" popovertarget="deletedMenu" type="button" hidden><span data-icon="archive"></span><span class="menu-action__text">Deleted scripts</span></button>
     </div>
     <div class="view-switch" id="viewSwitch" role="group" aria-label="View" hidden>
       <button type="button" data-view="script" aria-pressed="true" aria-label="Script"><span data-icon="doc"></span><span class="lbl">Script</span></button>
@@ -74,6 +76,11 @@
     </div>
   </header>
 
+  <div class="menu menu--deleted" id="deletedMenu" popover role="dialog" aria-labelledby="deletedTitle">
+    <h2 class="menu__head" id="deletedTitle" tabindex="-1">Deleted scripts · 30 days</h2>
+    <ul class="scripts" id="deletedList"></ul>
+  </div>
+
   <main class="empty" id="empty">
     <div class="empty__actions">
       <p class="banner empty__note" id="emptyNote" role="status" hidden></p>
@@ -81,6 +88,7 @@
       <button class="tb tb--big" type="button" id="emptyNew"><span data-icon="plus"></span>New script</button>
       <button class="tb tb--big" type="button" id="emptySample"><span data-icon="prompter"></span>Try a demo script</button>
       <button class="tb tb--big" type="button" id="emptyReopen" hidden><span data-icon="undo"></span><span id="reopenLabel">Reopen</span></button>
+      <button class="tb tb--big" id="emptyDeleted" popovertarget="deletedMenu" type="button" hidden><span data-icon="archive"></span>Deleted scripts</button>
       <form class="join" id="joinForm" hidden>
         <input id="joinName" type="text" placeholder="Your name" aria-label="Your name" autocomplete="nickname" maxlength="40" spellcheck="false" enterkeyhint="go">
         <button class="tb tb--ink tb--big" type="submit">Join</button>

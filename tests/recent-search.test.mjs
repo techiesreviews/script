@@ -3,64 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { functionSource } from "./helpers.mjs";
+import { menu } from "./recent-menu.mjs";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-const menuCode = source.slice(source.indexOf("let recentChannel;"), source.indexOf('$("#menuOpen").addEventListener'));
-
-function menu() {
-  const document = { activeElement: null }, listeners = {};
-  let broadcast;
-  class BroadcastChannel {
-    addEventListener(type, fn) { if (type === "message") broadcast = fn; }
-    postMessage() {}
-  }
-  const element = (_, className) => ({
-    className, children: [], dataset: {}, hidden: false, isConnected: true,
-    append(...items) {
-      for (const child of items) child.parentElement = this;
-      this.children.push(...items);
-    },
-    insertBefore(child, next) {
-      child.parentElement = this;
-      this.children.splice(this.children.indexOf(next), 0, child);
-    },
-    replaceChildren(...items) {
-      if (document.activeElement?.parentElement?.parentElement === this) document.activeElement = null;
-      this.children = [];
-      this.append(...items);
-    },
-    addEventListener(type, fn) { this[type] = fn; },
-    focus() { document.activeElement = this; }, setAttribute(key, value) { this[key] = value; }, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
-    querySelector(selector) { return this.children.find((el) => selector === "." + el.className); },
-  });
-  const list = element(), search = element(), popover = element(), opened = [];
-  const rows = () => list.children.filter((el) => el.className === "scripts__row");
-  const visible = () => rows().filter((el) => !el.hidden);
-  const names = () => visible().map((el) => el.children[0].children[0].textContent);
-  const $ = (selector) => {
-    if (selector === "#scriptList") return list;
-    if (selector === "#scriptSearch") return search;
-    if (selector === "#scriptMenu") return popover;
-    if (selector.endsWith(" .scripts__open")) return (selector.includes(":not([hidden])") ? visible() : rows())[0]?.children[0];
-  };
-  let reads = 0;
-  const context = vm.createContext({
-    document, BroadcastChannel, setTimeout, addEventListener(type, fn) { listeners[type] = fn; },
-    $, $$: rows, h: element, rowEnd: element, state: {}, fine: {}, icon: () => "", menuSlash: null,
-    recentScripts: async () => { reads++; return ["Alpha", "Beta"].map((name) => ({ name, handle: { name } })); },
-    sameFile: async (a, b) => a?.name === b?.name, keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
-  });
-  vm.runInContext(source.slice(source.indexOf("let askedSeq ="), source.indexOf("let making =")), context);
-  vm.runInContext(menuCode, context);
-  return {
-    context, names, opened, list, search, document, listeners, broadcast,
-    close() { popover.matches = () => false; popover.toggle({ newState: "closed" }); },
-    reads: () => reads,
-    open: () => popover.toggle({ newState: "open" }),
-    type(value) { search.value = value; return search.input(); },
-    enter: () => search.keydown({ key: "Enter", preventDefault() {} }),
-  };
-}
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("recent search filters the open list and Enter opens the first visible match", async () => {
@@ -81,6 +26,41 @@ test("recent search filters the open list and Enter opens the first visible matc
   m.open();
   await settle();
   assert.equal(m.reads(), 2);
+});
+
+test("restored scripts use their displayed titles for search and Delete", async () => {
+  const m = menu();
+  const name = "short-restored-123456789abc4def8123456789abcdef.md";
+  m.context.store.set("restoredTitle:" + name, "Original name.md");
+  m.context.recentScripts = async () => [{ browser: true, name, handle: { name } }];
+  m.open();
+  await settle();
+  m.type("restored-");
+  assert.deepEqual(m.names(), []);
+  m.type("original");
+  assert.deepEqual(m.names(), ["Original name.md"]);
+  const remove = m.list.children[0].children[1];
+  assert.equal(remove["aria-label"], "Delete Original name.md");
+  await remove.click();
+  assert.equal(remove["aria-label"], "Delete Original name.md");
+  await m.enter();
+  assert.deepEqual(m.opened, [name]);
+});
+
+test("Undo refreshes other tabs and shows the restored title once in this menu", async () => {
+  const m = menu(), messages = [];
+  m.context.state.doc = {};
+  m.context.state.name = "Current";
+  m.context.refreshDeleted = () => {};
+  m.list.contains = () => true;
+  m.context.post = (message) => messages.push(message);
+  vm.runInContext("recentChannel.postMessage = post;" + functionSource("restoredScript"), m.context);
+  m.open();
+  await settle();
+  await m.context.restoredScript("private.md", {}, "Original.md");
+  assert.deepEqual(messages, [null]);
+  assert.equal(m.reads(), 2);
+  assert.equal(m.context.$("#scriptNotice").textContent, "Restored Original.md");
 });
 
 test("typing during a slow listing uses the latest query without starting more reads", async () => {

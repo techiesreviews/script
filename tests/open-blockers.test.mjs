@@ -17,7 +17,7 @@ function page({ asking = null, sharing = false, doc = false, handle = false, pen
     state: { name: "a.md", doc: doc ? {} : null, handle: handle ? {} : null, pendingDraft: pendingDraft ? {} : null, conflict },
     isDirty: () => (dirtyReads.push(1), dirty),
   };
-  vm.runInContext(["openBlockers", "busyChoice", "openScript"].map(functionSource).join("\n"), vm.createContext(sandbox));
+  vm.runInContext(["displayName", "openBlockers", "busyChoice", "openScript"].map(functionSource).join("\n"), vm.createContext(sandbox));
   return { run: (code) => vm.runInContext(code, sandbox), dirtyReads };
 }
 const blockersOf = (opts) => ({ ...page(opts).run("openBlockers()") });

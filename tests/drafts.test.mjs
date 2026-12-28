@@ -20,7 +20,7 @@ function source(name) {
   if (!line) throw new Error(`app.js has no ${name}`);
   return line.replace("const", "var");
 }
-const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
+const FROM_APP = ["displayName", "draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "isOpening", "wordsKept", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
   "fillLine", "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
@@ -975,6 +975,127 @@ function tabWithAgent(w) {
   t.answer = async (id, text) => { const s = t.box.asides.find((x) => x.asks.some((a) => a.id === id)); const said = t.box.answerKept(s, s.asks.find((a) => a.id === id), { kind: "replace", text }); await settle(); return said; };
   return t;
 }
+// Pause deletion after the editor releases its hold on a script with a taken ask.
+async function deletingTab(outcome) {
+  const w = browser({ "a.md": "# A\n\nSome words here.\n", "b.md": "# B\n" });
+  const t = tabWithAgent(w), hold = gate();
+  await t.open(t.script("a.md"));
+  askTaken(t);
+  await t.open(t.script("b.md"));
+  const kept = t.box.asides[0];
+  vm.runInContext(["deleteBrowserScript", "handleCall"].map(source).join("\n"), t.box);
+  Object.assign(t.box, { nameShared: async () => false, lastHandle: null, WebSocket: { OPEN: 1 } });
+  Object.assign(t.box.copies, {
+    elsewhere: async () => false,
+    remove: async () => {
+      await hold.pass();
+      if (outcome === "error") throw new DOMException("Unsupported", "NotSupportedError");
+      if (outcome === "busy") return false;
+      return { id: "held" };
+    },
+  });
+  const remove = () => t.box.deleteBrowserScript({ name: kept.name, handle: kept.handle });
+  const reply = (kind = "replace") => {
+    let response;
+    t.box.handleCall({ id: 1, tool: "answer_ask", args: { askId: "q", kind, text: "Few words" } },
+      { readyState: 1, send: message => { response = JSON.parse(message); } });
+    return response;
+  };
+  return { w, t, kept, hold, remove, reply };
+}
+test("Delete refuses to lose a queued note when the draft store is full and the file is unchanged", async () => {
+  const { w, kept, t, hold, remove, reply } = await deletingTab("deleted");
+  const earlier = gate();
+  kept.writes = earlier.pass();
+  w.full = true;
+  assert.ok(reply("note").result);
+  const deletion = remove();
+  await settle();
+  earlier.finish();
+  hold.finish();
+  await assert.rejects(deletion, /unsaved/i);
+  assert.equal(kept.asks[0].answer.text, "Few words");
+  assert.equal(t.box.asides[0], kept);
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  w.full = false;
+  await remove();
+  assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+});
+
+test("typing and saving stay with the open script while a different one is being deleted", async () => {
+  const { w, t, kept, hold, remove } = await deletingTab("busy");
+  const deletion = remove();
+  await hold.reached;
+  await t.open(kept.handle);
+  assert.equal(t.state.name, "b.md");
+  t.type("# B\n\nOnly the open script changes.\n");
+  await t.save();
+  assert.equal(w.files.get("b.md"), "# B\n\nOnly the open script changes.\n");
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  hold.finish();
+  assert.equal(await deletion, false);
+});
+
+test("sharing ends before the script can be deleted from another script's menu", async () => {
+  const w = browser({ "a.md": "# A\n", "b.md": "# B\n" }), t = tabWithAgent(w);
+  await t.open(t.script("a.md"));
+  let stoppedAt;
+  t.box.together = { sharing: true, stop() { stoppedAt = t.state.name; this.sharing = false; } };
+  await t.open(t.script("b.md"));
+  assert.equal(stoppedAt, "a.md");
+  assert.equal(t.box.together.sharing, false);
+  assert.equal(t.state.name, "b.md");
+});
+
+test("Delete refuses to drop an accepted reply if neither file nor draft could be saved", async () => {
+  const { w, kept, t, hold, remove, reply } = await deletingTab("deleted");
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  hold.finish();
+  await assert.rejects(remove(), /unsaved/i);
+  assert.equal(t.box.asides[0], kept);
+  assert.equal(Doc.serialize(kept.doc), "# A\n\nFew words here.\n");
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  w.off = w.full = false;
+  t.box.saveKept(kept);
+  await kept.writes;
+  assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+});
+for (const outcome of ["error", "busy", "deleted"]) {
+  test("answer_ask during Delete gets a refusal before it changes the script: " + outcome, async () => {
+    const { w, t, kept, hold, remove, reply } = await deletingTab(outcome);
+    const deletion = remove();
+    await hold.reached;
+    const response = reply();
+    hold.finish();
+    if (outcome === "error") await assert.rejects(deletion, { name: "NotSupportedError" });
+    else await deletion;
+    assert.match(response.error, /Delete.*a\.md.*answer it again/);
+    assert.equal(Doc.serialize(kept.doc), "# A\n\nSome words here.\n");
+    assert.equal(kept.asks[0].status, "taken");
+    if (outcome === "deleted") return assert.equal(t.box.asides.length, 0);
+    assert.ok(reply().result);
+    await kept.writes;
+    assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+  });
+
+  test("an answer queued behind an earlier save reaches storage before Delete: " + outcome, async () => {
+    const { w, kept, hold, remove, reply } = await deletingTab(outcome);
+    const earlier = gate();
+    kept.writes = earlier.pass();
+    assert.ok(reply().result);
+    const deletion = remove();
+    await settle();
+    earlier.finish();
+    await hold.reached;
+    const beforeMove = w.files.get("a.md");
+    hold.finish();
+    if (outcome === "error") await assert.rejects(deletion, { name: "NotSupportedError" });
+    else await deletion;
+    assert.equal(beforeMove, "# A\n\nFew words here.\n");
+  });
+}
+
 // The videos whose prompter file is marked as not written, as the app sees it.
 const missed = (t) => ["v", "x", "b", "c"].filter((v) => { const m = t.box.prompterMissed, key = `helper:${v}:script`; return m.get ? m.get(key) : m.has(key); });
 const VIDEOS = { "v:script": "# V\n\nSome words here.\n", "x:script": "# X\n\nOther.\n" };
@@ -1420,12 +1541,17 @@ test("a script kept aside takes its agent's answer from the moment another scrip
   const p = t.box.openRecent(t.handle("b"));
   await g.reached;
   assert.ok(t.aside.opening != null, "while it opens it takes none");
+  vm.runInContext(source("handleCall"), t.box);
+  t.box.WebSocket = { OPEN: 1 };
+  let reply;
+  t.box.handleCall({ id: 1, tool: "answer_ask", args: { askId: t.aside.asks[0].id } },
+    { readyState: 1, send: message => { reply = JSON.parse(message); } });
+  assert.match(reply.error, /is opening now/, "the agent sees that the script is opening");
   await t.open(t.handle("c", null));
   assert.equal(t.box.isOpening(t.aside), false);
   g.finish();
   await p;
   assert.deepEqual([t.text(), t.box.asides.map((s) => s.handle.id), t.aside.opening], ["# c\n", ["b"], undefined]);
-  assert.match(source("handleCall"), /if \(kept && isOpening\(kept\.aside\)\) return send\(\{ error:/, "the agent's answer asks the same");
 });
 
 test("the agent's open_script requests keep the order they were asked in, and a question on screen stays", async () => {

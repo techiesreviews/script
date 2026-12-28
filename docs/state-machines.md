@@ -244,6 +244,7 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | working | an ask in it is waiting or taken |
 | done | an answer landed and was not seen |
 | opening | kept.opening while it is opened again: it takes no answer. A newer open of it takes over. From the moment anything else is asked for it is kept aside as before, and takes answers |
+| deleting | the browser script is on the deletion list. New replies must wait. Delete stops if an earlier reply or note cannot be saved. |
 
 **Must always hold**
 
@@ -257,7 +258,10 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
-| working | agent answers | done | text still fits | `public/app.js` answerKept |
+| working | agent answers | done | text still fits and Delete has not started on this browser script | `public/app.js` answerKept |
+| working or done | Delete starts | deleting | refuse new replies before changing the words. Wait for accepted replies to reach the file or draft before releasing the name. | `public/app.js` deleteBrowserScript and answerKept |
+| deleting | Delete fails or is refused | working or done | keep the script and its asks. Allow a retry. | `public/app.js` deleteBrowserScript |
+| deleting | file moved to Deleted scripts | not kept | the backup holds the file and its drafts | `public/app.js` deleteBrowserScript |
 | working or done | opened again, also from the Studio picker | not kept | through openHandle only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openHandle; "a script kept aside still opens when the save made as it was left takes longer…", "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
 | done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
 | done | opened again, its file gone | not kept | it opens from memory as "file gone" | `public/app.js` openHandle |
@@ -364,12 +368,13 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 
 Names, renames and deletes scripts kept in the browser, with a lock so two tabs do not write one file at once.
 
-Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename and discard, and the locks between tabs.
+Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks are in `tests/saving.test.mjs`. Deletion and recovery use `tests/browser-delete.test.mjs`, `tests/deleted-scripts.test.mjs` and `tests/recovery-menu.test.mjs`.
 
 **Kept in**
 
 - `public/saving.js` - createLeftCopies
 - `public/saving.js` - unused lock
+- `public/deleted-scripts.js` - hold, restore and expire
 
 **States**
 
@@ -379,6 +384,9 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | in use | a tab holds the name's lock: the script is open there, or kept aside |
 | closed | file present, no tab holds it |
 | left behind | listed for clean-up |
+| held | the file is in Deleted scripts under its own id |
+| restoring | the original remains available while the editor copies the file and its details |
+| restored | the verified copy is a closed browser script and the original is hidden until expiry |
 
 **Must always hold**
 
@@ -395,7 +403,16 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | free | create | in use | name not taken | `public/saving.js` create |
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
-| closed | deleted from the recent list | free | the person confirms; this tab's saves end first; no other tab has it open or saves into it | `public/app.js` deleteBrowserScript, `public/saving.js` remove; "a script open in another tab, or being saved there, is not deleted" |
+| closed | Delete unavailable | closed | the browser cannot lock, move or restore a file safely. Keep the original and explain why. | `public/deleted-scripts.js` hold |
+| closed | recent scripts refresh after the first click | closed | ignore clicks on the old Delete button. Keep confirmation only if the title, file, timestamp and bytes still match. | `public/app.js` deleteButton, sameDelete and drawScriptList |
+| closed | confirmed Delete | held | pending saves finish, the recovery record is saved and the row, file, time, size and bytes still match under the lock. Move the file by handle. | `public/saving.js` remove and `public/deleted-scripts.js` hold |
+| held | browser storage unavailable | held | hide both Deleted scripts buttons only when opening the folder and reading local storage both fail. Otherwise allow a retry. | `public/app.js` refreshDeleted |
+| held | recovery code fails to load | held | keep the backup. Opening Deleted scripts again retries the request without reloading the page. | `public/app.js` recovery |
+| held | Undo or Restore | restoring | show Restoring… and disable the button during the copy. Mark the original before copying. Use a fresh random suffix even if the old name is free. Require an exclusive browser writer and an empty destination. | `public/deleted-scripts.js` restore |
+| restoring | verified copy and saved details | restored | lock the destination again, compare all bytes, save drafts, history and B-roll, then record the new name | `public/deleted-scripts.js` copyToFreeName |
+| restoring | interruption or failure | restoring | keep the original visible and suspend expiry. Skip a confirmed empty, unfinished copy in Recents but keep its name reserved. A retry uses a fresh name and leaves partial files alone. | `public/deleted-scripts.js` restore |
+| held or restored | expiry | free | lock and check the held id again. Keep it unless 30 trusted days have passed and storage accepts a write. Leave the original name and restored copy alone. | `public/deleted-scripts.js` expire |
+| closed | deletion refused | closed | if the list changed, the file cannot be verified or removal fails, keep history, the draft and B-roll | `public/saving.js` prepareRemoval and remove, `public/app.js` deleteBrowserScript |
 | in use | deleted from the recent list in another tab | in use | the button says "In use elsewhere" | `public/app.js` deleteBrowserScript; "a browser script another tab has open is not deleted…" |
 
 ## Shared script room

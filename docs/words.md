@@ -26,7 +26,10 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **new-script link** — a link with a script's words after `#new=`; opening it makes a new browser script with those words. *Not:* import link, share link.
 - **"The file changed on disk"** — the question shown when another program or tab changed the file: Save mine, or Open that version.
 - **"is gone" / Save a copy** — the line shown when the open script's file was renamed or deleted elsewhere; Save a copy puts its words in a new file. For a script the agent was still working in, the button is "Open it": it opens with its words, and offers the copy.
+- **Deleted scripts** holds browser scripts for at least 30 days while the browser keeps the site's data. **Undo** on the row and **Restore** here both make a copy. **Restored** shows the original name. **Try again** retries a failed restore.
 - **"In use elsewhere"** — what Delete says when another tab has the browser script open: nothing is deleted.
+- **"Choose the script again"** means the editor refreshed the menu because the file changed or could not be checked. **"List changed"** and **"Couldn’t delete file"** mean Delete stopped without removing the script.
+- **"This browser can’t undo Delete"** means the browser lacks a way to move or restore the script safely. The script stays where it is.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
 
 ## Asks and the agent

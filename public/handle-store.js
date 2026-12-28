@@ -73,9 +73,9 @@ export function createHandleStore(env = globalThis) {
         const c = q.result;
         if (!c) return;
         // A B-roll link, or a B-roll list kept in the browser (step K).
-        if (typeof c.key === "string" && c.value != null) {
-          if (c.key.startsWith("broll:")) out.push(c.key.slice(6));
-          else if (c.key.startsWith("brollList:")) out.push(c.key.slice(10));
+        if (typeof c.key === "string") {
+          if (c.key.startsWith("broll:") && c.value != null) out.push(c.key.slice(6));
+          else if (c.key.startsWith("brollList:") && c.value != null) out.push(c.key.slice(10));
         }
         c.continue();
       };
@@ -85,5 +85,37 @@ export function createHandleStore(env = globalThis) {
       t.oncomplete = () => res(out);
     });
   }
-  return { get, read, put, putAll, fill, set, linkedNames };
+  // Keep the recovery record until the move succeeds. Read history in the same transaction
+  // as the change so another tab's more recent entries survive.
+  async function changeHandles(run) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction("handles", "readwrite", { durability: "strict" });
+      t.oncomplete = () => resolve();
+      t.onerror = t.onabort = () => reject(t.error || new Error("Could not save script details"));
+      const fail = error => { reject(error); t.abort(); };
+      try { run(t.objectStore("handles"), fail); } catch (error) { fail(error); }
+    });
+  }
+  const erase = key => changeHandles(s => s.delete(key));
+  const editRecent = (change, pairs) => changeHandles((s, fail) => {
+    // Queue all reads first. IndexedDB completes requests in order in this transaction.
+    const expected = pairs.filter(pair => pair.length === 3).map(([key, , old]) => [s.get(key), old]);
+    const last = s.get("last");
+    const q = s.get("recent");
+    q.onerror = () => fail(q.error);
+    q.onsuccess = () => {
+      try {
+        for (const [request, old] of expected) {
+          if (JSON.stringify(request.result ?? null) !== JSON.stringify(old ?? null)) throw new Error("B-roll changed");
+        }
+        const previous = last.result;
+        const rows = q.result ?? (previous?.name ? [{ handle: previous, name: previous.name, at: 0 }] : []);
+        s.put(change(rows), "recent");
+        for (const [key, value] of pairs) s.put(value, key);
+      } catch (error) { fail(error); }
+    };
+  });
+  const keepDeleted = (key, value) => changeHandles(s => s.put(value, key));
+  return { get, read, put, putAll, fill, set, linkedNames, editRecent, erase, keepDeleted };
 }
