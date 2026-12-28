@@ -25,6 +25,17 @@ function setup() {
   return { ctx, item, events, held, copy };
 }
 
+test("the browser label survives a reload, without changing a real disk filename", () => {
+  const path = "walk-restored-" + crypto.randomUUID().replaceAll("-", "") + ".md";
+  const store = new Map(), ctx = vm.createContext({ store, state: { name: path, inBrowser: true } });
+  vm.runInContext(functionSource("displayName"), ctx);
+  assert.equal(ctx.displayName(), "walk.md");
+  assert.equal(ctx.displayName(path, false), path);
+  store.set("restoredTitle:" + path, "walk with a longer original name.md");
+  assert.equal(ctx.displayName(), "walk with a longer original name.md");
+  assert.equal(ctx.displayName("walk-restored-1.md", true), "walk-restored-1.md");
+});
+
 test("deleted scripts can be reached with and without a script open", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   for (const id of ["menuDeleted", "emptyDeleted"]) {
@@ -34,15 +45,15 @@ test("deleted scripts can be reached with and without a script open", () => {
 });
 
 for (const action of ["Restore", "Undo"]) {
-  test(action + " uses the holding id only once and keeps the new name", async () => {
+  test(action + " passes the private path once but shows the original title", async () => {
     const { ctx, item, events, copy } = setup();
     const row = ctx.recoveryRow(item, action);
     assert.equal(row.tag, "button");
     assert.ok(row["aria-label"].includes(action) && row["aria-label"].includes(item.name));
     await Promise.all([row.click(), row.click()]);
     assert.deepEqual(events, ["unique-id", [copy, row]]);
-    assert.equal(row.children[0].textContent, copy);
-    assert.equal(row["aria-label"], "Restored " + copy);
+    assert.equal(row.children[0].textContent, item.name);
+    assert.equal(row["aria-label"], "Restored " + item.name);
   });
 }
 

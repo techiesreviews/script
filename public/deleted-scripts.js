@@ -109,10 +109,10 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       if (await exists(folder, id) || await idb.read(record(id))) throw new Error("Recovery id in use");
       const history = (await idb.read("recent"))?.find(r => r.browser && r.name === name);
       const item = {
-        id, name, date: now(), history, local: localCopies(name),
+        id, name: chosen.title ?? name, date: now(), history, local: localCopies(name),
         link: await idb.read(link(name)), list: await idb.read(listKey(name)),
       };
-      const summary = { id, name, date: item.date };
+      const summary = { id, name: item.name, date: item.date };
       await idb.put(record(id), item);
       try {
         const handle = await verify();
@@ -134,6 +134,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
           await idb.editRecent(rows => rows.filter(r => !(history && r.browser && r.name === name && r.at === history.at)), pairs);
           if (!shared && !(await exists(await dir(), name))) {
             for (const [prefix, raw] of item.local) if (local.read(prefix + name) === raw) local.remove(prefix + name);
+            if (local.read("restoredTitle:" + name) === JSON.stringify(item.name)) local.remove("restoredTitle:" + name);
           }
         }
       } catch { /* keep both copies on uncertainty, as after a restart */ }
@@ -166,12 +167,15 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
   }
 
   async function reserved(name) {
-    return localCopies(name).length > 0 || await idb.read(link(name)) != null ||
+    return localCopies(name).length > 0 || local.read("restoredTitle:" + name) !== null || await idb.read(link(name)) != null ||
       await idb.read(listKey(name)) != null || (await idb.read("recent"))?.some(r => r.browser && r.name === name);
   }
 
   async function restoreDetails(item, name) {
     if (await reserved(name)) throw new Error("Script details changed");
+    // Keep the full label across reloads when the private path could only fit a short stem.
+    const shortened = name.replace(/-restored-[a-f0-9]{32}(?=\.[^.]+$)/i, "") !== item.name;
+    if (shortened) local.write("restoredTitle:" + name, JSON.stringify(item.name));
     // The original tab can still write its own draft key. Give each restored draft a
     // separate slot that the editor already reads as a copy from a closed tab.
     const restored = new Map();
@@ -189,6 +193,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     }
     // Leave partial copies alone on failure. A retry skips those names.
     const draftsSafe = () => {
+      if (shortened && local.read("restoredTitle:" + name) !== JSON.stringify(item.name)) return false;
       const current = localCopies(name);
       return current.length === restored.size && current.every(([prefix, raw]) => restored.get(prefix + name) === raw);
     };

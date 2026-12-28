@@ -20,7 +20,7 @@ function source(name) {
   if (!line) throw new Error(`app.js has no ${name}`);
   return line.replace("const", "var");
 }
-const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
+const FROM_APP = ["displayName", "draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "isOpening", "wordsKept", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
   "fillLine", "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
