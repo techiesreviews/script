@@ -192,7 +192,16 @@ test("a missing row on touch moves focus to the notice without opening the keybo
   assert.match(m.ctx.document.activeElement.textContent, /Choose the script again/);
 });
 
-test("a failed lock check leaves Delete unarmed and names the script to check again", async () => {
+test("a failed browser lock query refuses Delete as in use elsewhere", async () => {
+  const m = await menu({ arm: false });
+  m.locks.query = async () => { throw Error("Unavailable"); };
+  await m.button.click();
+  assert.equal(m.button.textContent, "In use elsewhere");
+  assert.ok(!("confirm" in m.button.dataset));
+  assert.deepEqual(m.held, []);
+});
+
+test("an unexpected helper rejection leaves Delete unarmed and names the script to check again", async () => {
   const m = await menu({ arm: false });
   m.ctx.copies.elsewhere = async () => { throw Error("Unavailable"); };
   await m.button.click();

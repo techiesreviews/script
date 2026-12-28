@@ -1470,9 +1470,10 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
 
 // Compare with a known user filename, never derive the expected title from the restore result.
 // Reopen in another tab for Restore. Use the script menu for Undo.
-async function runRecoveryTitle(reopen, width) {
+async function runRecoveryTitle(reopen, width, long = false) {
   const page = await openTab(width, 800);
-  const title = "Morning walk.md", action = reopen ? "Restore" : "Undo";
+  const title = long ? "木漏れ日と川沿いの朝の散歩".repeat(4) + ".md" : "Morning walk.md";
+  const action = reopen ? "Restore" : "Undo";
   const visible = (what, actual, expected) => {
     console.log(action, what, JSON.stringify(actual));
     check(actual === expected, action + " " + what, JSON.stringify(actual));
@@ -1483,7 +1484,7 @@ async function runRecoveryTitle(reopen, width) {
   };
   const capture = async (tab, label) => {
     await tab.eval('Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished)).then(() => true)');
-    await tab.shot(width + "-" + action + label);
+    await tab.shot(width + "-" + action + (long ? "-retry" : "") + label);
   };
   async function visit(tab) {
     await tab.send("Page.navigate", { url: BASE + "/" });
@@ -1496,7 +1497,7 @@ async function runRecoveryTitle(reopen, width) {
     const words = (reopen ? "# Morning walk\n\n" : "") + "Walk to the river.\n";
     await page.eval(`(async () => {
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts", { create: true });
-      const handle = await dir.getFileHandle("Morning walk.md", { create: true });
+      const handle = await dir.getFileHandle(${JSON.stringify(title)}, { create: true });
       const writer = await handle.createWritable();
       await writer.write(${JSON.stringify(words)});
       await writer.close();
@@ -1504,7 +1505,7 @@ async function runRecoveryTitle(reopen, width) {
     await idbPut(page, "broll:" + title, { name: "Morning walk-broll.md", draft: true });
     await idbPut(page, "brollList:" + title, listFor([["B1", "Riverbank", "Walk to the river."]]));
     await menuOpen(page);
-    const remove = '#scriptList [aria-label="Delete Morning walk.md"]';
+    const remove = '#scriptList [aria-label="Delete ' + title + '"]';
     await enter(page, remove);
     await page.until('!!document.querySelector("#scriptList [data-confirm]")', "keyboard Delete confirmation");
     await page.key("Enter", "Enter", 13, "\r");
@@ -1515,10 +1516,25 @@ async function runRecoveryTitle(reopen, width) {
     const ui = reopen ? await openTab(width, 800, "", page.context) : page;
     if (reopen) {
       await page.closeTab();
+      if (long) {
+        await ui.send("Network.enable");
+        await ui.send("Network.setCacheDisabled", { cacheDisabled: true });
+        await ui.send("Network.setBlockedURLs", { urls: ["*deleted-scripts.js*"] });
+      }
       await visit(ui);
       if (!await ui.until('!document.querySelector("#emptyDeleted").hidden', "Deleted scripts on the opening screen")) return;
+      if (long) {
+        await enter(ui, "#emptyDeleted");
+        if (!await ui.until('document.querySelector("#deletedList").textContent.includes("Couldn’t read deleted scripts")', "blocked recovery module")) return;
+        check(await ui.eval('!document.querySelector("#deletedList button")'), width + " cannot restore while the module is blocked");
+        await ui.key("Escape", "Escape", 27);
+        await ui.until('!document.querySelector("#deletedMenu").matches(":popover-open")', "closed to retry");
+        await ui.eval("window.sameRecoveryPage = true");
+        await ui.send("Network.setBlockedURLs", { urls: [] });
+      }
       await enter(ui, "#emptyDeleted");
-      await ui.until('!!document.querySelector("#deletedList button")', "Restore row");
+      if (!await ui.until('!!document.querySelector("#deletedList button")', "Restore row at " + width)) return;
+      if (long) check(await ui.eval("window.sameRecoveryPage"), width + " retried without reloading");
     }
     const button = reopen ? "#deletedList button" : "#scriptList .scripts__recover";
     const focus = await ui.eval('document.activeElement.getAttribute("aria-label")');
@@ -1536,10 +1552,39 @@ async function runRecoveryTitle(reopen, width) {
         rect.top - edge >= list.top && rect.bottom + edge <= list.bottom;
     })()`), label + " focus outline fits inside the list");
     await checkOutline(action);
+    if (long) {
+      await ui.eval(`(() => {
+        const proto = FileSystemFileHandle.prototype, create = proto.createWritable;
+        const wait = new Promise(resolve => { window.resumeRestore = resolve; });
+        proto.createWritable = async function (options) {
+          await wait;
+          return create.call(this, options);
+        };
+      })()`);
+    }
     await enter(ui, button);
+    if (long) {
+      if (!await ui.until('document.querySelector("#deletedList button:disabled")', "disabled while restoring")) return;
+      check(await ui.eval(`(() => {
+        const row = document.querySelector("#deletedList button"), label = row.querySelector(".scripts__action");
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return row.getAttribute("aria-label") === "Restoring " + ${JSON.stringify(title)} &&
+          row.getAttribute("aria-busy") === "true" && getComputedStyle(row).cursor === "default" &&
+          label.textContent === "Restoring…" && range.getClientRects().length === 1 &&
+          label.getBoundingClientRect().right <= Math.min(innerWidth, row.getBoundingClientRect().right);
+      })()`), width + " shows the busy action with a full accessible title");
+      await capture(ui, "-busy");
+      await ui.eval("resumeRestore()");
+    }
     if (!await ui.until(reopen ? 'document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"'
       : '!!document.querySelector("#scriptNotice:not(:empty)")', action + " completed")) return;
     await capture(ui, "-after");
+    if (long) {
+      visible("long title", await ui.eval('document.querySelector("#deletedList button").getAttribute("aria-label")'), "Restored " + title);
+      check(!(await ui.errors()).length, width + " no errors after retry", JSON.stringify(await ui.errors()));
+      return;
+    }
     if (!reopen) await checkOutline("Restored script");
     const stored = await ui.eval(`(async () => {
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts");
@@ -1635,6 +1680,7 @@ try {
       await runRecoveryTitle(false, width);
       await runRecoveryTitle(true, width);
     }
+    for (const width of [320, 390]) await runRecoveryTitle(true, width, true);
   }
   if (!only || only === "reloadheld") await runReloadHeld();
   if (!only || only === "migratefull") await runMigrateFull();
