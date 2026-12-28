@@ -3491,7 +3491,7 @@ function scriptsDir() {
 const copies = createLeftCopies({ store, dir: () => scriptsDir(), locks: navigator.locks ?? tabLocks() });
 // The open script and the ones kept aside for the agent, those in the browser, are held against the other tabs'
 // deletes, renames and cleanups: called whenever the open script, its place or its name changes, or one is kept aside.
-const holdOpen = () => copies.open([...(state.inBrowser && state.handle ? [state.name] : []), ...asides.filter((s) => s.browser).map((s) => s.handle.name)]);
+const holdOpen = () => copies.open([...(state.inBrowser && state.handle ? [state.name] : []), ...asides.filter((s) => s.browser && !s.gone).map((s) => s.handle.name)]);
 async function browserScripts() {
   if (!browserSaving) return [];
   try { return await copies.list(); } catch { return []; } // storage off: none
@@ -3680,14 +3680,20 @@ async function deleteBrowserScript(r) {
   deleting.push(r.handle); // it can't be opened while it goes
   try {
     const kept = await keptFor(r.handle);
-    if (kept) { kept.gone = true; dropKept(kept.handle); await kept.writes; await holdOpen(); }
-    // A save of it still on its way (the one made when it was left, or one waiting behind another) ends first, so it
-    // can't bring a draft back under its name after the delete.
-    await saving.idle();
-    if (!(await copies.remove(r.handle.name))) { // opened in another tab just now
-      if (kept) { kept.gone = false; asides.push(kept); holdOpen(); renderKept(); saveKept(kept); } // what its agent changed meanwhile is saved after all
+    // Release our hold, but keep the script and its place until removal actually succeeds.
+    let removed = false;
+    try {
+      if (kept) { kept.gone = true; await kept.writes; await holdOpen(); }
+      await saving.idle();
+      removed = await copies.remove(r);
+    } finally {
+      if (kept && !removed) { kept.gone = false; holdOpen(); renderKept(); }
+    }
+    if (!removed) {
+      if (kept) saveKept(kept); // another tab holds the file, so resume ordinary saves
       return false;
     }
+    if (kept) dropKept(kept.handle);
     await forget(r.handle).catch(() => {}); // Explicit deletion still works when optional history is unavailable.
     // A browser script's keys go by its name: they go only when no other script that goes by that name is known, open,
     // kept aside or on the list (files on the computer have their own, TOOLS-361). When in doubt, they stay.
@@ -3735,7 +3741,7 @@ async function refreshRows() {
   }
 }
 let listToken = 0, listFor = null; // listFor: the open script the rows were drawn for
-async function renderScriptList() {
+async function renderScriptList(notice = "") {
   const token = ++listToken;
   listFor = state.handle;
   const rows = [];
@@ -3752,6 +3758,13 @@ async function renderScriptList() {
   const q = $("#scriptSearch").value.trim().toLowerCase();
   const ul = $("#scriptList");
   ul.replaceChildren();
+  if (notice) {
+    const status = h("li", "scripts__empty");
+    status.setAttribute("role", "status");
+    status.textContent = notice;
+    ul.append(status);
+    ul.scrollTop = 0;
+  }
   for (const r of rows) {
     if (q && !r.name.toLowerCase().includes(q)) continue;
     const li = h("li", "scripts__row");
@@ -3779,19 +3792,55 @@ async function renderScriptList() {
       // A script in the browser has no other copy: × asks once more, as "Delete", before it is gone.
       const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${r.name}`, "aria-live": "polite" });
       x.innerHTML = icon("x");
-      x.addEventListener("click", async () => {
-        if (!("confirm" in x.dataset)) { x.dataset.confirm = ""; delete x.dataset.refused; x.className = "scripts__delete"; x.textContent = "Delete"; x.setAttribute("aria-label", `Delete ${r.name}`); return; }
-        x.disabled = true;
-        if (await deleteBrowserScript(r)) return renderScriptList();
-        // Said on the button itself; leaving it, or another click, brings back the question.
+      let selected, checking;
+      const refuse = (message) => {
+        selected = null;
         delete x.dataset.confirm;
         x.disabled = false;
         x.dataset.refused = "";
-        x.textContent = "In use elsewhere";
-        x.setAttribute("aria-label", `${r.name} is in use in another tab: not deleted`);
-        x.focus();
+        x.className = "scripts__delete";
+        x.textContent = message;
+        x.setAttribute("aria-label", `${r.name}: ${message}. Not deleted.`);
+        if (x.isConnected) x.focus();
+      };
+      x.addEventListener("click", async () => {
+        if (x.disabled || checking) return;
+        if (token !== listToken || !x.isConnected) return refuse("List changed");
+        if (!selected) {
+          const check = copies.prepareRemoval(r).catch(() => null);
+          checking = check;
+          const [chosen, busy] = await Promise.all([check, copies.elsewhere(r.name)]);
+          if (checking !== check) return; // the button lost focus
+          checking = null;
+          if (token !== listToken || !x.isConnected) return;
+          if (!chosen) return renderScriptList(`${r.name} changed or can’t be checked. Choose the script again.`);
+          if (busy) return refuse("In use elsewhere");
+          selected = chosen;
+          x.dataset.confirm = "";
+          delete x.dataset.refused;
+          x.className = "scripts__delete";
+          x.textContent = "Delete";
+          x.setAttribute("aria-label", `Delete ${r.name}`);
+          return;
+        }
+        x.disabled = true;
+        const chosen = selected;
+        selected = null;
+        delete x.dataset.confirm;
+        try {
+          if (await deleteBrowserScript(chosen)) return renderScriptList();
+          refuse("In use elsewhere");
+        } catch { refuse("Couldn’t delete file"); }
       });
-      x.addEventListener("blur", () => { if (x.isConnected && !x.disabled) { x.setAttribute("aria-label", `Delete ${r.name}`); delete x.dataset.confirm; delete x.dataset.refused; x.className = "icon-btn scripts__remove"; x.innerHTML = icon("x"); } });
+      x.addEventListener("blur", () => {
+        if (!x.isConnected || x.disabled) return;
+        checking = selected = null;
+        x.setAttribute("aria-label", `Delete ${r.name}`);
+        delete x.dataset.confirm;
+        delete x.dataset.refused;
+        x.className = "icon-btn scripts__remove";
+        x.innerHTML = icon("x");
+      });
       li.append(x);
     } else if (r.handle && !r.browser) {
       const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Remove ${r.name} from the list` });
@@ -3818,7 +3867,7 @@ $("#scriptMenu").addEventListener("toggle", (e) => {
   renderScriptList();
   if (fine.matches) $("#scriptSearch").focus();
 });
-$("#scriptSearch").addEventListener("input", renderScriptList);
+$("#scriptSearch").addEventListener("input", () => renderScriptList());
 $("#scriptSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();

@@ -394,7 +394,8 @@ Type: explicit. Risk: medium. Tests: tests/saving.test.mjs covers create, rename
 | free | create | in use | name not taken | `public/saving.js` create |
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
-| closed | deleted from the recent list | free | the person confirms; this tab's saves end first; no other tab has it open or saves into it | `public/app.js` deleteBrowserScript, `public/saving.js` remove; "a script open in another tab, or being saved there, is not deleted" |
+| closed | deleted from the recent list | free | the person confirms the same row, pending saves finish and the handle, modification time, size and contents match under the exclusive lock | `public/app.js` deleteBrowserScript and `public/saving.js` remove |
+| closed | deletion refused | closed | if the list changed, the file cannot be verified or removal fails, keep history, the draft and B-roll | `public/saving.js` prepareRemoval and remove, `public/app.js` deleteBrowserScript |
 | in use | deleted from the recent list in another tab | in use | the button says "In use elsewhere" | `public/app.js` deleteBrowserScript; "a browser script another tab has open is not deleted…" |
 
 ## Shared script room

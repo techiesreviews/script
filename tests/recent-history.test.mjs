@@ -187,7 +187,7 @@ test("a browser script another tab has open is not deleted, and nothing of it go
     f.context.nameShared = async () => false;
     f.context.dropKeys = () => assert.fail("its keys went");
     f.context.copies = copies;
-    f.context.holdOpen = async () => held.push(f.asides.length);
+    f.context.holdOpen = async () => held.push(f.asides.filter((s) => !s.gone).length);
     f.context.entry = old;
     f.run(`const deleting = [];\n${functionSource("deleteBrowserScript")}`);
     assert.equal(await f.run("deleteBrowserScript(entry)"), false);
