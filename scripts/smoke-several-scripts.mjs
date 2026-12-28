@@ -1362,7 +1362,16 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
       };
       return true;
     })()`);
-    if (fault) await ui.eval(`(() => {
+    if (fault === "interrupted") await ui.eval(`(() => {
+      const prototype = FileSystemWritableFileStream.prototype, close = prototype.close;
+      prototype.close = async function () {
+        await close.call(this);
+        window.copyClosed = true;
+        await new Promise(() => {});
+      };
+      return true;
+    })()`);
+    else if (fault) await ui.eval(`(() => {
       const prototype = FileSystemWritableFileStream.prototype, write = prototype.write;
       prototype.write = async function (bytes) {
         if (!(bytes instanceof Uint8Array)) return write.call(this, bytes);
@@ -1378,6 +1387,22 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
     await ui.eval(`${action}.click(); true`);
     const pattern = /^recovery-restored-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\.md$/;
     let intercepted;
+    if (fault === "interrupted") {
+      if (!await page.until("!!window.copyClosed", "bytes published before readback")) return;
+      const partial = await page.eval("window.destinations[0]");
+      await page.closeTab();
+      check(pattern.test(partial) && await readScript(other, partial) === "first", "interrupted copy survived closing its tab");
+      await other.eval('document.querySelector("#emptyDeleted").click(); true');
+      if (!await other.until('!!document.querySelector("#deletedList button")', "recovery after interruption")) return;
+      await other.eval('document.querySelector("#deletedList button").click(); true');
+      if (!await other.until('document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"', "retry in other tab")) return;
+      const [copy] = JSON.parse(await idbGet(other, "recent"));
+      check(pattern.test(copy.name) && copy.name !== partial, "retry after interruption picked another path");
+      check(await readScript(other, copy.name) === "first" && await readScript(other, partial) === "first", "both copies survived");
+      check(await draftOf(other, copy.name) === draft, "draft recovered after interruption");
+      check(await idbGet(other, "brollList:" + copy.name) === JSON.stringify("shots"), "B-roll recovered after interruption");
+      return;
+    }
     if (fault) {
       if (!await ui.until(`${action}?.textContent.includes("Try again")`, "failed copy still offers recovery")) return;
       const original = await ui.eval(`(async () => {
@@ -1415,11 +1440,15 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
     }
     if (!await ui.until(late ? 'document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"'
       : 'document.querySelector("#scriptList [role=status]")?.textContent.startsWith("Restored ")', "the restore finished")) return;
-    const restored = await ui.eval(late ? 'document.querySelector("#deletedList .scripts__name").textContent'
+    const shown = await ui.eval(late ? 'document.querySelector("#deletedList .scripts__name").textContent'
       : 'document.querySelector("#scriptList [role=status]").textContent.slice("Restored ".length)');
     const paths = await ui.eval("window.destinations");
+    const restored = paths.at(-1);
+    check(shown === name, "the recovery status keeps the original title", shown);
     check(paths.length === (compete || fault ? 2 : 1) && new Set(paths).size === paths.length &&
-      paths.every(path => pattern.test(path)) && paths.at(-1) === restored, "each attempt is fresh and the UI names the actual copy");
+      paths.every(path => pattern.test(path)), "each attempt uses a fresh private name");
+    const recent = JSON.parse(await idbGet(other, "recent"));
+    check(recent[0]?.browser && recent[0].name === restored, "history identifies the verified copy");
     check(await readScript(rival, name) === (compete ? (late ? "" : "old name reused") : null),
       "the original path stays untouched, even when empty");
     check(await idbGet(rival, "brollList:" + name) === "null" && await draftOf(rival, name) === null,
@@ -1432,6 +1461,136 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
     check(await readScript(other, restored) === (late ? "other" : "first"), "restored all words");
     check(await idbGet(other, "brollList:" + restored) === JSON.stringify("shots"), "restored B-roll");
     check(await draftOf(other, restored) === draft, "restored the draft");
+  } finally { await page.close(); }
+}
+
+// Compare with a known user filename, never derive the expected title from the restore result.
+// Reopen in another tab for Restore. Use the script menu for Undo.
+async function runRecoveryTitle(reopen) {
+  const page = await openTab(1280, 800);
+  const title = "Morning walk.md", action = reopen ? "Restore" : "Undo";
+  const visible = (what, actual, expected) => {
+    console.log(action, what, JSON.stringify(actual));
+    check(actual === expected, action + " " + what, JSON.stringify(actual));
+  };
+  const enter = async (tab, selector) => {
+    await tab.eval(`document.querySelector(${JSON.stringify(selector)}).focus(); true`);
+    await tab.key("Enter", "Enter", 13, "\r");
+  };
+  const capture = async (tab, label) => {
+    await tab.eval('Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished)).then(() => true)');
+    await tab.shot(action + label);
+  };
+  async function visit(tab) {
+    await tab.send("Page.navigate", { url: BASE + "/" });
+    await tab.until('document.readyState === "complete" && !!document.querySelector("#emptyNew")', "ready");
+  }
+  try {
+    await visit(page);
+    await page.click("#emptyNew");
+    await page.until('!document.querySelector("#layout").hidden', "a different open script");
+    const words = (reopen ? "# Morning walk\n\n" : "") + "Walk to the river.\n";
+    await page.eval(`(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts", { create: true });
+      const handle = await dir.getFileHandle("Morning walk.md", { create: true });
+      const writer = await handle.createWritable();
+      await writer.write(${JSON.stringify(words)});
+      await writer.close();
+    })()`);
+    await idbPut(page, "broll:" + title, { name: "Morning walk-broll.md", draft: true });
+    await idbPut(page, "brollList:" + title, listFor([["B1", "Riverbank", "Walk to the river."]]));
+    await menuOpen(page);
+    const remove = '#scriptList [aria-label="Delete Morning walk.md"]';
+    await enter(page, remove);
+    await page.until('!!document.querySelector("#scriptList [data-confirm]")', "keyboard Delete confirmation");
+    await page.key("Enter", "Enter", 13, "\r");
+    if (!await page.until('!!document.querySelector("#scriptList .scripts__recover")', "Undo after confirmation")) {
+      console.log(await page.eval('document.querySelector("#scriptList").innerText'), await page.errors());
+      return;
+    }
+    const ui = reopen ? await openTab(1280, 800, "", page.context) : page;
+    if (reopen) {
+      await page.closeTab();
+      await visit(ui);
+      await enter(ui, "#emptyDeleted");
+      await ui.until('!!document.querySelector("#deletedList button")', "Restore row");
+    }
+    const button = reopen ? "#deletedList button" : "#scriptList .scripts__recover";
+    const focus = await ui.eval('document.activeElement.getAttribute("aria-label")');
+    check(focus?.startsWith(action + " " + title), action + " has focus and names the script", focus);
+    const { nodes } = await ui.send("Accessibility.getFullAXTree");
+    check(nodes.some(n => n.role?.value === "button" && n.name?.value?.startsWith(action + " " + title) &&
+      n.properties?.some(p => p.name === "focused" && p.value.value)), action + " keyboard focus in the accessibility tree");
+    await capture(ui, "-before");
+    check(await ui.eval(`(() => {
+      const el = document.activeElement, style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect(), list = el.closest(".scripts").getBoundingClientRect();
+      const edge = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      return el.matches(":focus-visible") && parseFloat(style.outlineWidth) > 0 &&
+        rect.left - edge >= list.left && rect.right + edge <= list.right &&
+        rect.top - edge >= list.top && rect.bottom + edge <= list.bottom;
+    })()`), action + " focus outline fits inside the list");
+    await enter(ui, button);
+    if (!await ui.until(reopen ? 'document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"'
+      : '!!document.querySelector("#scriptList [role=status]")', action + " completed")) return;
+    await capture(ui, "-after");
+    const stored = await ui.eval(`(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts");
+      for await (const h of dir.values()) if ((await (await h.getFile()).text()) === ${JSON.stringify(words)}) return h.name;
+    })()`);
+    check(/^Morning walk-restored-[0-9a-f]{32}\.md$/.test(stored), action + " has a private name");
+    if (reopen) {
+      visible("status", await ui.eval('document.querySelector("#deletedList button").getAttribute("aria-label")'), "Restored " + title);
+      await ui.key("Escape", "Escape", 27);
+      visible("reopen", await ui.eval('document.querySelector("#reopenLabel").textContent'), "Reopen " + title);
+      await enter(ui, "#emptyReopen");
+    } else {
+      visible("status", await ui.eval('document.querySelector("#scriptList [role=status]").textContent'), "Restored " + title);
+      visible("recent", await ui.eval('document.querySelector("#scriptList .scripts__open:not([aria-current]) .scripts__name").textContent'), title);
+      visible("accessible Delete", await ui.eval('document.querySelector("#scriptList .scripts__remove").getAttribute("aria-label")'), "Delete " + title);
+      await enter(ui, "#scriptList .scripts__open:not([aria-current])");
+    }
+    if (!await ui.until('document.querySelector("#script").textContent.includes("Walk to the river.")', "opened verified copy")) return;
+    visible("open script", await ui.eval('document.querySelector("#fileName").textContent'), title);
+    visible("tab", await ui.eval('document.title.split(" · ")[0]'), reopen ? "Morning walk" : title);
+    await menuOpen(ui);
+    visible("current row", await ui.eval('document.querySelector("#scriptList [aria-current] .scripts__name").textContent'), title);
+    await capture(ui, "-open");
+    await ui.key("Escape", "Escape", 27);
+    await ui.eval(`(() => {
+      window.suggested = []; window.downloads = [];
+      window.showSaveFilePicker = async o => { suggested.push(o.suggestedName); throw new DOMException("cancel", "AbortError"); };
+      const create = URL.createObjectURL;
+      URL.createObjectURL = blob => {
+        if (blob.type === "application/zip") window.zipText = blob.text();
+        return create.call(URL, blob);
+      };
+      document.addEventListener("click", e => {
+        if (!e.target.matches("a[download]")) return;
+        e.preventDefault();
+        downloads.push(e.target.download);
+      }, true);
+      return true;
+    })()`);
+    await ui.until('!document.querySelector("[data-export=broll]").disabled', "B-roll restored");
+    for (const kind of ["markdown", "camera", "prompter", "broll", "storyboard", "all"]) {
+      await enter(ui, "#exportBtn");
+      await ui.until('document.querySelector("#exportMenu").matches(":popover-open")', "Export open");
+      if (kind === "markdown") await capture(ui, "-export");
+      await enter(ui, "[data-export=" + kind + "]");
+    }
+    await ui.until("downloads.length === 5", "all download names");
+    visible("Markdown suggestion", await ui.eval("suggested[0]"), title);
+    visible("download names", await ui.eval('downloads.join("|")'), ["-camera.txt", "-prompter.md", "-broll.md", "-storyboard.html", ".zip"].map(end => "Morning walk" + end).join("|"));
+    check(await ui.eval('zipText.then(text => !text.includes("-restored-") && ["Morning walk.md", "Morning walk-camera.txt", "Morning walk-prompter.md", "Morning walk-broll.md", "Morning walk-storyboard.html"].every(n => text.includes(n)))'), action + " ZIP entry names");
+    await enter(ui, "#viewSwitch [data-view=board]");
+    await ui.until('!!document.querySelector("#board .board__name")', "B-roll in storyboard");
+    visible("B-roll list", await ui.eval('document.querySelector("#board .board__name")?.textContent'), "Morning walk-broll.md");
+    await capture(ui, "-board");
+    await enter(ui, "#board [data-act=save-list]");
+    await ui.until("suggested.length === 2", "B-roll file picker");
+    visible("B-roll suggestion", await ui.eval("suggested[1]"), "Morning walk-broll.md");
+    check(!(await ui.errors()).length, action + " no browser errors", JSON.stringify(await ui.errors()));
   } finally { await page.close(); }
 }
 
@@ -1463,6 +1622,9 @@ try {
     await runDeleteRecovery(true, { compete: true });
     await runDeleteRecovery(false, { fault: "readback" });
     await runDeleteRecovery(true, { fault: "quota" });
+    await runDeleteRecovery(false, { fault: "interrupted" });
+    await runRecoveryTitle(false);
+    await runRecoveryTitle(true);
   }
   if (!only || only === "reloadheld") await runReloadHeld();
   if (!only || only === "migratefull") await runMigrateFull();

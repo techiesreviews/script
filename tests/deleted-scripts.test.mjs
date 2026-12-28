@@ -157,6 +157,7 @@ test("long Unicode titles keep their extension and fit without splitting charact
   assert.ok(Buffer.byteLength(restored) <= 255);
   assert.ok(restored.slice(0, -".markdown".length).length <= 100);
   assert.equal(Buffer.from(restored).toString(), restored);
+  assert.equal(JSON.parse(m.raw.get("restoredTitle:" + restored)), "Film 🎥".repeat(35) + ".markdown");
 });
 
 test("a replacement and its own metadata survive deletion cleanup and restore", async () => {

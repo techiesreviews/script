@@ -57,7 +57,7 @@ async function menu({ arm = true } = {}) {
     holdOpen: async () => {}, renderKept() {}, saveKept: () => dropped.push("wrote to another file"),
     forget: async () => dropped.push("history"), dropKeys: () => dropped.push("draft and B-roll"),
   });
-  vm.runInContext(functionSource("deleteBrowserScript") + "\n" + functionSource("renderScriptList"), ctx);
+  vm.runInContext(functionSource("displayName") + "\n" + functionSource("deleteBrowserScript") + "\n" + functionSource("renderScriptList"), ctx);
   await ctx.renderScriptList();
   const button = list.children[0].children[1];
   if (arm) {

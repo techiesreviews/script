@@ -48,7 +48,7 @@ _Avoid_: local draft, cache
 
 **Deleted scripts**
 
-Browser scripts you can recover for at least 30 days in the same browser profile on the same site, as long as the browser keeps the site's data. Undo and Restore make a copy with a new name. Once the editor verifies the copy and saves its details, the original disappears from this list and stays in private storage until cleanup.
+Browser scripts you can recover for at least 30 days in the same browser profile on the same site, as long as the browser keeps the site's data. Undo and Restore make a copy with the original title and a separate private filename. Once the editor verifies the copy and saves its details, the original disappears from this list and stays in private storage until cleanup.
 
 **New-script link**:
 A link to the editor with a script's words after `#new=`; opening it makes a new browser script with those words and changes no other script.
