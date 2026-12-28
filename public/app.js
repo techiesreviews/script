@@ -1,6 +1,6 @@
 // script.techies.tools · the editor UI. Plain ES module, no build step.
 import * as Doc from "./doc.js";
-import { alone, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY, underFreeName } from "./saving.js";
+import { alone, withDiskLock, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY, underFreeName } from "./saving.js";
 import * as Changes from "./changes.js";
 import * as Links from "./links.js";
 import * as Cues from "./cues.js";
@@ -3549,10 +3549,10 @@ const scriptKeys = createScriptKeys({
   live: () => [state.handle, ...asides.map((s) => s.handle)],
   inUse: filesInUse,
 });
-// A write into a file on the computer, and into a B-roll list kept in the browser, runs alone among the tabs from its
-// look at what is there to the end of the write (saving.js alone). A file is held by its plain name, which every tab
-// knows also where its id can't be looked up: two files of one name only wait for each other. Studio files by their key.
-const fileHeld = (handle, fn) => alone(fileIdLocks, `script-editor:write-file:${isHelperHandle(handle) ? helperKeyOf(handle) : handle.name.toLowerCase()}`, fn);
+// Studio checks the version on the server. Disk files need an exclusive lock across tabs.
+const fileHeld = (handle, fn) => isHelperHandle(handle)
+  ? alone(fileIdLocks, `script-editor:write-file:${helperKeyOf(handle)}`, fn)
+  : withDiskLock(navigator.locks, handle, fn);
 const listHeld = (name, fn, wait) => alone(fileIdLocks, `script-editor:broll:${name}`, fn, wait);
 // The same under the locks of all `names`, always taken in one order, so two steps never wait for each other. When one
 // is not free in time, that is an error and nothing was changed.

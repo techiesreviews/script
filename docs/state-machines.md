@@ -66,7 +66,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 
 - Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
 - Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's plain name, which every tab knows also when a file's id can't be looked up (a Studio file's lock is on its video), taken after the browser's question about permission. Two files of one name wait for each other. Other programs know no such lock: the check for other words before each write guards against them.
-- No lock blocks saving for good: a save that waits 10 seconds for one lock (a script in the browser has two) or a B-roll change that does stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
+- No lock blocks saving for good: a save that waits 10 seconds for one lock (a script in the browser has two) or a B-roll change that does stops with "Not saved", keeps the words and tries again at the next save. Files on the computer require an exclusive Web Lock. Studio uses its version check even without Web Locks. Browser storage still orders work within the tab.
 - A file that is gone is never made again by itself.
 - Words typed after a save began are still dirty after it ends.
 - While conflict is true nothing overwrites the file without a choice.
@@ -92,6 +92,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
+| saving | the browser can’t lock the file on the computer | not saved | leave the file alone. Keep each tab’s edits in its own draft. | `public/saving.js` withDiskLock, writeLeft and save, `public/app.js` persistDraft |
 | saving | another tab keeps the script's lock for 10 seconds | not saved | none | `public/saving.js` alone; "neither a tab whose write hangs nor one waiting for permission blocks the other for good", "a tab suspended halfway a save or a delete…" |
 | saving | the file is not there | file gone | none | `public/saving.js` failed; "a script whose file is gone keeps its words…" |
 | file gone | Save a copy | saving | a browser script goes into the browser under another name, a file where the person picks | `public/saving.js` saveCopy; "a script whose file is gone keeps its words…" |
