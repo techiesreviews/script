@@ -860,14 +860,25 @@ test("saving: a draft that can't be written under its new key stays under the ol
   assert.deepEqual(s.store.get("draft:script.md"), { text: "unsaved", at: 5, asks: [] });
 });
 
+// These tests pause or refuse a move. The real holding folder is covered in deleted-scripts.test.mjs.
+const holdIn = dir => async (chosen, verify) => {
+  await verify();
+  await dir.removeEntry(chosen.name);
+  return { id: "held", name: chosen.name };
+};
+const copyHandle = (name, text, lastModified = 1) => ({
+  kind: "file", name, isSameEntry: async other => name === other.name,
+  getFile: async () => new File([text], name, { lastModified }),
+});
+
 test("saving: a browser copy left behind is deleted by a later listing; two listings at once never delete a script that took the freed name", async () => {
   const store = new Map(), files = new Map([["stuck.md", "old copy"]]);
   let refuse = true, gate = null;
   const dir = {
     async removeEntry(name) { if (refuse) throw Object.assign(new Error("in use"), { name: "NoModificationAllowedError" }); if (!files.has(name)) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); files.delete(name); },
-    async getFileHandle(name) { if (!files.has(name)) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return { name, getFile: async () => ({ lastModified: 1, text: async () => files.get(name) }) }; },
+    async getFileHandle(name) { if (!files.has(name)) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return copyHandle(name, files.get(name)); },
   };
-  const ports = { store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => { if (gate) await gate; return dir; } };
+  const ports = { hold: holdIn(dir), store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => { if (gate) await gate; return dir; } };
   const copies = createLeftCopies(ports);
   await copies.afterMove("stuck.md", "old copy");
   assert.deepEqual(copies.names(), ["stuck.md"], "a refused delete keeps the name");
@@ -896,12 +907,12 @@ test("saving: a browser copy left behind is deleted by a later listing; two list
 test("saving: a second cleanup waits until the first has freed the name, and leaves a script that took it alone", async () => {
   const store = new Map([["movedCopies", ["stuck.md"]], ["movedCopyPrints", { "stuck.md": await fingerprint("old copy") }]]), files = new Map([["stuck.md", "old copy"]]);
   let held = null;
-  const dir = { async getFileHandle(name) { if (!files.has(name)) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return { getFile: async () => ({ lastModified: 1, text: async () => files.get(name) }) }; }, async removeEntry(name) {
+  const dir = { async getFileHandle(name) { if (!files.has(name)) throw Object.assign(new Error("gone"), { name: "NotFoundError" }); return copyHandle(name, files.get(name)); }, async removeEntry(name) {
     if (!held) { let open; held = { done: new Promise((r) => { open = r; }), open }; await held.done; } // the first delete waits
     if (!files.has(name)) throw Object.assign(new Error("gone"), { name: "NotFoundError" });
     files.delete(name);
   } };
-  const copies = createLeftCopies({ store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir, locks: tabLocks() });
+  const copies = createLeftCopies({ hold: holdIn(dir), store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir, locks: tabLocks() });
   const a = copies.listed(["stuck.md"], new Set(["stuck.md"]));
   const b = copies.listed(["stuck.md"], new Set(["stuck.md"]));
   for (let i = 0; i < 20; i++) await settle();
@@ -976,13 +987,13 @@ test("saving: a folder walk that fails partway still shows the scripts found so 
 test("saving: a left-behind copy that was saved into after the move is kept and shows again on the listing that finds it", async () => {
   const store = new Map(), files = new Map([["moved.md", { text: "at the move", lastModified: 100 }], ["other.md", { text: "untouched", lastModified: 100 }]]);
   let refuse = true;
-  const handle = (name) => ({ kind: "file", name, async getFile() { if (!files.has(name)) throw notFound(); const f = files.get(name); return { lastModified: f.lastModified, text: async () => f.text }; } });
+  const handle = (name) => copyHandle(name, files.get(name).text, files.get(name).lastModified);
   const dir = {
     async *values() { for (const name of [...files.keys()]) yield handle(name); },
     async removeEntry(name) { if (refuse) throw Object.assign(new Error("in use"), { name: "NoModificationAllowedError" }); if (!files.has(name)) throw notFound(); files.delete(name); },
     async getFileHandle(name) { if (!files.has(name)) throw notFound(); return handle(name); },
   };
-  const copies = createLeftCopies({ store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir });
+  const copies = createLeftCopies({ hold: holdIn(dir), store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir });
   await copies.afterMove("moved.md", "at the move");
   await copies.afterMove("other.md", "untouched");
   assert.deepEqual(copies.names(), ["moved.md", "other.md"]);
@@ -1021,7 +1032,7 @@ async function tabs(files, kept = {}) {
     async removeEntry(name) { await hooks.remove?.(name); if (!files.has(name)) throw notFound(); files.delete(name); },
     async getFileHandle(name) { if (!files.has(name)) throw notFound(); return handle(name); },
   };
-  const tab = (write) => createLeftCopies({ store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir, locks, ...(write ? { write } : {}) });
+  const tab = (write) => createLeftCopies({ hold: holdIn(dir), store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir, locks, ...(write ? { write } : {}) });
   // A tab's save into a browser script, as writeHandle does it: a file that is gone can't be written.
   const write = (name, text, lastModified) => async () => { if (!files.has(name)) throw notFound(); files.set(name, { text, lastModified }); };
   return { store, hooks, tab, write, dir };
@@ -1534,7 +1545,7 @@ test("saving: app.js makes, renames and discards browser scripts only through th
   assert.match(app, /copies\.create\(name, text\)/);
   assert.match(app, /copies\.rename\(handle, name\)/);
   assert.match(app, /copies\.discard\(/);
-  assert.match(app, /copies\.afterMove\(was\.name, words\)/);
+  assert.match(app, /copies\.afterMove\(was\.name, words, was\)/);
 });
 
 test("saving: a save the Studio helper refuses asks the person which version to keep, and Save mine then writes", async () => {
