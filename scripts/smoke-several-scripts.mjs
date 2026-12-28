@@ -1527,18 +1527,20 @@ async function runRecoveryTitle(reopen, width) {
     check(nodes.some(n => n.role?.value === "button" && n.name?.value?.startsWith(action + " " + title) &&
       n.properties?.some(p => p.name === "focused" && p.value.value)), action + " keyboard focus in the accessibility tree");
     await capture(ui, "-before");
-    check(await ui.eval(`(() => {
+    const checkOutline = async label => check(await ui.eval(`(() => {
       const el = document.activeElement, style = getComputedStyle(el);
       const rect = el.getBoundingClientRect(), list = el.closest(".scripts").getBoundingClientRect();
       const edge = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
       return el.matches(":focus-visible") && parseFloat(style.outlineWidth) > 0 &&
         rect.left - edge >= list.left && rect.right + edge <= list.right &&
         rect.top - edge >= list.top && rect.bottom + edge <= list.bottom;
-    })()`), action + " focus outline fits inside the list");
+    })()`), label + " focus outline fits inside the list");
+    await checkOutline(action);
     await enter(ui, button);
     if (!await ui.until(reopen ? 'document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"'
       : '!!document.querySelector("#scriptNotice:not(:empty)")', action + " completed")) return;
     await capture(ui, "-after");
+    if (!reopen) await checkOutline("Restored script");
     const stored = await ui.eval(`(async () => {
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts");
       for await (const h of dir.values()) if ((await (await h.getFile()).text()) === ${JSON.stringify(words)}) return h.name;
