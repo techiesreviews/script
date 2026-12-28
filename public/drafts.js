@@ -34,7 +34,8 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   const holds = (id, raw) => JSON.stringify(store.get(id)) === raw;
   const closed = async (id) => {
     const t = owner(id);
-    return !t || t === tab || gone(t).catch(() => false);
+    // Recovered copies have a deletion id instead of a live tab. They never hold locks.
+    return !t || t === tab || /^restore[0-9a-f]{32}$/.test(t) || gone(t).catch(() => false);
   };
   // What happened last to a script's words here, counted: a save asked for before that may not bring older words back.
   let steps = 0;
