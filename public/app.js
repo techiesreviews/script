@@ -4000,7 +4000,9 @@ if (browserSaving && !roomLink) {
   setTimeout(() => checkDeletedScripts().then(refreshDeleted), 5000);
   $("#deletedMenu").addEventListener("toggle", async event => {
     if (event.newState !== "open") {
-      if ($("#menuDeleted").hidden && document.activeElement === document.body) focusAfterRestore();
+      // Chrome can still have focus on the heading while the popover closes.
+      if ($("#menuDeleted").hidden && (document.activeElement === document.body ||
+        event.currentTarget.contains(document.activeElement))) focusAfterRestore();
       return;
     }
     const ul = $("#deletedList"), message = h("li", "scripts__empty", { role: "status" });
