@@ -1332,7 +1332,9 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
     await page.until(`${undo}?.textContent.includes("Undo")`, "Undo on the row");
     if (late) {
       await page.closeTab();
-      await other.eval('document.querySelector("#emptyDeleted").click(); true');
+      await other.send("Page.bringToFront");
+      if (!await other.until('!document.querySelector("#emptyDeleted").hidden', "Deleted scripts visible in the other tab")) return;
+      await other.click("#emptyDeleted");
       await other.until('!!document.querySelector("#deletedList button")', "Restore in the other tab");
     }
     const ui = late ? other : page;
@@ -1392,7 +1394,9 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
       const partial = await page.eval("window.destinations[0]");
       await page.closeTab();
       check(pattern.test(partial) && await readScript(other, partial) === "first", "interrupted copy survived closing its tab");
-      await other.eval('document.querySelector("#emptyDeleted").click(); true');
+      await other.send("Page.bringToFront");
+      if (!await other.until('!document.querySelector("#emptyDeleted").hidden', "Deleted scripts visible in the other tab")) return;
+      await other.click("#emptyDeleted");
       if (!await other.until('!!document.querySelector("#deletedList button")', "recovery after interruption")) return;
       await other.eval('document.querySelector("#deletedList button").click(); true');
       if (!await other.until('document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"', "retry in other tab")) return;
@@ -1439,9 +1443,9 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
       await ui.eval("window.publishCopy(); true");
     }
     if (!await ui.until(late ? 'document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"'
-      : 'document.querySelector("#scriptList [role=status]")?.textContent.startsWith("Restored ")', "the restore finished")) return;
+      : 'document.querySelector("#scriptNotice:not(:empty)")?.textContent.startsWith("Restored ")', "the restore finished")) return;
     const shown = await ui.eval(late ? 'document.querySelector("#deletedList .scripts__name").textContent'
-      : 'document.querySelector("#scriptList [role=status]").textContent.slice("Restored ".length)');
+      : 'document.querySelector("#scriptNotice:not(:empty)").textContent.slice("Restored ".length)');
     const paths = await ui.eval("window.destinations");
     const restored = paths.at(-1);
     check(shown === name, "the recovery status keeps the original title", shown);
@@ -1512,6 +1516,7 @@ async function runRecoveryTitle(reopen, width) {
     if (reopen) {
       await page.closeTab();
       await visit(ui);
+      if (!await ui.until('!document.querySelector("#emptyDeleted").hidden', "Deleted scripts on the opening screen")) return;
       await enter(ui, "#emptyDeleted");
       await ui.until('!!document.querySelector("#deletedList button")', "Restore row");
     }
@@ -1532,7 +1537,7 @@ async function runRecoveryTitle(reopen, width) {
     })()`), action + " focus outline fits inside the list");
     await enter(ui, button);
     if (!await ui.until(reopen ? 'document.querySelector("#deletedList .scripts__action")?.textContent === "Restored"'
-      : '!!document.querySelector("#scriptList [role=status]")', action + " completed")) return;
+      : '!!document.querySelector("#scriptNotice:not(:empty)")', action + " completed")) return;
     await capture(ui, "-after");
     const stored = await ui.eval(`(async () => {
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts");
@@ -1545,7 +1550,7 @@ async function runRecoveryTitle(reopen, width) {
       visible("reopen", await ui.eval('document.querySelector("#reopenLabel").textContent'), "Reopen " + title);
       await enter(ui, "#emptyReopen");
     } else {
-      visible("status", await ui.eval('document.querySelector("#scriptList [role=status]").textContent'), "Restored " + title);
+      visible("status", await ui.eval('document.querySelector("#scriptNotice:not(:empty)").textContent'), "Restored " + title);
       visible("recent", await ui.eval('document.querySelector("#scriptList .scripts__open:not([aria-current]) .scripts__name").textContent'), title);
       visible("accessible Delete", await ui.eval('document.querySelector("#scriptList .scripts__remove").getAttribute("aria-label")'), "Delete " + title);
       await enter(ui, "#scriptList .scripts__open:not([aria-current])");

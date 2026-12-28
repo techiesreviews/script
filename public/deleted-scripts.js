@@ -35,7 +35,8 @@ export async function trustedTime(request = fetch, localTime = Date.now()) {
       method: "HEAD", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
     });
     const date = Date.parse(reply.headers.get("Date"));
-    if (reply.ok && Number(reply.headers.get("Age")) === 0 && Math.abs(date - localTime) < 120000) return date;
+    const age = reply.headers.get("Age");
+    if (reply.ok && (age === null || age === "0") && Math.abs(date - localTime) < 120000) return date;
   } catch { /* try again next visit */ }
   return null;
 }
@@ -48,6 +49,7 @@ async function exists(folder, name) {
 // A Web Lock only coordinates editor tabs. Require a browser writer lock too. Older browsers
 // may silently ignore the mode option, so prove that a normal writer cannot open alongside it.
 async function exclusiveWriter(handle) {
+  if (!handle.createWritable) throw new DOMException("File writes unavailable", "NotSupportedError");
   let recognized = false;
   const writer = await handle.createWritable({
     get mode() { recognized = true; return "exclusive"; },
@@ -63,7 +65,7 @@ async function exclusiveWriter(handle) {
       }
       await probe.abort();
     }
-    throw new Error("Exclusive file writes unavailable");
+    throw new DOMException("Exclusive file writes unavailable", "NotSupportedError");
   } catch (error) {
     await writer.abort();
     throw error;
@@ -100,10 +102,12 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
   // Called inside the script's exclusive lock. A crash before move leaves the original in place.
   // After move the bytes at the instant of the move are recoverable, even for an outside writer.
   async function hold(chosen, verify) {
+    if (!locks?.request) throw new DOMException("Web Locks unavailable", "NotSupportedError");
     const { name, shared } = chosen, id = crypto.randomUUID();
     return forItem(id, () => forName(name, async () => {
       // Do not put a script out of reach on a browser that cannot safely restore it.
       const original = await (await dir()).getFileHandle(name);
+      if (!original.move) throw new DOMException("File moves unavailable", "NotSupportedError");
       await (await exclusiveWriter(original)).abort();
       const folder = await holding(true);
       if (await exists(folder, id) || await idb.read(record(id))) throw new Error("Recovery id in use");
@@ -148,23 +152,23 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     return await idb.read(record(id)) ?? { id, name: "Recovered-" + id + ".md", date: null, local: [] };
   }
 
-  async function heldIds() {
+  async function* heldIds() {
     const folder = await holding(false);
-    const ids = [];
     if (folder) for await (const file of folder.values()) {
-      if (file.kind === "file" && validId(file.name)) ids.push(file.name);
+      if (file.kind === "file" && validId(file.name)) yield file.name;
     }
-    return ids;
   }
 
-  async function list() {
+  async function list(firstOnly = false) {
     const items = [];
-    for (const id of await heldIds()) {
+    for await (const id of heldIds()) {
       const item = await details(id);
       if (item.id === id && !item.restoredAs) items.push({ id, name: item.name, date: item.date });
+      if (firstOnly && items.length) break;
     }
-    return items.sort((a, b) => b.date - a.date);
+    return items.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
   }
+  const hasDeleted = async () => (await list(true)).length > 0;
 
   async function reserved(name) {
     return localCopies(name).length > 0 || local.read("restoredTitle:" + name) !== null || await idb.read(link(name)) != null ||
@@ -264,7 +268,8 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
 
   // Delete only starts its own timer. A later visit can clean up expired items.
   async function expire(newId) {
-    const ids = newId ? [newId] : await heldIds();
+    const ids = newId ? [newId] : [];
+    if (!newId) for await (const id of heldIds()) ids.push(id);
     if (!ids.length) return;
     const time = await clock();
     if (!Number.isSafeInteger(time) || time <= 0) return;
@@ -282,5 +287,5 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       });
     }
   }
-  return { hold, list, restore, expire };
+  return { hold, list, hasDeleted, restore, expire };
 }

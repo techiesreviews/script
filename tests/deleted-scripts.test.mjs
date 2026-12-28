@@ -185,7 +185,9 @@ for (const reason of ["unsupported", "full", "failMove", "ignoresMode", "allowsT
   test(reason + " before move leaves the original intact", async () => {
     const m = setup();
     m.hooks[reason] = true;
-    await assert.rejects(m.remove());
+    if (["ignoresMode", "allowsTwo", "unsupported"].includes(reason)) {
+      await assert.rejects(m.remove(), { name: "NotSupportedError" });
+    } else await assert.rejects(m.remove());
     assert.equal(await m.live.get(name).text(), "first");
     assert.equal(m.raw.get("draft:" + name), "draft");
     assert.equal(m.db.get("brollList:" + name), "shots");
@@ -229,7 +231,8 @@ test("expiry uses only a held id and 30 trusted days, never a reused name or the
 });
 
 test("an offline, cached or skewed date never advances expiry", async () => {
-  const reply = (date, age) => async () => new Response(null, {headers:{date:new Date(date).toUTCString(),age}});
+  const reply = (date, age) => async () => new Response(null, {headers:{date:new Date(date).toUTCString(), ...(age === undefined ? {} : { age })}});
+  assert.equal(await trustedTime(reply(time), time), time);
   assert.equal(await trustedTime(reply(time, "0"), time), time);
   assert.equal(await trustedTime(reply(time, "1"), time), null);
   assert.equal(await trustedTime(reply(time, "0"), time + RETENTION), null);
@@ -324,6 +327,20 @@ test("reusing a name and deleting it again gives each file its own deadline", as
   assert.ok(!m.trash.has(first.id));
   assert.equal(await m.trash.get(second.id).text(), "two");
   assert.equal((await m.restart().list()).length, 1);
+});
+
+test("list undated files last and hide recovery once all copies are restored", async () => {
+  const m = setup();
+  assert.equal(await m.deleted.hasDeleted(), false);
+  const first = await m.remove();
+  m.db.delete("deletedScript:" + first.id);
+  m.live.set(name, file("two"));
+  const second = await m.remove();
+  assert.deepEqual((await m.deleted.list()).map(x => x.id), [second.id, first.id]);
+  await m.deleted.restore(first.id);
+  assert.equal(await m.deleted.hasDeleted(), true);
+  await m.deleted.restore(second.id);
+  assert.equal(await m.deleted.hasDeleted(), false);
 });
 
 test("a draft quota failure keeps the archive and retries without clearing any key", async () => {
