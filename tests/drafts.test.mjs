@@ -1003,6 +1003,110 @@ async function deletingTab(outcome) {
   };
   return { w, t, kept, hold, remove, reply };
 }
+// Run the actual close and hide handlers. A prevented close simulates choosing Stay.
+function tabEvents(t) {
+  const events = {};
+  const register = (name, fn) => { events[name] = fn; };
+  Object.assign(t.box, { addEventListener: register, document: { addEventListener: register, visibilityState: "hidden" } });
+  const start = APP.indexOf('addEventListener("beforeunload"');
+  vm.runInContext(APP.slice(start, APP.indexOf("\n// A tab looked at again", start)), t.box);
+  return {
+    ...events,
+    warns() {
+      const event = { preventDefault() { this.prevented = true; } };
+      events.beforeunload(event);
+      return event.prevented === true && event.returnValue === "";
+    },
+  };
+}
+
+test("closing with full storage warns before losing a background reply, then clears after a file save", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  const events = tabEvents(t);
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  await kept.writes;
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  assert.deepEqual(w.words(), []);
+  if (!events.warns()) {
+    events.pagehide();
+    t.crash();
+    const next = w.tab();
+    await next.open(next.script("a.md"));
+    assert.equal(next.text(), "# A\n\nFew words here.\n", "closed without warning and lost the reply");
+    return;
+  }
+  assert.equal(t.text(), "# B\n");
+  assert.equal(Doc.serialize(kept.doc), "# A\n\nFew words here.\n");
+  w.off = false;
+  t.box.saveKept(kept);
+  await kept.writes;
+  assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+  assert.equal(events.warns(), false, "the reply reached its file even though local storage is still full");
+});
+
+test("closing while a reply waits for a save warns immediately and retries the draft", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  const events = tabEvents(t), earlier = gate();
+  kept.writes = earlier.pass();
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  const warned = events.warns();
+  earlier.finish();
+  await kept.writes;
+  assert.equal(warned, true);
+  w.full = false;
+  assert.equal(events.warns(), false);
+  t.crash();
+  const next = w.tab();
+  await next.open(next.script("a.md"));
+  await next.click("Restore");
+  assert.equal(next.text(), "# A\n\nFew words here.\n");
+});
+
+for (const event of ["pagehide", "visibilitychange"]) {
+  test(event + " retries an unsaved note in a background script before the tab goes away", async () => {
+    const { w, t, kept, reply } = await deletingTab("busy");
+    const events = tabEvents(t);
+    w.full = true;
+    assert.ok(reply("note").result);
+    await kept.writes;
+    assert.equal(events.warns(), true);
+    w.full = false;
+    events[event]();
+    t.crash();
+    const next = w.tab();
+    await next.open(next.script("a.md"));
+    assert.equal(next.state.asks[0].answer.text, "Few words");
+  });
+}
+
+test("closing with an already saved reply stays quiet when storage fills later", async () => {
+  for (const kind of ["note", "replace"]) {
+    const { w, t, kept, reply } = await deletingTab("busy");
+    w.off = true;
+    assert.ok(reply(kind).result);
+    await kept.writes;
+    w.now++;
+    w.full = true;
+    assert.equal(tabEvents(t).warns(), false, kind);
+  }
+});
+
+test("closing still warns for an unsaved note after reopening the script and clears on retry", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  const events = tabEvents(t);
+  w.full = true;
+  assert.ok(reply("note").result);
+  await kept.writes;
+  await t.open(kept.handle);
+  assert.equal(t.state.name, "a.md");
+  assert.equal(events.warns(), true);
+  w.full = false;
+  assert.equal(events.warns(), false);
+  assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+});
+
 test("Delete refuses to lose a queued note when the draft store is full and the file is unchanged", async () => {
   const { w, kept, t, hold, remove, reply } = await deletingTab("deleted");
   const earlier = gate();
