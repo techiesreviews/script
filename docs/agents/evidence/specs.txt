@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 674151 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 674823 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -202,7 +202,8 @@
 ✔ a replacement before the first click gets a fresh row and never inherits confirmation
 ✔ the search field takes focus if the script disappears before confirmation
 ✔ a missing row on touch moves focus to the notice without opening the keyboard
-✔ a failed lock check leaves Delete unarmed and names the script to check again
+✔ a failed browser lock query refuses Delete as in use elsewhere
+✔ an unexpected helper rejection leaves Delete unarmed and names the script to check again
 ✔ a browser without exclusive writes explains why Delete is unavailable
 ✔ straight in: replace puts the new text in place, as one change, and marks exactly it
 ✔ straight in: add goes after the quote with its spaces, and Undo takes exactly that out again
@@ -313,6 +314,8 @@
 ✔ followRoomEdit: a host's ask goes through a guest's edit: closed when the edit fell inside, kept when it only spans its words
 ✔ alignChars: where each character of the old text is in the new, by the longest run kept in order
 ✔ a lone stretch with spaces around it on its line also loses its marks with its last words (no rule line)
+✔ discard retires a recovered draft without querying another tab's locks
+✔ save retires a recovered draft without querying another tab's locks
 ✔ identical replacement remains recoverable with its metadata
 ✔ outside writer after final check remains recoverable with its metadata
 ✔ a late zero-byte file at the old name stays untouched
@@ -338,6 +341,7 @@
 ✔ starting one item's clock cannot expire other files on the Delete click
 ✔ a competing file created at the last open wins the name, even without editor locks
 ✔ a writer that ignores Web Locks cannot enter between the empty check and write
+✔ a failed probe cancellation still reports an unsupported browser
 ✔ write failure stays primary when abort also fails
 ✔ readback failure stays primary when abort also fails
 ✔ ignoresMode at restore keeps the full original available after restart
@@ -638,7 +642,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 674151 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 674823 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -669,7 +673,11 @@
 ✔ optional history failure never blocks cleanup of the browser copy after Save as
 ✔ the browser label survives a reload, without changing a real disk filename
 ✔ deleted scripts can be reached with and without a script open
+✔ answer_ask names the recovered script when opening
+✔ answer_ask names the recovered script when set aside
+✔ Restore shows work in progress, then offers a retry on failure
 ✔ Restore passes the private path once but shows the original title
+✔ Undo shows work in progress, then offers a retry on failure
 ✔ Undo passes the private path once but shows the original title
 ✔ a failed restore can be retried on the same row
 ✔ shared facts: the pairing's keys, its idle life and the no-asks answer come from public/agent-link.js
@@ -1045,9 +1053,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1043
+ℹ tests 1051
 ℹ suites 0
-ℹ pass 1043
+ℹ pass 1051
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
