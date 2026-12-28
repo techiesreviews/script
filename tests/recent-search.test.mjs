@@ -20,13 +20,17 @@ function menu() {
       for (const child of items) child.parentElement = this;
       this.children.push(...items);
     },
+    insertBefore(child, next) {
+      child.parentElement = this;
+      this.children.splice(this.children.indexOf(next), 0, child);
+    },
     replaceChildren(...items) {
       if (document.activeElement?.parentElement?.parentElement === this) document.activeElement = null;
       this.children = [];
       this.append(...items);
     },
     addEventListener(type, fn) { this[type] = fn; },
-    focus() { document.activeElement = this; }, setAttribute() {}, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
+    focus() { document.activeElement = this; }, setAttribute(key, value) { this[key] = value; }, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
     querySelector(selector) { return this.children.find((el) => selector === "." + el.className); },
   });
   const list = element(), search = element(), popover = element(), opened = [];
@@ -384,6 +388,47 @@ test("focus follows the renamed file even when another file takes its old name",
   assert.ok(m.document.activeElement === m.list.children[1].children[0]);
 });
 
+test("a confirmed browser rename restores focus when Chrome invalidates the old handle", async () => {
+  const m = await browserMenu();
+  m.list.children[0].children[0].focus();
+  m.context.sameFile = async () => false;
+  m.context.recentScripts = async () => [
+    { browser: true, name: "Beta", handle: { name: "Beta", id: 2 } },
+    { browser: true, name: "Changed", handle: { name: "Changed", id: 3 } },
+  ];
+  m.broadcast({ data: { type: "renamed", from: "Beta", to: "Changed" } });
+  await settle();
+  assert.ok(m.document.activeElement === m.list.children[1].children[0]);
+  assert.deepEqual(m.opened, []);
+});
+
+test("a rename moves only focus, never Delete or the current script", async () => {
+  const m = await browserMenu();
+  m.button().focus();
+  await m.button().click();
+  m.context.sameFile = async () => false;
+  m.context.recentScripts = async () => [{ browser: true, name: "Changed", handle: { name: "Changed" } }];
+  m.broadcast({ data: { type: "renamed", from: "Beta", to: "Changed" } });
+  await settle();
+  assert.ok(m.document.activeElement === m.list.children[0].children[0]);
+  assert.ok(!("confirm" in m.button().dataset));
+  assert.deepEqual(m.opened, []);
+});
+
+test("focus stays in the list when a replacement is unconfirmed or filtered out", async () => {
+  for (const hidden of [false, true]) {
+    const m = await browserMenu();
+    if (hidden) m.type("beta");
+    m.list.children[0].children[0].focus();
+    m.context.sameFile = async () => false;
+    m.context.recentScripts = async () => [{ browser: true, name: "Changed", handle: { name: "Changed" } }];
+    m.broadcast({ data: hidden ? { type: "renamed", from: "Beta", to: "Changed" } : null });
+    await settle();
+    assert.ok(m.document.activeElement === m.list);
+    assert.deepEqual(m.opened, []);
+  }
+});
+
 test("typing after a title change cancels Delete before the list reloads", async () => {
   const m = await browserMenu();
   await m.button().click();
@@ -450,4 +495,40 @@ test("a late refusal leaves focus in the search field when the user moved there"
   await deleting;
   assert.ok(m.document.activeElement === m.search);
   assert.ok("refused" in m.button().dataset);
+});
+
+test("a filtered refresh builds only matches and clearing restores the ordered list without a read", async () => {
+  const m = menu();
+  const files = ["Zero", "A1", "Two", "A3", "Four"].map(name => ({ name, handle: { name } }));
+  let reads = 0;
+  m.context.recentScripts = async () => { reads++; return files; };
+  Object.assign(m.context.state, { doc: {}, name: "Two", handle: files[2].handle });
+  m.open();
+  await settle();
+  m.type("a");
+  m.list.children[3].children[0].focus();
+  await m.context.renderScriptList();
+  assert.deepEqual(m.names(), ["A1", "A3"]);
+  assert.equal(m.list.children.length, 3, "two rows and the empty-state element");
+  const focused = m.document.activeElement;
+  assert.equal(focused.children[0].textContent, "A3");
+  m.type("o");
+  assert.deepEqual(m.names(), ["Zero", "Two", "Four"]);
+  assert.equal(m.list.children[2].children[0]["aria-current"], "true");
+  m.type("");
+  assert.deepEqual(m.names(), files.map(file => file.name));
+  assert.ok(m.list.children[3].children[0] === focused);
+  assert.equal(reads, 2);
+});
+
+test("clearing a search after a refresh with no matches restores updated file names", async () => {
+  const m = await browserMenu();
+  m.type("missing");
+  m.context.recentScripts = async () => [{ browser: true, name: "New", handle: { name: "New" } }];
+  await m.context.renderScriptList();
+  assert.equal(m.list.children.length, 1, "no hidden rows built");
+  m.type("");
+  assert.deepEqual(m.names(), ["New"]);
+  await m.button().click();
+  assert.ok("confirm" in m.button().dataset);
 });

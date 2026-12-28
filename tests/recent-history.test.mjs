@@ -240,13 +240,13 @@ test("a title rename refreshes menus once after history succeeds or fails", asyn
       saving: { drafts: { ready: async () => () => {}, move() {} } },
       moveKeys: async (from, to, move) => move(), holdOpen() {}, renderTop() {},
       idbSet: async () => { events.push("write"); return ok; },
-      recentChanged: () => events.push("refresh"),
+      recentChanged: (notice) => events.push({ ...notice }),
       files: { rename: async () => { events.push("rename"); return true; } },
     });
     f.run(functionSource("watchBrowserScripts") + "\n" + functionSource("followTitle"));
     const change = f.run("const copies = watchBrowserScripts(files); followTitle(state.handle)");
     if (ok) await change;
     else await assert.rejects(change, /Recent history could not be kept/);
-    assert.deepEqual(events, ["rename", "write", "refresh"]);
+    assert.deepEqual(events, ["rename", "write", { type: "renamed", from: "old.md", to: "new.md" }]);
   }
 });

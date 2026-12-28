@@ -3454,13 +3454,13 @@ async function without(list, handle) {
   return out;
 }
 let recentQueue = Promise.resolve();
-function updateRecent(change) {
+function updateRecent(change, notice) {
   const operation = recentQueue.then(async () => {
     const old = await recentScripts({ strict: true });
     const list = await change(old);
     if (!(await idbSet("recent", list.map((r) => (r.browser ? { name: r.name, at: r.at, browser: true } : r))))) throw new Error("Recent history could not be kept");
     lastHandle = list[0]?.handle ?? null;
-    recentChanged();
+    recentChanged(notice);
     // A kept file that fell off the list just now has no row to lead to it: it leaves memory, and its dot with it
     // (TOOLS-358). One that was never on a list read here (storage off) stays.
     for (const k of asides.filter((x) => !x.browser && !isOpening(x))) {
@@ -3654,11 +3654,12 @@ async function followTitle(handle) {
     }, { clear: true, free: true, wait: LATER_MS });
   } finally { if (!renamed) undo(); }
   if (!renamed) return;
-  // Notify menus only after history catches up with the new file name.
+  // Chrome invalidates the old handle in other tabs. Tell their menus where focus can follow.
+  const notice = { type: "renamed", from, to: name };
   try {
-    await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)));
+    await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)), notice);
   } catch (error) {
-    recentChanged(); // The file moved even though its history could not be saved.
+    recentChanged(notice); // The file moved even though its history could not be saved.
     throw error;
   }
 }
@@ -3729,13 +3730,13 @@ function rowEnd(li, r) {
 // Only signal that the list changed. Each open menu reads its own fresh handles.
 let recentChannel;
 try { recentChannel = new BroadcastChannel("script-editor:recent"); } catch { /* storage off */ }
-function reloadOpenMenu() {
-  if ($("#scriptMenu").matches(":popover-open")) renderScriptList();
+function reloadOpenMenu(notice) {
+  if ($("#scriptMenu").matches(":popover-open")) renderScriptList(notice);
 }
-recentChannel?.addEventListener("message", reloadOpenMenu);
-function recentChanged() {
-  recentChannel?.postMessage(null);
-  reloadOpenMenu();
+recentChannel?.addEventListener("message", (event) => reloadOpenMenu(event?.data));
+function recentChanged(notice = null) {
+  recentChannel?.postMessage(notice);
+  reloadOpenMenu(notice);
 }
 
 const rowData = new WeakMap(); // each drawn row's script
@@ -3829,15 +3830,19 @@ function deleteButton(r) {
 // mouse press that has started on it, stay put (release review on PR #78).
 async function refreshRows() {
   if (listChanged()) return renderScriptList(); // another script is open now (the agent opened it): drawn again
-  for (const li of $$("#scriptList .scripts__row")) {
-    const r = rowData.get(li);
-    if (!r || r.current || !r.handle) continue;
-    const kept = await keptFor(r.handle), ai = kept ? Aside.status(kept) : "";
-    if (ai === r.ai || !li.isConnected) continue;
+  const rows = listRows;
+  for (const r of rows) {
+    if (r.current || !r.handle) continue;
+    const kept = await keptFor(r.handle);
+    if (rows !== listRows) return;
+    r.kept = kept;
+    const ai = kept ? Aside.status(kept) : "";
+    if (!r.li || ai === r.ai) continue;
     r.ai = ai;
-    li.querySelector(".scripts__end")?.replaceWith(rowEnd(li, r));
+    r.li.querySelector(".scripts__end")?.replaceWith(rowEnd(r.li, r));
   }
 }
+let listRows = []; // File details in display order. Only matches need buttons.
 let listToken = 0, drawnList = 0, listFor = null, listName = "";
 // Keep the pressed row in place until the click that follows pointerup.
 let listPress = null, pendingEnter = null;
@@ -3859,30 +3864,38 @@ addEventListener("blur", releaseListPress);
 function listChanged() {
   return listFor !== state.handle || listName !== state.name;
 }
-async function renderScriptList() {
+async function renderScriptList(notice) {
   const token = ++listToken;
   listFor = state.handle;
   listName = state.name;
-  const rows = [];
-  let currentListed = false;
-  for (const r of await recentScripts()) {
+  const rows = [], files = await recentScripts();
+  // Check a few handles together, keeping the order and stopping between groups if the menu changed.
+  const groupSize = 16;
+  for (let i = 0; i < files.length; i += groupSize) {
     if (token !== listToken) return;
-    const current = !!state.doc && (await sameFile(r.handle, listFor));
-    currentListed ||= current;
-    const kept = current ? null : await keptFor(r.handle);
-    rows.push({ ...r, current, kept });
+    const group = await Promise.all(files.slice(i, i + groupSize).map(async (r) => {
+      const current = !!state.doc && (await sameFile(r.handle, listFor));
+      const kept = current ? null : await keptFor(r.handle);
+      return { ...r, current, kept };
+    }));
+    rows.push(...group);
   }
+  const currentListed = rows.some((r) => r.current);
   // The open script is always in the list, also the sample or a new script without a file.
   if (state.doc && !currentListed) rows.unshift({ handle: null, name: state.name, at: 0, current: true });
-  return drawScriptList(token, rows);
+  return drawScriptList(token, rows, notice);
 }
 
-async function drawScriptList(token, rows) {
+async function drawScriptList(token, rows, notice) {
   if (token !== listToken) return;
   const focused = document.activeElement;
   const previous = rowData.get(focused?.parentElement);
+  const renamed = previous?.browser && notice?.type === "renamed" && notice.from === previous.name;
   let target;
-  if (previous) {
+  if (renamed) {
+    // The old name may already belong to another file. Only restore focus to the new name.
+    target = rows.find((row) => row.browser && row.name === notice.to);
+  } else if (previous) {
     // Try the old name first. A rename can leave the same file under another name.
     for (const sameName of [true, false]) {
       for (const row of rows) {
@@ -3906,59 +3919,63 @@ async function drawScriptList(token, rows) {
   if (token !== listToken) return;
   if (listChanged()) return renderScriptList();
   if (listPress) {
-    listPress.resume = () => drawScriptList(token, rows);
+    listPress.resume = () => drawScriptList(token, rows, notice);
     return;
   }
   const ul = $("#scriptList");
   const wasOpenButton = previous && focused.parentElement.children[0] === focused;
-  if (document.activeElement !== focused) target = null;
-  let restore;
+  const keepFocus = previous && document.activeElement === focused;
   drawnList = token;
-  ul.replaceChildren();
-  for (const row of rows) {
-    const { kept, ...r } = row;
-    r.ai = kept && asides.includes(kept) ? Aside.status(kept) : "";
-    const li = h("li", "scripts__row");
-    const open = h("button", "scripts__open", { type: "button" });
-    if (r.current) open.setAttribute("aria-current", "true");
-    const name = h("span", "scripts__name");
-    name.textContent = r.name;
-    open.append(name);
-    if (r.browser) {
-      const tag = h("span", "scripts__tag");
-      tag.textContent = "Browser";
-      open.append(tag);
-    }
-    open.append(rowEnd(li, r));
-    rowData.set(li, r);
-    if (r.current) open.insertAdjacentHTML("beforeend", icon("check"));
-    open.addEventListener("click", () => openMenuRow(r, takeNumber()));
-    li.append(open);
-    if (r.handle && r.browser && !r.current) {
-      // A script in the browser has no other copy: × asks once more, as "Delete", before it is gone.
-      li.append(deleteButton(r));
-    } else if (r.handle && !r.browser) {
-      const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Remove ${r.name} from the list` });
-      x.innerHTML = icon("x");
-      x.addEventListener("click", async () => {
-        try { await forget(r.handle); } catch { return; }
-        const kept = await keptFor(r.handle); // no row leads to it any more: its dot goes too
-        if (kept) { kept.removed = true; dropKept(kept.handle); }
-      });
-      li.append(x);
-    }
-    ul.append(li);
-    if (row === target) restore = li;
-  }
-  ul.append(h("li", "scripts__empty"));
+  listRows = rows;
+  ul.replaceChildren(h("li", "scripts__empty"));
   filterScriptList();
+  const restore = target?.li;
   if (pendingEnter && $("#scriptMenu").matches(":popover-open")) openFirstMatch();
+  if (!keepFocus || !$("#scriptMenu").matches(":popover-open")) return;
   if (restore && !restore.hidden) {
     const [open, remove] = restore.children;
-    (wasOpenButton || !remove ? open : remove).focus();
+    (renamed || wasOpenButton || !remove ? open : remove).focus();
+  } else {
+    ul.tabIndex = -1;
+    ul.focus();
   }
 }
-// Filter the rows in place, including the latest query if typing began during the read.
+function scriptRow(r) {
+  const { kept } = r;
+  r.ai = kept && asides.includes(kept) ? Aside.status(kept) : "";
+  const li = h("li", "scripts__row");
+  const open = h("button", "scripts__open", { type: "button" });
+  if (r.current) open.setAttribute("aria-current", "true");
+  const name = h("span", "scripts__name");
+  name.textContent = r.name;
+  open.append(name);
+  if (r.browser) {
+    const tag = h("span", "scripts__tag");
+    tag.textContent = "Browser";
+    open.append(tag);
+  }
+  open.append(rowEnd(li, r));
+  rowData.set(li, r);
+  if (r.current) open.insertAdjacentHTML("beforeend", icon("check"));
+  open.addEventListener("click", () => openMenuRow(r, takeNumber()));
+  li.append(open);
+  if (r.handle && r.browser && !r.current) {
+    // A script in the browser has no other copy: × asks once more, as "Delete", before it is gone.
+    li.append(deleteButton(r));
+  } else if (r.handle && !r.browser) {
+    const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Remove ${r.name} from the list` });
+    x.innerHTML = icon("x");
+    x.addEventListener("click", async () => {
+      try { await forget(r.handle); } catch { return; }
+      const kept = await keptFor(r.handle); // no row leads to it any more: its dot goes too
+      if (kept) { kept.removed = true; dropKept(kept.handle); }
+    });
+    li.append(x);
+  }
+  return li;
+}
+// Walk backwards so each new match can go just before its next neighbour.
+// Rows already drawn keep their buttons as the search changes.
 function filterScriptList() {
   if (listChanged()) return renderScriptList();
   const ul = $("#scriptList");
@@ -3966,10 +3983,17 @@ function filterScriptList() {
   if (!empty) return; // still loading
   const q = $("#scriptSearch").value.trim().toLowerCase();
   let matched = false;
-  for (const li of $$("#scriptList .scripts__row")) {
-    const r = rowData.get(li);
-    const hide = !r.name.toLowerCase().includes(q);
-    if (li.hidden !== hide) li.hidden = hide;
+  let next = empty;
+  for (let i = listRows.length - 1; i >= 0; i--) {
+    const row = listRows[i];
+    const hide = !row.name.toLowerCase().includes(q);
+    if (!row.li) {
+      if (hide) continue;
+      row.li = scriptRow(row);
+      ul.insertBefore(row.li, next);
+    }
+    if (row.li.hidden !== hide) row.li.hidden = hide;
+    next = row.li;
     matched ||= !hide;
   }
   empty.hidden = matched;
@@ -3977,6 +4001,7 @@ function filterScriptList() {
 }
 $("#scriptMenu").addEventListener("toggle", (e) => {
   pendingEnter = null;
+  listRows = [];
   if (e.newState !== "open") {
     ++listToken;
     listPress = null;
