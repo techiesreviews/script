@@ -83,9 +83,9 @@ test("module names: the app's modules import each other under their own names, n
 
 test("left-behind copies: app.js gives them the browser's Web Locks (a stand-in in the tab without them), holds the open browser script, and saves with the name held", () => {
   const app = src("public/app.js");
-  const call = app.match(/createLeftCopies\(\{[^\n]*\}\)/)?.[0] ?? "";
+  const call = app.match(/const copies = createLeftCopies\(\{[^}]*\}\)/)?.[0] ?? "";
   assert.match(call, /locks: navigator\.locks \?\? tabLocks\(\)/, "the real lock manager, or one tab's stand-in: never no lock");
-  assert.match(app, /const holdOpen = \(\) => copies\.open\(\[\.\.\.\(state\.inBrowser && state\.handle \? \[state\.name\] : \[\]\), \.\.\.asides\.filter\(\(s\) => s\.browser\)\.map\(\(s\) => s\.handle\.name\)\]\);/);
+  assert.match(app, /const holdOpen = \(\) => copies\.open\(\[\.\.\.\(state\.inBrowser && state\.handle \? \[state\.name\] : \[\]\), \.\.\.asides\.filter\(\(s\) => s\.browser && !s\.gone\)\.map\(\(s\) => s\.handle\.name\)\]\);/, "only a script being removed releases its hold");
   const body = (name) => app.slice(app.indexOf(name), app.indexOf("\n}\n", app.indexOf(name)));
   assert.match(body("function loadText("), /saving\.open\([^\n]*\n\s*const freed = holdOpen\(\);/, "a script that opens is held (or the last one let go) at once");
   assert.match(body("async function followTitle("), /state\.name = name; holdOpen\(\); renderTop\(\);/, "a renamed script is held under its new name");

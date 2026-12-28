@@ -1466,8 +1466,8 @@ async function runDeleteRecovery(late, { compete = false, fault = "" } = {}) {
 
 // Compare with a known user filename, never derive the expected title from the restore result.
 // Reopen in another tab for Restore. Use the script menu for Undo.
-async function runRecoveryTitle(reopen) {
-  const page = await openTab(1280, 800);
+async function runRecoveryTitle(reopen, width) {
+  const page = await openTab(width, 800);
   const title = "Morning walk.md", action = reopen ? "Restore" : "Undo";
   const visible = (what, actual, expected) => {
     console.log(action, what, JSON.stringify(actual));
@@ -1479,7 +1479,7 @@ async function runRecoveryTitle(reopen) {
   };
   const capture = async (tab, label) => {
     await tab.eval('Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished)).then(() => true)');
-    await tab.shot(action + label);
+    await tab.shot(width + "-" + action + label);
   };
   async function visit(tab) {
     await tab.send("Page.navigate", { url: BASE + "/" });
@@ -1508,7 +1508,7 @@ async function runRecoveryTitle(reopen) {
       console.log(await page.eval('document.querySelector("#scriptList").innerText'), await page.errors());
       return;
     }
-    const ui = reopen ? await openTab(1280, 800, "", page.context) : page;
+    const ui = reopen ? await openTab(width, 800, "", page.context) : page;
     if (reopen) {
       await page.closeTab();
       await visit(ui);
@@ -1623,8 +1623,10 @@ try {
     await runDeleteRecovery(false, { fault: "readback" });
     await runDeleteRecovery(true, { fault: "quota" });
     await runDeleteRecovery(false, { fault: "interrupted" });
-    await runRecoveryTitle(false);
-    await runRecoveryTitle(true);
+    for (const width of [1280, 390]) {
+      await runRecoveryTitle(false, width);
+      await runRecoveryTitle(true, width);
+    }
   }
   if (!only || only === "reloadheld") await runReloadHeld();
   if (!only || only === "migratefull") await runMigrateFull();
