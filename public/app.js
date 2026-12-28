@@ -2892,11 +2892,11 @@ function saveKept(s) {
 }
 // The draft of a script kept aside, under its own key; none once it was deleted. When the same script is open under
 // that key, the copy there is the open script's.
-function persistKept(s) {
+function persistKept(s, requireDetails = s.browser) {
   if (s.gone) return;
   const key = keyFor(s.handle, s.name);
   if (state.doc && key === scriptKey()) return;
-  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails: s.browser });
+  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails });
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
@@ -4122,12 +4122,21 @@ document.addEventListener("keydown", (e) => {
   hideBar(); closeCard(); brollApi?.escape();
 });
 addEventListener("beforeunload", (e) => {
+  if (!saveBeforeHide()) { e.preventDefault(); e.returnValue = ""; }
+});
+// Closing cannot wait for the file queue. Try each reply in storage now, even
+// when its first save has not started yet. A note needs a draft even on a clean file.
+function saveBeforeHide() {
   const kept = persistDraft();
   saving.flush();
-  if ((isDirty() || !kept) && !state.guest) { e.preventDefault(); e.returnValue = ""; }
-});
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { persistDraft(); saving.flush(); } });
-addEventListener("pagehide", () => { persistDraft(); saving.flush(); });
+  let safe = state.guest || (kept && !isDirty());
+  for (const s of asides) {
+    if (s.writes && !s.gone && !persistKept(s, false)) safe = false;
+  }
+  return safe;
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveBeforeHide(); });
+addEventListener("pagehide", saveBeforeHide);
 // A tab looked at again: the keys of the scripts it has in use go back on the id list if other tabs pushed them off
 // meanwhile (TOOLS-361: the list holds 200), so a reload still finds what it wrote under them.
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") scriptKeys.keep(); });
