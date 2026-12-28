@@ -3463,9 +3463,9 @@ async function recentScripts({ strict = false, includeUnfinished = false } = {})
       const file = await row.handle.getFile();
       if (file.size === 0) inside.delete(name);
       else inside.set(name, { ...row, file, at: file.lastModified });
-    } catch (error) {
-      // On uncertainty show the file, but don't publish it in saved history.
-      if (strict) throw error;
+    } catch {
+      // Show the file if unsure. Leave it out of new history rows so other changes can save.
+      if (strict) inside.delete(name);
     }
   }
   return [...out, ...[...inside.values()].sort((a, b) => b.at - a.at)];

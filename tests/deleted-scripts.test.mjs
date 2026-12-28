@@ -112,11 +112,13 @@ function reload(m) {
   const read = async key => m.db.get(key);
   const ctx = vm.createContext({
     copies, browserSaving: true, idbGet: read, idbRead: read, recovery: async () => m.restart(),
+    idbSet: async (key, value) => { m.db.set(key, value); return true; },
+    recentQueue: Promise.resolve(), asides: [], lastHandle: null,
     state: {}, store: new Map(), SAMPLE: { name: "demo.md" }, keyed: fn => fn(), idbLinkedNames: async () => [],
     saving: { drafts: { all: () => [] } }, LS: "script-editor:", listKey: n => "brollList:" + n,
     localStorage: { length: 0 },
   });
-  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
+  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "updateRecent", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
   return ctx;
 }
 
@@ -162,14 +164,19 @@ test("a refused creation cannot hide a future blank at the unused name", async (
   assert.equal((await reload(m).recentScripts())[0]?.name, path);
 });
 
-test("a failed check can show a row but cannot add it to persistent history", async () => {
+test("an offline restore check still lets other files enter and leave history", async () => {
   const m = setup(), item = await m.remove();
   m.hooks.writeQuota = true;
   await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
   const page = reload(m);
   page.recovery = async () => { throw Error("offline"); };
   assert.equal((await page.recentScripts())[0].name, m.attempts[0]);
-  await assert.rejects(page.recentScripts({ strict: true }), /offline/);
+  const disk = { name: "disk.md", handle: { name: "disk.md" } };
+  await page.updateRecent(rows => [disk, ...rows]);
+  assert.deepEqual(Array.from(m.db.get("recent"), r => r.name), [disk.name]);
+  assert.deepEqual(Array.from(await page.recentScripts(), r => r.name), [disk.name, m.attempts[0]]);
+  await page.updateRecent(rows => rows.filter(r => r.name !== disk.name));
+  assert.equal(m.db.get("recent").length, 0);
   assert.equal((await reload(m).recentScripts()).length, 0);
 });
 
