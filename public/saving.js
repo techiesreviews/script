@@ -173,20 +173,21 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
   });
   // Handles can follow a replacement at the same path. Compare the listed file and its bytes on the
   // first click, then repeat the check under the exclusive lock immediately before removal.
+  const fileChanged = () => Object.assign(new Error("The file changed"), { name: "FileChangedError" });
   async function verifiedHandle({ name, handle, modified, bytes }) {
     const d = await dir();
     const current = await d.getFileHandle(name);
-    if (handle.name !== name || !(await handle.isSameEntry(current))) throw new Error("The file changed");
+    if (handle.name !== name || !(await handle.isSameEntry(current))) throw fileChanged();
     const file = await current.getFile();
-    if (file.lastModified !== modified || file.size !== bytes.length) throw new Error("The file changed");
+    if (file.lastModified !== modified || file.size !== bytes.length) throw fileChanged();
     const now = new Uint8Array(await file.arrayBuffer());
-    if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw new Error("The file changed");
+    if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw fileChanged();
     return current;
   }
   async function prepareRemoval({ name, handle, file }) {
     if (!file || file.name !== name) throw new Error("Cannot verify this file");
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.length !== file.size) throw new Error("The file changed");
+    if (bytes.length !== file.size) throw fileChanged();
     const chosen = { name, handle, modified: file.lastModified, bytes };
     await verifiedHandle(chosen);
     return chosen;

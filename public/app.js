@@ -3761,7 +3761,7 @@ async function deleteBrowserScript(r) {
     try {
       // New replies are blocked. Let accepted replies save their words and drafts first.
       if (kept) {
-        if (await kept.writes === false && !persistKept(kept)) throw new Error("Unsaved answer");
+        if (await kept.writes === false && !persistKept(kept)) throw Object.assign(new Error("Unsaved answer"), { name: "UnsavedAnswer" });
         kept.gone = true;
         await holdOpen();
       }
@@ -3865,6 +3865,7 @@ async function renderScriptList(notice = "", retry) {
       if (refocus && r.name === retry.name) replacement = x;
       x.innerHTML = icon("x");
       let selected, checking;
+      const chooseAgain = () => renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
       const refuse = (message, reason = message) => {
         selected = null;
         delete x.dataset.confirm;
@@ -3887,12 +3888,13 @@ async function renderScriptList(notice = "", retry) {
             // Unreadable file or unexpected rejection. A failed lock query already counts as busy.
             if (checking !== check || token !== listToken || !x.isConnected) return;
             checking = null;
-            return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
+            return chooseAgain();
           }
           if (checking !== check) return; // the button lost focus
           checking = null;
           if (token !== listToken || !x.isConnected) return;
           if (busy) return refuse("In use elsewhere");
+          $("#scriptNotice").textContent = "";
           selected = { ...chosen, title: label };
           x.dataset.confirm = "";
           delete x.dataset.refused;
@@ -3922,8 +3924,15 @@ async function renderScriptList(notice = "", retry) {
           }
           refuse("In use elsewhere");
         } catch (error) {
-          if (error.name === "NotSupportedError") {
-            $("#scriptNotice").textContent = "This browser can’t undo Delete";
+          if (token !== listToken || !x.isConnected) return;
+          if (error.name === "FileChangedError") {
+            // A queued reply may have changed the script since the first click.
+            refuse("Not deleted");
+            return chooseAgain();
+          }
+          if (error.name === "UnsavedAnswer" || error.name === "NotSupportedError") {
+            $("#scriptNotice").textContent = error.name === "UnsavedAnswer"
+              ? "Your agent’s reply couldn’t be saved" : "This browser can’t undo Delete";
             refuse("Not deleted", $("#scriptNotice").textContent);
           } else refuse("Couldn’t delete file");
         }
