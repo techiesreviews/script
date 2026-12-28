@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 672060 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 673130 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -200,6 +200,8 @@
 ✔ confirming the unchanged script moves it to holding and offers Undo on its row
 ✔ Delete refuses a different file before arming, even if its path and timestamp match
 ✔ a replacement before the first click gets a fresh row and never inherits confirmation
+✔ the search field takes focus if the script disappears before confirmation
+✔ a browser without exclusive writes explains why Delete is unavailable
 ✔ straight in: replace puts the new text in place, as one change, and marks exactly it
 ✔ straight in: add goes after the quote with its spaces, and Undo takes exactly that out again
 ✔ straight in: replace undone gives back the exact text; refused when the quote changed
@@ -329,6 +331,7 @@
 ✔ if a move finishes before reporting an error, the row can still offer Undo
 ✔ a private file with a missing record can be restored but never expires
 ✔ reusing a name and deleting it again gives each file its own deadline
+✔ list undated files last and hide recovery once all copies are restored
 ✔ a draft quota failure keeps the archive and retries without clearing any key
 ✔ starting one item's clock cannot expire other files on the Delete click
 ✔ a competing file created at the last open wins the name, even without editor locks
@@ -631,7 +634,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 672060 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 673130 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -1038,9 +1041,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1036
+ℹ tests 1039
 ℹ suites 0
-ℹ pass 1036
+ℹ pass 1039
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
