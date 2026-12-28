@@ -34,7 +34,8 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   const holds = (id, raw) => JSON.stringify(store.get(id)) === raw;
   const closed = async (id) => {
     const t = owner(id);
-    return !t || t === tab || gone(t).catch(() => false);
+    // Recovered copies have a deletion id instead of a live tab. They never hold locks.
+    return !t || t === tab || /^restore[0-9a-f]{32}$/.test(t) || gone(t).catch(() => false);
   };
   // What happened last to a script's words here, counted: a save asked for before that may not bring older words back.
   let steps = 0;
@@ -79,14 +80,15 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   // This tab's copy of a script as it is now (null: nothing to keep); false when the storage refused its words. What it
   // took over then goes; a copy whose tab is still open is tried again the next time. `by`: the handle the script is
   // open under. Words another handle of the same script left here are not this one's to replace.
-  function keep(key, draft, by) {
+  function keep(key, draft, by, { requireDetails = false } = {}) {
     const own = get(key);
     if (own?.text != null && writers.has(key) && writers.get(key) !== by && own.text !== draft?.text) {
       if (!draft) return true;
       setAside(key);
     }
     if (!draft) del(key);
-    else if (set(key, draft) === false) return draft.text == null;
+    // An agent's note can live only in the asks, even when the file is up to date.
+    else if (set(key, draft) === false) return !requireDetails && draft.text == null;
     writers.set(key, by);
     settled.set(key, step());
     for (const [id, raw] of taken) {

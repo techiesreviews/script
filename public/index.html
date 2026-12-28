@@ -23,10 +23,12 @@
     </div>
     <div class="menu menu--scripts" id="scriptMenu" popover>
       <input class="menu__search" id="scriptSearch" type="search" placeholder="Search scripts" aria-label="Search scripts" autocomplete="off" spellcheck="false">
+      <div id="scriptNotice" role="status" tabindex="-1"></div>
       <ul class="scripts" id="scriptList" aria-label="Recent scripts"></ul>
       <div class="menu__divider"></div>
       <button class="menu-action" id="menuOpen" type="button"><span data-icon="open"></span><span class="menu-action__text">Open a script…</span></button>
       <button class="menu-action" id="menuNew" type="button"><span data-icon="plus"></span><span class="menu-action__text">New script</span></button>
+      <button class="menu-action" id="menuDeleted" popovertarget="deletedMenu" type="button" hidden><span data-icon="archive"></span><span class="menu-action__text">Deleted scripts</span></button>
     </div>
     <div class="view-switch" id="viewSwitch" role="group" aria-label="View" hidden>
       <button type="button" data-view="script" aria-pressed="true" aria-label="Script"><span data-icon="doc"></span><span class="lbl">Script</span></button>
@@ -64,15 +66,20 @@
         </div>
         <div class="menu__group" role="group" aria-labelledby="exportB">
           <p class="menu__head" id="exportB">B-roll</p>
-          <button class="menu-action" type="button" data-export="broll" disabled><span data-icon="film"></span><span class="menu-action__text">B-roll list (.md)<span class="menu-action__note" data-note="broll">Link a B-roll list first</span></span></button>
+          <button class="menu-action" type="button" data-export="broll" disabled><span data-icon="film"></span><span class="menu-action__text">B-roll list (.md)</span></button>
         </div>
         <div class="menu__group" role="group" aria-labelledby="exportS">
           <p class="menu__head" id="exportS">Storyboard</p>
-          <button class="menu-action" type="button" data-export="storyboard" disabled><span data-icon="board"></span><span class="menu-action__text">Storyboard (.html)<span class="menu-action__note" data-note="broll">Link a B-roll list first</span></span></button>
+          <button class="menu-action" type="button" data-export="storyboard" disabled><span data-icon="board"></span><span class="menu-action__text">Storyboard (.html)</span></button>
         </div>
       </div>
     </div>
   </header>
+
+  <div class="menu menu--deleted" id="deletedMenu" popover role="dialog" aria-labelledby="deletedTitle">
+    <h2 class="menu__head" id="deletedTitle" tabindex="-1">Deleted scripts · 30 days</h2>
+    <ul class="scripts" id="deletedList"></ul>
+  </div>
 
   <main class="empty" id="empty">
     <div class="empty__actions">
@@ -81,6 +88,7 @@
       <button class="tb tb--big" type="button" id="emptyNew"><span data-icon="plus"></span>New script</button>
       <button class="tb tb--big" type="button" id="emptySample"><span data-icon="prompter"></span>Try a demo script</button>
       <button class="tb tb--big" type="button" id="emptyReopen" hidden><span data-icon="undo"></span><span id="reopenLabel">Reopen</span></button>
+      <button class="tb tb--big" id="emptyDeleted" popovertarget="deletedMenu" type="button" hidden><span data-icon="archive"></span>Deleted scripts</button>
       <form class="join" id="joinForm" hidden>
         <input id="joinName" type="text" placeholder="Your name" aria-label="Your name" autocomplete="nickname" maxlength="40" spellcheck="false" enterkeyhint="go">
         <button class="tb tb--ink tb--big" type="submit">Join</button>
@@ -127,10 +135,10 @@
     <form class="edit-bar__ask" id="askForm">
       <div class="edit-bar__field" id="askField" data-state="idle">
         <div class="edit-bar__ghost" id="askGhost" aria-hidden="true"><span></span><b></b></div>
-        <input id="askInput" type="text" placeholder="Ask… try Shorter or Simpler" aria-label="Ask or type a command for this selection" aria-describedby="askHint" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" maxlength="500">
+        <input id="askInput" type="text" placeholder="Ask…" aria-label="Ask or type a command for this selection" aria-describedby="askHint" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" maxlength="500">
         <div class="edit-bar__sending" id="askSending" aria-hidden="true"><span class="edit-bar__spin"></span>Sending…</div>
       </div>
-      <button class="edit-bar__tab" id="askTab" type="button" tabindex="-1" aria-label="Accept suggestion (Tab)" data-on="false"><kbd>Tab</kbd></button>
+      <button class="edit-bar__tab" id="askTab" data-icon="check" type="button" tabindex="-1" aria-label="Accept suggestion (Tab)" data-on="false"></button>
       <button class="edit-bar__send" type="submit" aria-label="Send" data-icon="send" disabled></button>
     </form>
     <div class="menu bar-menu" id="moreMenu" role="menu" aria-label="More" popover>

@@ -25,7 +25,7 @@ export const PICTURE_SOURCE_MAX = 8_000_000;
  *  not sketches: the same lines setSketch would replace) are left alone. */
 export function bigPictures(markdown, budget = PICTURE_BUDGET, max = PICTURE_SOURCE_MAX) {
   return scan(markdown).fences
-    .filter((f) => f.image && f.image.length > budget && f.image.length <= max && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(f.image))
+    .filter((f) => f.image && f.image.length > budget && f.image.length <= max && IMAGE_RE.test(f.image))
     .map((f) => ({ id: f.id, data: f.image }));
 }
 /** Whether a big picture made lighter takes the new version: only when it is at least 10% smaller. A picture the
@@ -62,8 +62,8 @@ export function sketchHtml(value, label = "") {
   return v.replace("<svg ", label ? `<svg role="img" aria-label="${escHtml(label)}" ` : '<svg aria-hidden="true" ');
 }
 export const SKETCH_VIEWBOX = "0 0 260 140";
-export const SKETCH_CLASSES = ["s", "l", "o", "mv"];
-export const KINDS = ["broll", "motion", "screen"];
+const SKETCH_CLASSES = ["s", "l", "o", "mv"];
+const KINDS = ["broll", "motion", "screen"];
 
 /* ---------- Parse the list ---------- */
 const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*(\S*)/;
@@ -329,6 +329,9 @@ const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // One element per line, so the file stays readable.
 export const sketchLines = (svg) => svg.replace(/></g, ">\n<");
 
+// Where a sketch block starts with the blank line before it.
+const fenceFrom = (lines, f) => (f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start);
+
 /** setSketch(markdown, id, sketch) → the B-roll Markdown with the sketch stored under "## Sketches": a line drawing as
  *  ```svg ID … ```, a picture as ![ID](data:image/…). It takes the place of the shot's earlier sketch of either kind. */
 export function setSketch(markdown, id, sketch) {
@@ -343,7 +346,7 @@ export function setSketch(markdown, id, sketch) {
   if (old.length) {
     // In the first one's place; any other for the same id goes, with the blank line before it.
     for (const f of old.slice(1).reverse()) {
-      const a = f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start;
+      const a = fenceFrom(lines, f);
       lines.splice(a, f.end - a + 1);
     }
     lines.splice(old[0].start, old[0].end - old[0].start + 1, ...block);
@@ -629,19 +632,22 @@ export function updateShot(markdown, id, fields) {
   if (next.kind !== "motion" && r.shot.kind === "motion") next.how = (next.how || "").replace(/^Motion plate(?::\s*|$)/i, "");
   if (r.table.col.kind < 0 && (next.kind === "screen") !== r.table.screen) return addShot(removeRow(md, r.i), next);
   if (needsKind(r.table, next)) { md = withKindColumn(md, r.table); r = scan(md).rows.find((x) => x.shot.id === id); }
-  const { col } = r.table;
   return lineEdit(md, (text) => {
     const lines = text.split("\n");
-    const row = rawRow(lines[r.i]);
-    while (row.cells.length < r.table.width) row.cells.push(" ");
-    const set = (k, v) => { if (col[k] >= 0 && rawText(row.cells[col[k]]) !== v) row.cells[col[k]] = ` ${cell(v)} `; };
-    set("what", next.what);
-    set("over", next.over);
-    if (col.how >= 0 && (fields?.how != null || next.kind !== r.shot.kind || next.how !== r.shot.how)) set("how", howFor(r.table, next));
-    if (col.kind >= 0 && kindOf(rawText(row.cells[col.kind])) !== next.kind) row.cells[col.kind] = ` ${KIND_NAME[next.kind]} `;
-    lines[r.i] = joinRow(row);
+    lines[r.i] = updatedRow(lines[r.i], r, next, fields);
     return lines;
   });
+}
+function updatedRow(line, r, next, fields) {
+  const { col } = r.table;
+  const row = rawRow(line);
+  while (row.cells.length < r.table.width) row.cells.push(" ");
+  const set = (k, v) => { if (col[k] >= 0 && rawText(row.cells[col[k]]) !== v) row.cells[col[k]] = ` ${cell(v)} `; };
+  set("what", next.what);
+  set("over", next.over);
+  if (col.how >= 0 && (fields?.how != null || next.kind !== r.shot.kind || next.how !== r.shot.how)) set("how", howFor(r.table, next));
+  if (col.kind >= 0 && kindOf(rawText(row.cells[col.kind])) !== next.kind) row.cells[col.kind] = ` ${KIND_NAME[next.kind]} `;
+  return joinRow(row);
 }
 function removeRow(markdown, at) {
   return lineEdit(markdown, (text) => { const lines = text.split("\n"); lines.splice(at, 1); return lines; });
@@ -658,7 +664,7 @@ export function removeShot(markdown, id) {
     for (const f of fences) {
       if (f.id !== id) continue;
       // The blank line before the block goes with it, so no double gap is left behind.
-      cuts.push([f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start, f.end]);
+      cuts.push([fenceFrom(lines, f), f.end]);
     }
     for (const [a, z] of cuts.sort((x, y) => y[0] - x[0])) lines.splice(a, z - a + 1);
     return lines;
@@ -674,7 +680,7 @@ export function removeSketch(markdown, id) {
   return lineEdit(markdown, (text) => {
     const lines = text.split("\n");
     for (const f of own.reverse()) {
-      const a = f.start > 0 && !lines[f.start - 1].trim() ? f.start - 1 : f.start;
+      const a = fenceFrom(lines, f);
       lines.splice(a, f.end - a + 1);
     }
     return lines;
@@ -767,7 +773,10 @@ const OVER_WORDS = 8;
  * When a quote would first match another line, it takes more words until it doesn't.
  */
 export function overFor(doc, selection) {
-  const list = spokenBlocks(doc);
+  return overFromBlocks(doc, selection, spokenBlocks(doc));
+}
+
+function overFromBlocks(doc, selection, list) {
   const sel = (selection || []).filter((s) => list.some((b) => b.id === s.id));
   if (!sel.length) return "";
   const a = list.findIndex((b) => b.id === sel[0].id), z = list.findIndex((b) => b.id === sel.at(-1).id);
@@ -857,37 +866,68 @@ const OPS = ["add", "update", "remove"];
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const oneLine = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 
+// Keep each paragraph's offsets alongside the text searched for all quotes in one answer.
+function quoteIndex(doc) {
+  const paras = outline(doc).sections.filter((s) => s.spoken).flatMap((s) => s.blocks.filter((b) => b.type === "para"));
+  const raw = paras.map((b) => contentOf(b));
+  const index = (views) => {
+    let joined = "";
+    const spans = paras.map((b, k) => {
+      const view = views?.[k], text = view?.plain ?? raw[k];
+      if (joined.length) joined += "\n\n";
+      const start = joined.length;
+      joined += text;
+      return { id: b.id, start, end: joined.length, map: view?.map };
+    });
+    return { joined, spans };
+  };
+  // Both the fallback search and Over need the words without cue marks. As in spokenBlocks,
+  // Over also reads links as their labels, while the quote search keeps the written links.
+  let views, plain, spoken;
+  const cueViews = () => views ??= raw.map((t) => t.includes("**") ? plainView(t) : null);
+  return {
+    raw: index(),
+    get plain() {
+      if (plain === undefined) plain = cueViews().some(Boolean) ? index(views) : null;
+      return plain;
+    },
+    get spoken() {
+      const cues = cueViews();
+      return spoken ??= paras.map((b, k) => ({ id: b.id, n: ` ${normalize(spokenText(cues[k]?.plain ?? raw[k]))} ` }));
+    },
+  };
+}
+
 /** The spoken text a quote stands for, as a selection [{ id, start, end }] across spoken paras ([] when not found).
  *  The quote must be word for word; any run of spaces or line breaks matches any other, so it may span lines. Found
  *  in the text as written first, else in the spoken text without the `**` marks of bold words (the offsets are then
  *  mapped back into the text with its marks, covering only what was quoted). */
 export function quoteSelection(doc, quote) {
+  return selectQuote(doc, quote);
+}
+
+// checkBrollAnswer shares one quote index across additions. A standalone selection builds its own.
+function selectQuote(doc, quote, quotes) {
   const words = String(quote ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const paras = outline(doc).sections.filter((s) => s.spoken).flatMap((s) => s.blocks.filter((b) => b.type === "para"));
   // Whole words only: a quote may not start or end inside a word ("ackup", "spare ke").
   const edge = (w, side) => (/[\p{L}\p{N}]/u.test(side === "start" ? w[0] : w.at(-1)) ? (side === "start" ? "(?<![\\p{L}\\p{N}])" : "(?![\\p{L}\\p{N}])") : "");
   const re = new RegExp(edge(words[0], "start") + words.map(escRe).join("\\s+") + edge(words.at(-1), "end"), "u");
-  // texts: what is searched per para; map: where its characters are in the para's text (null: the same place).
-  const raw = paras.map((b) => contentOf(b));
-  const find = (texts, maps) => {
-    let joined = "";
-    const spans = paras.map((b, k) => { const text = texts[k], start = joined.length ? joined.length + 2 : 0; joined += (joined.length ? "\n\n" : "") + text; return { id: b.id, k, start, end: start + text.length }; });
+  const find = ({ joined, spans }) => {
     const m = re.exec(joined);
     if (!m) return [];
     const a = m.index, z = m.index + m[0].length;
     return spans.filter((p) => p.start < z && p.end > a).map((p) => {
-      const from = Math.max(a, p.start) - p.start, to = Math.min(z, p.end) - p.start, map = maps[p.k];
+      const from = Math.max(a, p.start) - p.start, to = Math.min(z, p.end) - p.start, map = p.map;
       return { id: p.id, start: map ? map[from] : from, end: map ? map[to - 1] + 1 : to };
     });
   };
-  const sel = find(raw, raw.map(() => null));
+  quotes ??= quoteIndex(doc);
+  const sel = find(quotes.raw);
   if (sel.length) return sel;
-  // The agent reads the spoken text without cue marks, so a quote may cross a bold edge: it is searched without the marks
-  // and mapped back (as quoteAcrossCues does), only as far as was quoted.
-  const views = raw.map((t) => plainView(t));
-  if (!views.some(Boolean)) return [];
-  return find(views.map((v, k) => (v ? v.plain : raw[k])), views.map((v) => v?.map ?? null));
+  // Search without cue marks only after trying the written text.
+  const plain = quotes.plain;
+  return plain ? find(plain) : [];
 }
 
 /** Asks answer_broll may answer: "Suggest B-roll" on a selection, a free "Ask…" on a selection, and "Plan B-roll". */
@@ -911,6 +951,7 @@ export function checkBrollAnswer(ask, args, { doc, shots = [] } = {}) {
   const touched = new Set();
   const idList = shots.length ? shots.map((s) => s.id).join(", ") : "none yet";
   const changes = [];
+  let quotes;
   for (const [i, c] of a.changes.entries()) {
     const at = `Change ${i + 1}`;
     if (!isObj(c) || !OPS.includes(c.op)) return { error: `${at}: op must be add, update or remove.` };
@@ -935,9 +976,10 @@ export function checkBrollAnswer(ask, args, { doc, shots = [] } = {}) {
       if (!oneLine(c.what)) return { error: `${at}: an add needs what.` };
       if (!oneLine(c.quote)) return { error: `${at}: an add needs quote, the exact spoken text the shot goes over.` };
       if (c.kind === "screen" && oneLine(c.how)) return { error: `${at}: a screen recording has no how.` };
-      const sel = quoteSelection(doc, c.quote);
+      quotes ??= quoteIndex(doc);
+      const sel = selectQuote(doc, c.quote, quotes);
       if (!sel.length) return { error: `${at}: the quote is not in the spoken text word for word: ${JSON.stringify(oneLine(c.quote).slice(0, 80))}.` };
-      changes.push({ op: "add", kind: c.kind, what: oneLine(c.what), how: c.kind === "screen" ? "" : oneLine(c.how), quote: oneLine(c.quote), over: overFor(doc, sel), why, ...(sketch ? { sketch } : {}), state: "open" });
+      changes.push({ op: "add", kind: c.kind, what: oneLine(c.what), how: c.kind === "screen" ? "" : oneLine(c.how), quote: oneLine(c.quote), over: overFromBlocks(doc, sel, quotes.spoken), why, ...(sketch ? { sketch } : {}), state: "open" });
       continue;
     }
     const shot = known.get(c.id);
@@ -968,12 +1010,30 @@ export function applyBrollChange(markdown, c) {
   if (c.op === "remove") return removeShot(markdown, c.id);
   return String(markdown ?? "");
 }
+// A What edit on a row with an Over leaves the row and its id in place. If any change
+// could affect a later lookup, discard these local edits and keep the whole list in order.
+function batchWhat(md, changes) {
+  if (!Array.isArray(changes) || changes.length < 2 ||
+      !changes.every((c) => c.op === "update" && typeof c.what === "string" && c.how == null && c.kind == null)) return;
+  const { lines, rows } = scan(md);
+  const byId = new Map(rows.map((r) => [r.shot.id, r]));
+  for (const c of changes) {
+    const r = byId.get(c.id);
+    if (!r || !r.shot.over || r.table.col.id !== 0 || r.table.col.kind >= 0) return;
+    byId.delete(c.id);
+    lines[r.i] = updatedRow(lines[r.i], r, { ...r.shot, what: c.what }, c);
+  }
+  return { markdown: lines.join(md.includes("\r\n") ? "\r\n" : "\n"), applied: changes.map(() => true) };
+}
+
 /**
  * Keep several in order, in one write: each change sees the ones before it. applied[i] says whether change i
  * really applied: an update or remove whose shot is no longer in the list changes nothing and is not kept.
  */
 export function applyBrollChangesReport(markdown, changes) {
   let md = String(markdown ?? "");
+  const batch = batchWhat(md, changes);
+  if (batch) return batch;
   const applied = [];
   for (const c of changes) {
     if (c.op !== "add" && !parseBroll(md).shots.some((s) => s.id === c.id)) { applied.push(false); continue; }

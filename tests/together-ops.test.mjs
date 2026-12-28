@@ -51,10 +51,8 @@ test("ops: merge while someone types in the joined block", () => {
 });
 
 test("ops: two structure changes on one block are a conflict", () => {
-  const s = doc("abc");
   assert.throws(() => transformOps([{ type: "split", blockId: "b0", at: 1, newId: "x", attrs: {} }], [{ type: "remove", blockId: "b0" }], true), Conflict);
   assert.doesNotThrow(() => both(doc("a", "b"), [{ type: "remove", blockId: "b0" }], [{ type: "split", blockId: "b1", at: 0, newId: "x", attrs: {} }]));
-  void s;
 });
 
 // Random edits on random documents: whatever two people do at the same time, both orders agree.
@@ -139,4 +137,56 @@ test("ops: operations and carets from someone else are checked", () => {
   assert.ok(!validOps([{ type: "attrs", blockId: "b0", attrs: { sep: "x" } }], (a) => /^\s*$/.test(a.sep ?? "")));
   assert.ok(validCaret(null) && validCaret({ blockId: "b0", offset: 3, selEnd: 1 }));
   assert.ok(!validCaret({ blockId: "b0", offset: 1.5 }));
+});
+
+test("diff: a paste between paragraphs does not search the document for each insert", () => {
+  let searches = 0;
+  class Blocks extends Array {
+    find(...args) { searches++; return super.find(...args); }
+    findIndex(...args) { searches++; return super.findIndex(...args); }
+    some(...args) { searches++; return super.some(...args); }
+  }
+  const before = new Blocks(...doc("left", "right"));
+  const paste = Array.from({ length: 100 }, (_, i) => ({ id: "p" + i, text: "new " + i, attrs: {} }));
+  const after = [before[0], ...paste, before[1]];
+  const ops = diff(before, after);
+  assert.deepEqual(ops, paste.map((block, i) => ({ type: "insert", after: after[i].id, block })));
+  assert.equal(searches, 0);
+  assert.deepEqual(applyOps(cloneBlocks([...before]), ops), after);
+});
+
+test("diff: editing a working block leaves the earlier insert intact", () => {
+  let reads = 0;
+  // The insert and the split check read the original text. The final comparison sees the edit.
+  const first = { id: "p0", attrs: {}, get text() { return ++reads <= 2 ? "hello world" : "hello "; } };
+  const last = { id: "p1", text: "world", attrs: {} };
+  const ops = diff([], [first, last]);
+  assert.equal(ops[0].block.text, "hello world");
+  assert.equal(ops.at(-1).type, "text");
+  assert.deepEqual(applyOps([], ops), [{ id: "p0", text: "hello ", attrs: {} }, last]);
+});
+
+test("diff: repeated ids still look up the insertion point and insert only once", () => {
+  let lookups = 0;
+  class Blocks extends Array {
+    findIndex(...args) { lookups++; return super.findIndex(...args); }
+  }
+  const before = new Blocks(...doc("left", "right"));
+  const extra = { id: "n", text: "new", attrs: {} };
+  const ops = diff(before, [before[0], extra, { ...extra }, before[1]]);
+  assert.equal(lookups, 1);
+  assert.deepEqual(ops, [{ type: "insert", after: "b0", block: extra }]);
+  assert.deepEqual(applyOps(cloneBlocks([...before]), ops), [before[0], extra, before[1]]);
+});
+
+test("diff: a paste after a split follows the new paragraph", () => {
+  const before = doc("Hello world");
+  const after = doc("Hello ", "world", "one", "two");
+  const ops = diff(before, after);
+  assert.deepEqual(ops, [
+    { type: "split", blockId: "b0", at: 6, newId: "b1", attrs: after[1].attrs },
+    { type: "insert", after: "b1", block: after[2] },
+    { type: "insert", after: "b2", block: after[3] },
+  ]);
+  assert.deepEqual(applyOps(cloneBlocks(before), ops), after);
 });

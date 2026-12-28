@@ -414,7 +414,7 @@ export class RoomClient {
     const ops = this.undoOps(ch);
     this.undoing = how;
     if (ch.kind === "span") this.made = ops;
-    try { this.adapter.apply(ops, { by: this.pid, local: true }); this.local(); } finally { this.undoing = false; this.made = null; }
+    try { this.adapter.apply(ops, { by: this.pid }); this.local(); } finally { this.undoing = false; this.made = null; }
     this.on.carets?.();
     return true;
   }
@@ -534,23 +534,26 @@ export class RoomClient {
   sendTo(pid, msg) { return this.role === "host" && this.send({ type: "to", to: pid, msg }); }
   publicPeople() { return this.peopleList().map(({ me, client, key, asker, ...p }) => p); }
   sendPeople() { this.send({ type: "all", msg: { type: "people", people: this.publicPeople() } }); }
-  // A guest that comes back with a version still in the log gets what it missed; otherwise a snapshot.
-  catchUp(pid, v) {
-    const oldest = this.log.length ? this.log[0].v - 1 : this.v;
-    if (!Number.isInteger(v) || v > this.v || v < oldest) return this.snapshotTo(pid);
-    const client = this.people.get(pid)?.client;
+  /** The carets a guest gets: everyone's but its own, and the host's when there is one. */
+  caretsFor(pid) {
     const carets = Object.fromEntries([...this.carets].filter(([p]) => p !== pid));
     if (this.myCaret) carets.host = this.myCaret;
-    this.send({ type: "to", to: pid, msg: { type: "catchup", v: this.v, entries: this.log.filter((e) => e.v > v).map(({ v: ev, ops, by, client: c, seq }) => ({ v: ev, ops, by, client: c, seq })), seen: this.applied.get(client) ?? 0, people: this.publicPeople(), carets } });
+    return carets;
+  }
+  /** The oldest version the log can still bring up to date. */
+  oldest() { return this.log.length ? this.log[0].v - 1 : this.v; }
+  // A guest that comes back with a version still in the log gets what it missed; otherwise a snapshot.
+  catchUp(pid, v) {
+    if (!Number.isInteger(v) || v > this.v || v < this.oldest()) return this.snapshotTo(pid);
+    const client = this.people.get(pid)?.client;
+    this.send({ type: "to", to: pid, msg: { type: "catchup", v: this.v, entries: this.log.filter((e) => e.v > v).map(({ v: ev, ops, by, client: c, seq }) => ({ v: ev, ops, by, client: c, seq })), seen: this.applied.get(client) ?? 0, people: this.publicPeople(), carets: this.caretsFor(pid) } });
   }
   // `refused`: the seq of the guest's batch that the host will not take (not valid for this document). The guest
   // drops that batch instead of sending it again.
   snapshotTo(pid, { refused } = {}) {
     if (!this.people.has(pid)) return;
-    const carets = Object.fromEntries([...this.carets].filter(([p]) => p !== pid));
-    if (this.myCaret) carets.host = this.myCaret;
     const seen = this.applied.get(this.people.get(pid)?.client) ?? 0;
-    this.send({ type: "to", to: pid, msg: { type: "snapshot", v: this.v, doc: { blocks: this.shadow, meta: this.adapter.meta() }, people: this.publicPeople(), carets, seen, ...(refused != null ? { refused } : {}) } });
+    this.send({ type: "to", to: pid, msg: { type: "snapshot", v: this.v, doc: { blocks: this.shadow, meta: this.adapter.meta() }, people: this.publicPeople(), carets: this.caretsFor(pid), seen, ...(refused != null ? { refused } : {}) } });
   }
   commit(ops, by, client = null, seq = null) {
     this.v++;
@@ -563,9 +566,8 @@ export class RoomClient {
     const client = this.people.get(from)?.client;
     if (!this.people.has(from) || !Number.isInteger(seq)) return;
     if (client && seq <= (this.applied.get(client) ?? 0)) return; // a batch sent again that is already in
-    const oldest = this.log.length ? this.log[0].v - 1 : this.v;
     if (!validOps(ops, this.adapter.validAttrs)) return this.snapshotTo(from, { refused: seq });
-    if (!Number.isInteger(base) || base > this.v || base < oldest) return this.snapshotTo(from);
+    if (!Number.isInteger(base) || base > this.v || base < this.oldest()) return this.snapshotTo(from);
     try {
       let g = ops;
       for (const e of this.log) if (e.v > base) [g] = transformOps(g, e.ops, false);
@@ -653,7 +655,7 @@ export class RoomClient {
       try {
         const [mine] = transformOps(diff(base, this.live), diff(base, fresh), false);
         live = applyOps(cloneBlocks(fresh), mine);
-      } catch { live = fresh; } // a clash on the same block: the host's text wins
+      } catch { /* a clash on the same block: the host's text wins */ }
     }
     if (this.pending && seen >= this.pending.seq) this.seq = Math.max(this.seq, seen);
     Object.assign(this, { v, pending: null, resyncing: false, synced: true, joining: false, mine: [] });

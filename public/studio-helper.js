@@ -54,9 +54,7 @@ export function createStudioHelper({
   written = new Map(),
   onPrompter = () => {},
 } = {}) {
-  let connected = false;
   let videos = [];
-  let activeVideoId = "";
   const recognising = new Map(); // what recognise() is looking for in a file right now
 
   // A missing file has a version too: "none", so a save never lands on one that appeared meanwhile.
@@ -70,15 +68,16 @@ export function createStudioHelper({
   // that is still missing no change: one that was there and is gone was deleted by someone (saving.js diskConflict).
   // `version`: which text this handle last read or wrote, as the helper named it. A save sends it along, so the helper
   // refuses it (409) when another page or agent wrote in between. An older helper names none and refuses nothing.
-  function makeHandle(videoId, { title = "", role = "script", name = "script.md", version = "", absent = false } = {}) {
+  function makeHandle(videoId, { title = "" } = {}) {
+    const role = "script";
     return {
       helper: true,
-      absent,
+      absent: false,
       videoId,
       role,
-      name,
+      name: "script.md",
       title: title || videoId,
-      version,
+      version: "",
       async getFile() {
         const res = await client.readRole(videoId, role);
         this.version = versionIn(res);
@@ -172,16 +171,13 @@ export function createStudioHelper({
     const title = meta.title || meta.name || videoId;
     const handle = makeHandle(videoId, { title });
     if (!(await loadScript(handle, { mine, starter: mine ? `# ${title}\n\n` : null }))) return { action: "skip", reason: "not-opened", videoId };
-    activeVideoId = videoId;
     return { action: handle.absent ? "created" : "loaded", videoId };
   }
 
   async function onHelperReady(detail = {}) {
-    connected = true;
     if (Array.isArray(detail.videos)) videos = detail.videos;
-    const targetId = detail.activeId || videos[0]?.id || "";
-    if (!targetId) return { action: "none" };
-    activeVideoId = targetId;
+    const targetId = detail.activeId;
+    if (!targetId || !videoById(targetId)) return { action: "none" };
 
     const st = getState();
     if (st.guest || st.hasRoomLink) return { action: "skip", reason: "guest" };
@@ -211,14 +207,10 @@ export function createStudioHelper({
   }
 
   return {
-    client,
-    isConnected: () => connected,
-    activeVideoId: () => activeVideoId,
     makeHandle,
     recognise,
     savePrompter,
     writeHandle,
-    loadVideo,
     onHelperReady,
     onVideoSelect,
   };

@@ -348,7 +348,8 @@ test("top bar (Lex, 2026-10-29): Export last and primary with Export all first; 
   assert.equal(buttons.at(-1)[0], "exportBtn");
   assert.match(buttons.at(-1)[1], /\btb--primary\b/);
   assert.match(html, /id="exportMenu" popover>\s*<button class="menu-action menu-action--primary" type="button" data-export="all">/);
-  assert.match(html, /id="shareBtn"[^>]*class|class="tb tb--icon share__btn" id="shareBtn"/);
+  const share = html.match(/<button\b[^>]*\bid="shareBtn"[^>]*>/)?.[0].match(/\bclass="([^"]*)"/)?.[1].split(/\s+/) ?? [];
+  assert.ok(share.includes("tb--icon") && share.includes("share__btn"), "Share to edit is an icon button");
   assert.match(html, /id="agentBtn"[^>]*>.*data-icon="mcp"/);
   // The MCP mark until connected. A link waiting for the click never shows it: a named link shows that agent's logo,
   // one without a name the unknown agent's sparkle, never the chain Share shows as "Copy edit link".
@@ -383,8 +384,7 @@ test("top bar: a waiting link stands out from the plain agent button at every wi
 test("pairing in the tab: a waiting link never reads like the plain agent button, also without a name", () => {
   const label = new Function("agentBrand", `${fn("agentOfferLabel")}\nreturn agentOfferLabel;`)((n) => ({ name: n === "codex" ? "Codex" : n }));
   assert.equal(label("codex"), "Connect Codex", "a named link names its agent");
-  assert.equal(label(""), "Connect linked agent", "a link without a name says it comes from a link");
-  assert.notEqual(label(""), "Connect your agent", "so a click meant for the menu is not taken as a yes");
+  assert.equal(label(""), "Connect linked agent", "a link without a name says it comes from a link, so a click meant for the menu is not taken as a yes");
   for (const n of ["your agent", "Your Agent", "your-agent", " YOUR  agent "]) {
     assert.equal(label(n), "Connect linked agent", `a link named ${JSON.stringify(n)} does not copy the plain button`);
   }

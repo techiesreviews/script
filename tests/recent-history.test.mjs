@@ -3,15 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { createHandleStore } from "../public/handle-store.js";
+import { functionSource } from "./helpers.mjs";
 
 // Exercise the app's history boundary with storage failures, without starting its UI.
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-function functionSource(name) {
-  const start = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(source)?.index;
-  assert.notEqual(start, undefined, name);
-  return source.slice(start, source.indexOf("\n}", start) + 2);
-}
-const functions = ["sameFile", "recentScripts", "anySame", "without", "updateRecent"].map(functionSource).join("\n");
+const functions = ["sameFile", "storedRecent", "recentScripts", "anySame", "without", "updateRecent"].map(functionSource).join("\n");
 const handle = (name) => ({ name, isSameEntry: async (other) => other.name === name });
 const row = (name) => ({ handle: handle(name), name, at: 1 });
 
@@ -150,7 +146,7 @@ test("optional storage writes report success or failure and settle even when onl
   }
 });
 
-test("optional history failure never blocks an explicit browser-script deletion", async () => {
+test("a successful move to holding leaves cleanup to the recovery transaction", async () => {
   const old = { ...row("browser.md"), browser: true };
   const f = fixture([["recent", [{ name: old.name, at: 1, browser: true }]]]);
   const kept = { handle: old.handle, doc: "retained words and asks", writes: Promise.resolve() };
@@ -170,14 +166,14 @@ test("optional history failure never blocks an explicit browser-script deletion"
   assert.equal(kept.gone, true);
   assert.deepEqual(f.dropped, [old.name]);
   assert.equal(deleted, true);
-  assert.equal(keysDropped, true);
+  assert.equal(keysDropped, false);
   assert.equal(f.run("deleting.length"), 0);
 });
 
 test("a browser script another tab has open is not deleted, and nothing of it goes (TOOLS-656)", async () => {
   const old = { ...row("browser.md"), browser: true };
   // Open there already, or opened there while the delete waited for this tab's own saves.
-  for (const copies of [{ elsewhere: async () => true, remove: async () => assert.fail("not tried") }, { elsewhere: async () => false, remove: async () => false }]) {
+  for (const [copies, letGo] of [[{ elsewhere: async () => true, remove: async () => assert.fail("not tried") }, false], [{ elsewhere: async () => false, remove: async () => false }, true]]) {
     const f = fixture([["recent", [{ name: old.name, at: 1, browser: true }]]]);
     const kept = { handle: old.handle, browser: true, writes: Promise.resolve() }, saved = [], held = [];
     f.asides.push(kept);
@@ -191,13 +187,13 @@ test("a browser script another tab has open is not deleted, and nothing of it go
     f.context.nameShared = async () => false;
     f.context.dropKeys = () => assert.fail("its keys went");
     f.context.copies = copies;
-    f.context.holdOpen = async () => held.push(f.asides.length);
+    f.context.holdOpen = async () => held.push(f.asides.filter((s) => !s.gone).length);
     f.context.entry = old;
     f.run(`const deleting = [];\n${functionSource("deleteBrowserScript")}`);
     assert.equal(await f.run("deleteBrowserScript(entry)"), false);
     assert.deepEqual([f.asides[0], !!kept.gone, f.run("deleting.length")], [kept, false, 0]);
-    assert.deepEqual(saved, "gone" in kept ? [[kept, false]] : [], "what the agent changed while the delete waited is saved after all");
-    assert.deepEqual(held, "gone" in kept ? [0, 1] : [], "let go for the delete, and held again");
+    assert.deepEqual(saved, letGo ? [[kept, false]] : [], "what the agent changed while the delete waited is saved after all");
+    assert.deepEqual(held, letGo ? [0, 1] : [], "let go for the delete, and held again");
     assert.deepEqual(await f.names(), ["browser.md"]);
   }
 });

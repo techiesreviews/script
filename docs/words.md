@@ -12,7 +12,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **front matter** — the lines before the first section; the editor folds them away.
 - **spoken words** — the words Lex says out loud. *Not:* copy, content, text body.
 - **note** — a short bracketed line that is not spoken, such as `[SILENT: ]`. *Not:* reminder, stage direction. `code:` `note`. The `/` menu calls one kind "Silent note" (Lex picked "note", 2026-12-02).
-- **`/` menu** — the parts offered when you type `/` at the start of a line or after a space ("Type / for parts"): Hook, Intro, Problem, Point, Demo, Recap, Call to action, Close, Section, On screen, Silent note, B-roll (spoken lines only), Divider. `code:` `PARTS`.
+- **`/` menu** — the parts offered when you type `/` at the start of a line or after a space: Hook, Intro, Problem, Point, Demo, Recap, Call to action, Close, Section, On screen, Silent note, B-roll (spoken lines only), Divider. `code:` `PARTS`.
 - **bold words** — words marked with **B** or Ctrl/Cmd+B; they show orange and bold, like the prompter. *Not:* highlight, emphasis. `code:` `cue`, `**words**`; the agent's tools say cue too. Say "bold words" to Lex: in his prompter work a cue is a short speaking line (below).
 - **link** — words with an address, shown as their words; the prompter opens it as it is read.
 - **WordPress Dashboard** — what a script says in WordPress land (Lex, 2026-10-30, rule 13 of his script rules). *Not:* back end, backend, admin.
@@ -26,7 +26,10 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **new-script link** — a link with a script's words after `#new=`; opening it makes a new browser script with those words. *Not:* import link, share link.
 - **"The file changed on disk"** — the question shown when another program or tab changed the file: Save mine, or Open that version.
 - **"is gone" / Save a copy** — the line shown when the open script's file was renamed or deleted elsewhere; Save a copy puts its words in a new file. For a script the agent was still working in, the button is "Open it": it opens with its words, and offers the copy.
+- **Deleted scripts** holds browser scripts for at least 30 days while the browser keeps the site's data. **Undo** on the row and **Restore** here both make a copy. **Restored** shows the original name. **Try again** retries a failed restore.
 - **"In use elsewhere"** — what Delete says when another tab has the browser script open: nothing is deleted.
+- **"Choose the script again"** means the editor refreshed the menu because the file changed or could not be checked. **"List changed"** and **"Couldn’t delete file"** mean Delete stopped without removing the script.
+- **"This browser can’t undo Delete"** means the browser lacks a way to move or restore the script safely. The script stays where it is.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
 
 ## Asks and the agent

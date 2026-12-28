@@ -1,0 +1,655 @@
+import { test } from "node:test";
+import vm from "node:vm";
+import { functionSource } from "./helpers.mjs";
+import assert from "node:assert/strict";
+import { createLeftCopies, tabLocks } from "../public/saving.js";
+import { createDeletedScripts, RETENTION, trustedTime } from "../public/deleted-scripts.js";
+import { createDrafts } from "../public/drafts.js";
+
+const name = "beta.md", time = 1700000000000;
+const restoredPattern = /^beta-restored-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\.md$/;
+const file = (words = "first") => new File([words], name, { lastModified: time });
+const missing = () => new DOMException("Gone", "NotFoundError");
+const restoredDrafts = (m, n) => [...m.raw].filter(([key]) =>
+  key.startsWith("tabDraft:restore") && key.endsWith(":" + n)).map(([, value]) => value).sort();
+
+function setup() {
+  const hooks = {}, locks = tabLocks(), attempts = [];
+  const live = new Map([[name, file()]]), trash = new Map();
+  const history = { name, browser: true, at: 123 };
+  const db = new Map([["recent", [history]], ["broll:" + name, { name: "link" }], ["brollList:" + name, "shots"]]);
+  const raw = new Map([["draft:" + name, "draft"], ["tabDraft:abc:" + name, "words"], ["tabDraft:abc:other.md", "leave"]]);
+  function directory(files) {
+    const writers = new Set();
+    return {
+      files,
+      async *values() { for (const n of files.keys()) yield await this.getFileHandle(n); },
+      async getFileHandle(n, { create } = {}) {
+        if (create && files === live) {
+          attempts.push(n);
+          hooks.beforeCreate?.(n);
+        }
+        if (create && !files.has(n)) files.set(n, new File([], n));
+        if (!files.has(n)) throw missing();
+        const handle = {
+          name: n, kind: "file", isSameEntry: async h => h.name === n,
+          getFile: async () => files.get(n),
+          async createWritable(options = {}) {
+            if (writers.has(n)) throw new DOMException("Busy", "NoModificationAllowedError");
+            if (!hooks.ignoresMode && options.mode === "exclusive" && !hooks.allowsTwo) {
+              if (files === live) hooks.beforeLock?.(n);
+              writers.add(n);
+            }
+            let pending;
+            return {
+              async write(bytes) {
+                await hooks.beforeWrite?.(n);
+                if (hooks.writeQuota) throw new DOMException("Full", "QuotaExceededError");
+                pending = new File([bytes], n);
+              },
+              async close() {
+                if (hooks.closeQuota) throw new DOMException("Full", "QuotaExceededError");
+                files.set(n, hooks.badReadback ? file("wrong") : pending);
+                writers.delete(n);
+                hooks.afterClose?.(n);
+              },
+              async abort() { writers.delete(n); hooks.afterAbort?.(n); },
+            };
+          },
+          async move(to, dest) {
+            hooks.beforeMove?.();
+            if (hooks.failMove) throw Error("move failed");
+            if (!files.has(n)) throw missing();
+            assert.ok(!to.files.has(dest), "never overwrite an existing destination");
+            to.files.set(dest, files.get(n));
+            files.delete(n);
+            hooks.afterMove?.();
+          },
+        };
+        if (hooks.unsupported) delete handle.move;
+        return handle;
+      },
+      async removeEntry(n) {
+        assert.ok(files === trash, "never permanently delete an active script");
+        files.delete(n);
+      },
+    };
+  }
+  const dir = directory(live), holding = directory(trash);
+  const local = {
+    keys: () => [...raw.keys()], read: key => raw.get(key) ?? null,
+    write(key, value) { if (hooks.full || value === hooks.partial) throw Error("quota"); raw.set(key, value); },
+    remove: key => raw.delete(key),
+  };
+  const idb = {
+    async read(key) { hooks.beforeRead?.(key); return db.get(key); },
+    async put(key, value) { if (hooks.full) throw Error("quota"); db.set(key, value); },
+    async erase(key) { db.delete(key); },
+    async editRecent(change, pairs) {
+      hooks.beforeHistory?.();
+      if (hooks.full || hooks.historyQuota) throw Error("quota");
+      for (const [key, , old] of pairs) {
+        if ((db.get(key) ?? null) !== (old ?? null)) throw Error("changed");
+      }
+      const rows = change(db.get("recent"));
+      for (const [k,v] of pairs) db.set(k,v);
+      db.set("recent", rows);
+    },
+  };
+  function restart(precision = 0) {
+    return createDeletedScripts({ dir: async () => dir, holding: async () => holding, local, idb, locks,
+      precision, now: () => time, taken: async () => false, clock: async () => hooks.now ?? null });
+  }
+  const deleted = restart();
+  const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks, hold: deleted.hold });
+  const remove = async () => copies.remove(await copies.prepareRemoval((await copies.list())[0]));
+  return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts, locks };
+}
+
+test("Delete cannot interrupt a B-roll picture write and Restore keeps the finished picture", async () => {
+  const m = setup(), key = "brollList:" + name;
+  const picture = "B1 | River | data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await m.locks.request("script-editor:broll:" + name, { mode: "exclusive" }, async () => {
+    await assert.rejects(m.remove(), /In use elsewhere/);
+    assert.ok(m.live.has(name));
+    assert.equal(m.trash.size, 0);
+    m.db.set(key, picture);
+  });
+  const item = await m.remove();
+  const restored = await m.restart().restore(item.id);
+  assert.equal(m.db.get("brollList:" + restored), picture);
+  assert.equal(await m.live.get(restored).text(), "first");
+});
+
+// Recreate the browser inventory and Recents after a reload, keeping only persisted data.
+function reload(m) {
+  const copies = createLeftCopies({ store: new Map(), dir: async () => m.dir });
+  const read = async key => m.db.get(key);
+  const ctx = vm.createContext({
+    copies, browserSaving: true, idbGet: read, idbRead: read, recovery: async () => m.restart(),
+    idbSet: async (key, value) => { m.db.set(key, value); return true; },
+    recentQueue: Promise.resolve(), asides: [], lastHandle: null,
+    state: {}, store: new Map(), SAMPLE: { name: "demo.md" }, keyed: fn => fn(), idbLinkedNames: async () => [],
+    saving: { drafts: { all: () => [] } }, LS: "script-editor:", listKey: n => "brollList:" + n,
+    localStorage: { length: 0 },
+  });
+  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "updateRecent", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
+  return ctx;
+}
+
+for (const reason of ["writeQuota", "closeQuota", "historyQuota", "failed write"]) {
+  test(reason + " keeps an unfinished blank out of Recents without freeing its name", async () => {
+    const m = setup();
+    if (reason === "historyQuota") m.live.set(name, file(""));
+    const item = await m.remove();
+    if (reason === "failed write") m.hooks.beforeWrite = () => { throw Error("offline"); };
+    else m.hooks[reason] = true;
+    await assert.rejects(m.restart().restore(item.id), /Full|quota|offline/);
+    const [path] = m.attempts;
+    assert.equal(m.live.get(path).size, 0);
+    const page = reload(m);
+    assert.deepEqual(Array.from(await page.recentScripts(), r => r.name), []);
+    assert.equal((await page.scriptList()).recent.length, 0);
+    assert.ok((await page.nameTaken())(path.toUpperCase()));
+    await assert.rejects(page.copies.create(path, "new words"), { taken: true });
+    assert.equal((await m.restart().list())[0].id, item.id);
+    assert.ok(m.trash.has(item.id));
+    delete m.hooks.beforeWrite;
+    delete m.hooks[reason];
+    const restored = await m.restart().restore(item.id);
+    assert.notEqual(restored, path);
+    m.db.set("recent", []); // An intentionally blank restore still belongs in the inventory.
+    assert.deepEqual(Array.from(await reload(m).recentScripts(), r => r.name), [restored]);
+    assert.equal(await m.live.get(restored).text(), reason === "historyQuota" ? "" : "first");
+    assert.deepEqual(restoredDrafts(m, restored), ["draft", "words"]);
+    assert.equal(m.db.get("brollList:" + restored), "shots");
+    m.live.set(path, new File(["another tab"], path));
+    assert.ok((await reload(m).recentScripts()).some(row => row.name === path));
+    assert.equal(await m.live.get(path).text(), "another tab");
+  });
+}
+
+test("a refused creation cannot hide a future blank at the unused name", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.beforeCreate = () => { throw Error("creation refused"); };
+  await assert.rejects(m.restart().restore(item.id), /creation refused/);
+  const [path] = m.attempts;
+  assert.ok(!m.live.has(path));
+  m.live.set(path, new File([], path));
+  assert.equal((await reload(m).recentScripts())[0]?.name, path);
+});
+
+test("an offline restore check still lets other files enter and leave history", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.writeQuota = true;
+  await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+  const page = reload(m);
+  page.recovery = async () => { throw Error("offline"); };
+  assert.equal((await page.recentScripts())[0].name, m.attempts[0]);
+  const disk = { name: "disk.md", handle: { name: "disk.md" } };
+  await page.updateRecent(rows => [disk, ...rows]);
+  assert.deepEqual(Array.from(m.db.get("recent"), r => r.name), [disk.name]);
+  assert.deepEqual(Array.from(await page.recentScripts(), r => r.name), [disk.name, m.attempts[0]]);
+  await page.updateRecent(rows => rows.filter(r => r.name !== disk.name));
+  assert.equal(m.db.get("recent").length, 0);
+  assert.equal((await reload(m).recentScripts()).length, 0);
+});
+
+test("another tab writes during the check for an unfinished blank", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.closeQuota = true;
+  await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+  const [path] = m.attempts;
+  m.hooks.beforeRead = key => {
+    if (key === "pendingRestore:" + path) m.live.set(path, new File(["new words"], path));
+  };
+  const [row] = await reload(m).recentScripts();
+  assert.equal(row.name, path);
+  assert.equal(await row.file.text(), "new words");
+});
+
+for (const detail of ["draft", "broll", "brollList", "recent"]) {
+  test("a blank with another tab's " + detail + " stays visible", async () => {
+    const m = setup(), item = await m.remove();
+    m.hooks.writeQuota = true;
+    await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+    const [path] = m.attempts;
+    if (detail === "recent") m.db.set("recent", [{ browser: true, name: path }]);
+    else if (detail === "draft") m.raw.set("tabDraft:abc:" + path, "another draft");
+    else m.db.set(detail + ":" + path, "other shots");
+    assert.equal((await reload(m).recentScripts())[0].name, path);
+  });
+}
+
+test("untracked blank scripts and a competing tab's words remain visible after failed restoration", async () => {
+  const m = setup(), item = await m.remove();
+  const blank = "beta-restored-" + crypto.randomUUID().replaceAll("-", "") + ".md";
+  m.live.set(blank, new File([], blank));
+  m.live.set(name, file(""));
+  m.hooks.writeQuota = true;
+  await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+  const [path] = m.attempts;
+  m.live.set(path, new File(["new words"], path));
+  m.raw.set("draft:" + path, "their draft");
+  m.db.set("brollList:" + path, "their shots");
+  const names = Array.from(await reload(m).recentScripts(), r => r.name);
+  assert.deepEqual(names.sort(), [blank, name, path].sort());
+  assert.equal(m.raw.get("draft:" + path), "their draft");
+  assert.equal(m.db.get("brollList:" + path), "their shots");
+});
+
+for (const action of ["discard", "save"]) {
+  test(action + " retires a recovered draft without querying another tab's locks", async () => {
+    const m = setup();
+    m.raw.delete("draft:" + name);
+    m.raw.set("tabDraft:abc:" + name, JSON.stringify({ text: "unsaved", at: 2 }));
+    const item = await m.remove();
+    const key = await m.restart().restore(item.id);
+    const store = {
+      keys: prefix => [...m.raw.keys()].filter(k => k.startsWith(prefix)),
+      get: k => JSON.parse(m.raw.get(k) ?? "null"),
+      set: (k, draft) => m.raw.set(k, JSON.stringify(draft)), del: k => m.raw.delete(k),
+    };
+    const open = tab => createDrafts({ store, tab, gone: async () => false });
+    const drafts = open("editor");
+    const live = "tabDraft:restore123-1:" + key;
+    store.set(live, { text: "another tab", at: 1 });
+    const copy = drafts.offer(key, "first");
+    assert.equal(copy.draft.text, "unsaved");
+    if (action === "discard") drafts.discard(copy);
+    else {
+      drafts.restore(copy);
+      drafts.keep(key, copy.draft);
+      drafts.wrote(key, copy.draft.text);
+    }
+    drafts.keep(key, { text: "newer" });
+    drafts.wrote(key, "newer");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(m.raw.has(copy.id), false);
+    assert.equal(open("another").offer(key, "newer").draft.text, "another tab");
+    assert.equal(store.get(live).text, "another tab");
+  });
+}
+
+for (const [label, words] of [["identical replacement", "first"], ["outside writer after final check", "other"]]) {
+  test(label + " remains recoverable with its metadata", async () => {
+    const m = setup();
+    m.hooks.beforeMove = () => m.live.set(name, file(words));
+    const item = await m.remove();
+    assert.equal(await m.trash.get(item.id).text(), words);
+    assert.ok(!m.live.has(name));
+    assert.deepEqual(m.db.get("recent"), []);
+    assert.equal(m.raw.has("draft:" + name), false);
+    assert.equal(m.db.get("brollList:" + name), null);
+    delete m.hooks.beforeMove;
+    const recovery = m.restart();
+    assert.equal((await recovery.list())[0].id, item.id);
+    const restored = await recovery.restore(item.id);
+    assert.match(restored, restoredPattern);
+    assert.deepEqual(m.attempts, [restored]);
+    assert.ok(!m.live.has(name));
+    assert.equal(await m.live.get(restored).text(), words);
+    assert.deepEqual(m.db.get("recent"), [{ ...m.history, name: restored }]);
+    assert.deepEqual(m.db.get("broll:" + restored), { name: "link" });
+    assert.equal(m.db.get("brollList:" + restored), "shots");
+    assert.deepEqual(restoredDrafts(m, restored), ["draft", "words"]);
+    assert.equal(m.raw.get("tabDraft:abc:other.md"), "leave");
+    assert.deepEqual(await recovery.list(), []);
+    assert.equal(await m.trash.get(item.id).text(), words);
+    await assert.rejects(recovery.restore(item.id));
+  });
+}
+
+for (const words of ["", "outside"]) {
+  test("a late " + (words ? "nonempty" : "zero-byte") + " file at the old name stays untouched", async () => {
+    const m = setup(), item = await m.remove();
+    const rival = file(words);
+    m.hooks.beforeCreate = () => m.live.set(name, rival);
+    const restored = await m.restart().restore(item.id);
+    assert.match(restored, restoredPattern);
+    assert.deepEqual(m.attempts, [restored]);
+    assert.equal(m.live.get(name), rival);
+    assert.equal(await m.live.get(name).text(), words);
+    assert.equal(await m.live.get(restored).text(), "first");
+    assert.deepEqual(restoredDrafts(m, name), []);
+    assert.equal(m.db.get("brollList:" + name), null);
+    assert.ok(!m.db.get("recent").some(r => r.name === name));
+  });
+}
+
+test("long Unicode titles keep their extension and fit without splitting characters", async () => {
+  const m = setup(), item = await m.remove();
+  m.db.get("deletedScript:" + item.id).name = "Film 🎥".repeat(35) + ".markdown";
+  const restored = await m.restart().restore(item.id);
+  assert.match(restored, /^Film 🎥.*-restored-[0-9a-f]{32}\.markdown$/u);
+  assert.ok(Buffer.byteLength(restored) <= 255);
+  assert.ok(restored.slice(0, -".markdown".length).length <= 100);
+  assert.equal(Buffer.from(restored).toString(), restored);
+  assert.equal(JSON.parse(m.raw.get("restoredTitle:" + restored)), "Film 🎥".repeat(35) + ".markdown");
+});
+
+test("a replacement and its own metadata survive deletion cleanup and restore", async () => {
+  const m = setup();
+  m.hooks.afterMove = () => {
+    m.live.set(name, file("replacement"));
+    m.raw.set("draft:" + name, "new draft");
+    m.db.set("brollList:" + name, "new shots");
+    m.db.set("recent", [{name, browser:true, at:456}]);
+  };
+  const item = await m.remove();
+  delete m.hooks.afterMove;
+  const restored = await m.restart().restore(item.id);
+  assert.notEqual(restored, name);
+  assert.equal(await m.live.get(name).text(), "replacement");
+  assert.equal(await m.live.get(restored).text(), "first");
+  assert.equal(m.raw.get("draft:" + name), "new draft");
+  assert.deepEqual(restoredDrafts(m, restored), ["draft", "words"]);
+  assert.equal(m.db.get("brollList:" + name), "new shots");
+  assert.equal(m.db.get("brollList:" + restored), "shots");
+  assert.ok(m.db.get("recent").some(r => r.name === name && r.at === 456));
+});
+
+for (const reason of ["unsupported", "full", "failMove", "ignoresMode", "allowsTwo"]) {
+  test(reason + " before move leaves the original intact", async () => {
+    const m = setup();
+    m.hooks[reason] = true;
+    if (["ignoresMode", "allowsTwo", "unsupported"].includes(reason)) {
+      await assert.rejects(m.remove(), { name: "NotSupportedError" });
+    } else await assert.rejects(m.remove());
+    assert.equal(await m.live.get(name).text(), "first");
+    assert.equal(m.raw.get("draft:" + name), "draft");
+    assert.equal(m.db.get("brollList:" + name), "shots");
+    assert.deepEqual(await m.restart().list(), []);
+  });
+}
+
+test("a crash just after moving and a full disk on restore leave a recoverable file", async () => {
+  const m = setup();
+  m.hooks.afterMove = () => { throw Error("crash"); };
+  const recovered = await m.remove();
+  delete m.hooks.afterMove;
+  const [item] = await m.restart().list();
+  assert.deepEqual(recovered, item);
+  assert.equal(await m.trash.get(item.id).text(), "first");
+  m.hooks.full = true;
+  await assert.rejects(m.restart().restore(item.id));
+  assert.equal((await m.restart().list()).length, 1);
+  m.hooks.full = false;
+  const restored = await m.restart().restore(item.id);
+  assert.equal(await m.live.get(restored).text(), "first");
+  assert.deepEqual(restoredDrafts(m, restored), ["draft", "words"]);
+});
+
+test("expiry uses only a held id and 30 trusted days, never a reused name or the device clock", async () => {
+  const m = setup(), item = await m.remove();
+  m.live.set(name, file("new"));
+  const d = m.restart();
+  for (const now of [null, time, time - RETENTION, time + RETENTION - 1]) {
+    m.hooks.now = now;
+    await d.expire();
+    assert.ok(m.trash.has(item.id));
+  }
+  m.hooks.now = time + RETENTION;
+  m.hooks.full = true;
+  await assert.rejects(d.expire(), /quota/);
+  assert.ok(m.trash.has(item.id));
+  m.hooks.full = false;
+  await d.expire();
+  assert.ok(!m.trash.has(item.id));
+  assert.equal(await m.live.get(name).text(), "new");
+});
+
+test("an offline, cached or skewed date never advances expiry", async () => {
+  const reply = (date, age) => async () => new Response(null, {headers:{date:new Date(date).toUTCString(), ...(age === undefined ? {} : { age })}});
+  assert.equal(await trustedTime(reply(time), time), time);
+  assert.equal(await trustedTime(reply(time, "0"), time), time);
+  assert.equal(await trustedTime(reply(time, "1"), time), null);
+  assert.equal(await trustedTime(reply(time, "0"), time + RETENTION), null);
+  assert.equal(await trustedTime(async () => { throw Error("offline"); }, time), null);
+});
+
+test("later writes to the old keys survive even before a replacement file appears", async () => {
+  const m = setup();
+  m.hooks.beforeMove = () => {
+    m.raw.set("draft:" + name, "new draft");
+    m.db.set("broll:" + name, { name: "new link" });
+    m.db.set("brollList:" + name, "new list");
+    m.db.set("recent", [{ name, at: 777, browser: true }]);
+  };
+  const item = await m.remove();
+  delete m.hooks.beforeMove;
+  assert.equal(m.raw.get("draft:" + name), "new draft");
+  assert.deepEqual(m.db.get("broll:" + name), { name: "new link" });
+  assert.equal(m.db.get("brollList:" + name), "new list");
+  assert.equal(m.db.get("recent")[0].at, 777);
+  const restored = await m.restart().restore(item.id);
+  assert.notEqual(restored, name);
+  assert.equal(m.db.get("brollList:" + restored), "shots");
+});
+
+test("a replacement between close and readback keeps its own words and the recovery record", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.afterClose = n => {
+    m.live.set(n, file("competitor"));
+    m.db.set("brollList:" + n, "new shots");
+    m.raw.set("draft:" + n, "their draft");
+  };
+  await assert.rejects(m.restart().restore(item.id));
+  assert.equal((await m.restart().list())[0].id, item.id);
+  assert.equal(await m.trash.get(item.id).text(), "first");
+  const [intercepted] = m.attempts;
+  assert.match(intercepted, restoredPattern);
+  assert.equal(await m.live.get(intercepted).text(), "competitor");
+  assert.equal(m.raw.get("draft:" + intercepted), "their draft");
+  assert.equal(m.db.get("brollList:" + intercepted), "new shots");
+  delete m.hooks.afterClose;
+  const restored = await m.restart().restore(item.id);
+  assert.notEqual(restored, intercepted);
+  assert.equal(await m.live.get(intercepted).text(), "competitor");
+  assert.equal(await m.live.get(restored).text(), "first");
+  assert.equal(m.db.get("brollList:" + restored), "shots");
+  assert.deepEqual(restoredDrafts(m, restored), ["draft", "words"]);
+});
+
+test("the HTTP date has only second precision so it cannot start the timer early", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.now = time;
+  await m.restart(1000).expire();
+  m.hooks.now = time + RETENTION;
+  await m.restart(1000).expire();
+  assert.ok(m.trash.has(item.id));
+  m.hooks.now += 1000;
+  await m.restart(1000).expire();
+  assert.ok(!m.trash.has(item.id));
+});
+
+test("if a move finishes before reporting an error, the row can still offer Undo", async () => {
+  const m = setup();
+  m.hooks.afterMove = () => { throw Error("move response lost"); };
+  const removed = await m.remove();
+  assert.equal(removed.id, (await m.restart().list())[0].id);
+});
+
+test("a private file with a missing record can be restored but never expires", async () => {
+  const m = setup(), item = await m.remove();
+  m.db.delete("deletedScript:" + item.id);
+  const recovery = m.restart();
+  assert.equal((await recovery.list())[0]?.id, item.id);
+  m.hooks.now = time;
+  await recovery.expire();
+  m.hooks.now += 2 * RETENTION;
+  await recovery.expire();
+  assert.ok(m.trash.has(item.id));
+  const recovered = await recovery.restore(item.id);
+  assert.match(recovered, /\.md$/);
+  assert.equal(await m.live.get(recovered).text(), "first");
+});
+
+test("reusing a name and deleting it again gives each file its own deadline", async () => {
+  const m = setup(), first = await m.remove();
+  m.hooks.now = time;
+  await m.deleted.expire();
+  m.live.set(name, file("two"));
+  const second = await m.remove();
+  m.hooks.now = time + RETENTION;
+  await m.restart().expire();
+  assert.ok(!m.trash.has(first.id));
+  assert.equal(await m.trash.get(second.id).text(), "two");
+  assert.equal((await m.restart().list()).length, 1);
+});
+
+test("list undated files last and hide recovery once all copies are restored", async () => {
+  const m = setup();
+  assert.equal(await m.deleted.hasDeleted(), false);
+  const first = await m.remove();
+  m.db.delete("deletedScript:" + first.id);
+  m.live.set(name, file("two"));
+  const second = await m.remove();
+  assert.deepEqual((await m.deleted.list()).map(x => x.id), [second.id, first.id]);
+  await m.deleted.restore(first.id);
+  assert.equal(await m.deleted.hasDeleted(), true);
+  await m.deleted.restore(second.id);
+  assert.equal(await m.deleted.hasDeleted(), false);
+});
+
+test("a draft quota failure keeps the archive and retries without clearing any key", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.partial = "words";
+  await assert.rejects(m.restart().restore(item.id));
+  assert.ok(m.trash.has(item.id));
+  const [partial] = m.attempts;
+  assert.deepEqual(restoredDrafts(m, partial), ["draft"]);
+  assert.equal((await m.restart().list())[0].id, item.id);
+  delete m.hooks.partial;
+  const fresh = await m.restart().restore(item.id);
+  assert.notEqual(fresh, partial);
+  assert.deepEqual(restoredDrafts(m, fresh), ["draft", "words"]);
+});
+
+test("starting one item's clock cannot expire other files on the Delete click", async () => {
+  const m = setup(), first = await m.remove();
+  m.hooks.now = time;
+  await m.deleted.expire();
+  m.live.set(name, file("two"));
+  const second = await m.remove();
+  m.hooks.now += RETENTION;
+  await m.deleted.expire(second.id);
+  assert.ok(m.trash.has(first.id));
+  assert.equal(m.db.get("deletedScript:" + second.id).since, m.hooks.now);
+});
+
+test("a competing file created at the last open wins the name, even without editor locks", async () => {
+  const m = setup(), item = await m.remove();
+  let intercepted;
+  m.hooks.beforeLock = n => {
+    if (intercepted) return;
+    intercepted = n;
+    m.live.set(n, file("competitor"));
+    m.raw.set("draft:" + n, "their draft");
+    m.db.set("recent", [{ name: n, at: 777, browser: true }]);
+    m.db.set("brollList:" + n, "their shots");
+  };
+  const fresh = await m.restart().restore(item.id);
+  assert.deepEqual(m.attempts, [intercepted, fresh]);
+  assert.match(intercepted, restoredPattern);
+  assert.match(fresh, restoredPattern);
+  assert.notEqual(fresh, intercepted);
+  assert.equal(await m.live.get(intercepted).text(), "competitor");
+  assert.equal(m.raw.get("draft:" + intercepted), "their draft");
+  assert.equal(m.db.get("brollList:" + intercepted), "their shots");
+  assert.ok(m.db.get("recent").some(r => r.name === intercepted && r.at === 777));
+  assert.equal(await m.live.get(fresh).text(), "first");
+  assert.deepEqual(restoredDrafts(m, fresh), ["draft", "words"]);
+  assert.equal(m.db.get("brollList:" + fresh), "shots");
+});
+
+test("a writer that ignores Web Locks cannot enter between the empty check and write", async () => {
+  const m = setup(), item = await m.remove();
+  let blocked;
+  m.hooks.beforeWrite = async n => {
+    const target = await m.dir.getFileHandle(n);
+    await assert.rejects(target.createWritable(), { name: "NoModificationAllowedError" });
+    blocked = n;
+  };
+  const restored = await m.restart().restore(item.id);
+  assert.match(blocked, restoredPattern);
+  assert.equal(blocked, restored);
+  assert.equal(await m.live.get(restored).text(), "first");
+});
+
+test("a failed probe cancellation still reports an unsupported browser", async t => {
+  const m = setup();
+  m.hooks.allowsTwo = true;
+  const warn = t.mock.method(console, "warn", () => {});
+  m.hooks.afterAbort = () => { throw Error("abort failed"); };
+  await assert.rejects(m.remove(), { name: "NotSupportedError" });
+  assert.equal(warn.mock.callCount(), 2);
+  assert.equal(await m.live.get(name).text(), "first");
+});
+
+for (const stage of ["write", "readback"]) {
+  test(stage + " failure stays primary when abort also fails", async t => {
+    const m = setup(), item = await m.remove();
+    const warn = t.mock.method(console, "warn", () => {});
+    const full = new DOMException("Full", "QuotaExceededError");
+    if (stage === "write") m.hooks.beforeWrite = () => { throw full; };
+    else m.hooks.badReadback = true;
+    m.hooks.afterAbort = n => { if (restoredPattern.test(n)) throw Error("abort failed"); };
+    await assert.rejects(m.restart().restore(item.id), stage === "write" ? error => error === full : /Restored file changed/);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /cancel/i);
+    assert.equal(await m.trash.get(item.id).text(), "first");
+    assert.equal((await m.restart().list())[0].id, item.id);
+  });
+}
+
+for (const reason of ["ignoresMode", "allowsTwo", "badReadback", "writeQuota", "closeQuota", "historyQuota"]) {
+  test(reason + " at restore keeps the full original available after restart", async () => {
+    const m = setup(), item = await m.remove();
+    m.hooks.now = time;
+    await m.deleted.expire();
+    m.hooks[reason] = true;
+    await assert.rejects(m.restart().restore(item.id));
+    m.hooks[reason] = false;
+    m.hooks.now += 2 * RETENTION;
+    await m.restart().expire();
+    assert.equal((await m.restart().list())[0].id, item.id);
+    assert.equal(await m.trash.get(item.id).text(), "first");
+    const fresh = await m.restart().restore(item.id);
+    assert.equal(await m.live.get(fresh).text(), "first");
+    assert.deepEqual(restoredDrafts(m, fresh), ["draft", "words"]);
+    assert.equal(m.db.get("brollList:" + fresh), "shots");
+  });
+}
+
+test("a newer history row cannot be replaced during the restore transaction", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.beforeHistory = () => m.db.set("recent", [{ name: m.attempts[0], at: 777, browser: true }]);
+  await assert.rejects(m.restart().restore(item.id));
+  const [path] = m.attempts;
+  assert.match(path, restoredPattern);
+  assert.deepEqual(m.db.get("recent"), [{ name: path, at: 777, browser: true }]);
+  assert.ok(!m.db.has("brollList:" + path));
+  assert.equal((await m.restart().list())[0].id, item.id);
+});
+
+test("a draft from the original tab arriving during restore keeps its own slot", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.beforeHistory = () => m.raw.set("tabDraft:abc:" + m.attempts[0], "new draft");
+  await assert.rejects(m.restart().restore(item.id));
+  const [path] = m.attempts;
+  assert.match(path, restoredPattern);
+  assert.equal(m.raw.get("tabDraft:abc:" + path), "new draft");
+  assert.deepEqual(restoredDrafts(m, path), ["draft", "words"]);
+  assert.equal((await m.restart().list())[0].id, item.id);
+});
+
+test("restoring a legacy B-roll list uses the guarded database write", async () => {
+  const m = setup();
+  m.db.delete("brollList:" + name);
+  m.raw.set("brollList:" + name, JSON.stringify("old shots"));
+  const item = await m.remove();
+  const restored = await m.restart().restore(item.id);
+  assert.equal(m.db.get("brollList:" + restored), "old shots");
+  assert.ok(!m.raw.has("brollList:" + restored));
+});

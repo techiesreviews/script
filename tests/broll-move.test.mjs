@@ -27,7 +27,7 @@ function movement() {
   const context = { state, broll, Doc, Broll, shotById, covered: (shot) => (shot.blockIds || []).filter((id) => Doc.blockById(state.doc, id)),
     Changes, Date, UNDO_LIMIT: 300, TYPING_GROUP_MS: 1000, together: null,
     getCaret: () => null, byId: (id) => Doc.blockById(state.doc, id),
-    followAnchors() {}, reanchorAll() {}, renderAll() {}, hideBar() {}, changed() {}, emit() {},
+    followAnchors() {}, reanchorAll() {}, renderAll() {}, hideBar() {}, changed() {},
     changeList: (mutate) => {
       const gate = hold, fails = broken, saving = slow; hold = null; broken = false; slow = null;
       const run = queue.then(async () => {
@@ -43,7 +43,7 @@ function movement() {
     },
     syncFlags() {}, renderBroll() {}, renderBrollMarks() {}, dropGoneSuggestions() {}, openShotCard() {}, shotFrameAnchor() {}, failShotCard() {},
     // A selection across paragraphs (TOOLS-470) is never drawn here.
-    setSpan() {}, brollApi: null, Span: null,
+    setSpan() {}, brollApi: null,
   };
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const history = app.slice(app.indexOf("function checkpoint("), app.indexOf("/* ---------- Ask anchors follow edits"));

@@ -185,7 +185,7 @@ test("typing over whole paragraphs from their very start, first key with no lett
   const end = Doc.contentOf(Doc.blockById(doc, p3)).length;
   for (const key of ["\"", "(", " "]) {
     const r = Span.replaceSpan(doc, Span.spanOf(doc, at(doc, 2, 0), at(doc, 4, end)), key);
-    assert.ok(r.typed > 0, `${JSON.stringify(key)} is put in`);
+    assert.equal(Doc.contentOf(Doc.blockById(r.doc, r.id)), key, `${JSON.stringify(key)} is put in`);
     assert.deepEqual(Span.followShots(r.doc, shots, r), [
       { id: "B1", blockIds: [p4], moved: true },
       { id: "B2", blockIds: [p4], moved: true },

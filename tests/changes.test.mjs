@@ -263,7 +263,7 @@ test("the agent's caret: at the newest marked change with Undo; Undo moves it to
   let c = agentCaret(asks, doc, host);
   assert.deepEqual([c.blockId, c.offset, c.undo, c.askId, c.name], [q.id, 6, true, second.id, "Claude"]);
   assert.equal(agentCaret(asks, doc).undo, false, "no Undo without the right to it");
-  C.undo(doc, D.blockById(doc, q.id) && asks.find((a) => a.id === c.askId));
+  C.undo(doc, asks.find((a) => a.id === c.askId));
   assert.equal(text(doc, q.id), "A second line.");
   c = agentCaret(asks, doc, host);
   assert.deepEqual([c.blockId, c.offset, c.askId], [p.id, 8, first.id]);

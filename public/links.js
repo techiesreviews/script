@@ -3,12 +3,12 @@
 //   "- Label: https://full-address"  a link line of its own (the first one under a heading opens with the section)
 // The editor keeps the Markdown as it is; these find the links in a block's content, give the spoken words without
 // them, and put the agent's links (answer kind "links") into the text. Pure: no DOM.
-import { addLink, spokenView } from "./cues.js";
+import { addLink, changed, linkRanges, spokenView } from "./cues.js";
 
 // The prompter's own patterns: link words hold no brackets and at least one letter that is not a space; the address
 // may hold one level of brackets, as Wikipedia addresses do.
 const TEXT_LINK = /\[([^[\]]*[^\s[\]][^[\]]*)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/gi;
-export const LINK_LINE_RE = /^-\s*(?:(.+?):\s+)?(https?:\/\/\S+)\s*$/;
+const LINK_LINE_RE = /^-\s*(?:(.+?):\s+)?(https?:\/\/\S+)\s*$/;
 const ADDRESS_RE = /^https?:\/\/(?:[^\s()]|\([^\s()]*\))+$/i;
 export const LINK_LIMITS = { links: 30, url: 2000 };
 const WORDY = /[\p{L}\p{N}]/u;
@@ -47,16 +47,6 @@ export function typedAddress(text) {
   return safeUrl(url) && new URL(url).hostname.includes(".") ? url : null;
 }
 
-// Ranges a new link may not touch: the text links already there and the link lines.
-function taken(content) {
-  const out = textLinks(content).map((l) => [l.start, l.end]);
-  let at = 0;
-  for (const line of content.split("\n")) {
-    if (isLinkLine(line)) out.push([at, at + line.length]);
-    at += line.length + 1;
-  }
-  return out;
-}
 export const overlaps = (ranges, s, e) => ranges.some(([a, b]) => s < b && e > a);
 // A quote that starts or ends with a letter or digit is linked only on whole words ("AI" not inside "MAIL").
 const wholeWords = (content, s, e) => !(WORDY.test(content[s] ?? "") && WORDY.test(content[s - 1] ?? "")) && !(WORDY.test(content[e - 1] ?? "") && WORDY.test(content[e] ?? ""));
@@ -78,7 +68,7 @@ const oneSpace = (text) => text.replace(/\s+/g, " ");
  * from…to is the changed stretch in the old content, delta the change in length), skipped: [{ quote, why }] }.
  */
 export function planLinks(segments, links, { others = [] } = {}) {
-  const state = segments.map((s) => ({ ...s, view: spokenView(s.content, { lines: true }), taken: taken(s.content), avoid: s.avoid || [], picks: [] }));
+  const state = segments.map((s) => ({ ...s, view: spokenView(s.content, { lines: true }), taken: linkRanges(s.content), avoid: s.avoid || [], picks: [] }));
   const skipped = [], seen = new Set();
   for (const link of links || []) {
     const quote = String(link?.quote ?? "").trim(), url = link?.url;
@@ -140,10 +130,7 @@ function put(content, picks) {
     if (!r) return null;
     next = r.content;
   }
-  let from = 0, end = 0;
-  while (from < content.length && from < next.length && content[from] === next[from]) from++;
-  while (end < content.length - from && end < next.length - from && content[content.length - 1 - end] === next[next.length - 1 - end]) end++;
-  return { content: next, from, to: content.length - end };
+  return changed(content, next);
 }
 
 /* Closed links in the editor (app.js): a link shows only its words while the caret is outside it. `link` is one of

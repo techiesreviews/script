@@ -23,7 +23,6 @@ h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute
 svg .s{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 svg .l{fill:none;stroke:var(--soft);stroke-width:2;stroke-linecap:round}
 svg .o{fill:none;stroke:var(--orange);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-svg .of{fill:var(--orange);stroke:none}
 svg .mv{fill:none;stroke:var(--orange);stroke-width:1.6;stroke-dasharray:4 4;stroke-linecap:round}
 svg text{fill:var(--ink);font:600 11px var(--font-sans)}
 </style></head><body>
@@ -45,7 +44,7 @@ const tick=(x,y,c='o')=>P(`M${x} ${y}l5 5l10-11`,c);
 const person=(x,y)=>C(x,y,9)+P(`M${x} ${y+9}v26M${x} ${y+16}l-12 10M${x} ${y+16}l12 10M${x} ${y+35}l-9 18M${x} ${y+35}l9 18`);
 const browser=(x,y,w,h)=>R(x,y,w,h)+L(x,y+14,x+w,y+14,'s')+C(x+8,y+7,2,'s')+C(x+15,y+7,2,'s')+C(x+22,y+7,2,'s');
 const SK={
-B1:R(70,22,100,96)+lines(84,46,0,0)+L(86,44,86,60,'o')+C(210,36,14)+P('M210 28v8l6 4'),
+B1:R(70,22,100,96)+L(86,44,86,60,'o')+C(210,36,14)+P('M210 28v8l6 4'),
 B2:browser(30,16,180,104)+lines(44,42,7,150,10)+P('M222 50v50','mv')+P('M216 92l6 9l6-9','o'),
 B3:R(20,40,100,54)+T(70,72,'“In this video…”','middle')+L(28,52,112,86,'o')+L(28,86,112,52,'o')+R(140,40,100,54)+T(190,72,'“Your site…”','middle')+tick(184,100)+P('M124 67h12','mv'),
 B4:C(40,48,14)+P('M36 44q6-6 10 2q0 6-6 8')+R(70,30,170,14,'s',4)+P('M150 52v10','mv')+R(70,70,50,14,'s',4)+R(130,70,50,14,'s',4)+R(190,70,50,14,'s',4)+P('M95 52l0 14M155 52l0 14M215 52l0 14','mv'),

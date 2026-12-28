@@ -21,6 +21,8 @@ export const ACTIONS = {
   sketch: { name: "Ask for sketches", instruction: "Draw a simple storyboard sketch for each listed B-roll shot: an SVG line drawing with viewBox 0 0 260 140, using only g, path, rect, circle, ellipse, line, polyline, polygon and text, with class s (ink line), l (soft line), o (orange accent) or mv (dashed orange movement). No colours, styles or images. Send each one with sketch_shot." },
 };
 export const OPEN_STATUSES = ["waiting", "taken", "answered"];
+/** An ask answered with B-roll changes. */
+export const isBrollAnswer = (a) => a.status === "answered" && a.answer?.kind === "broll";
 export const WORDS_PER_MINUTE = 160;
 export const MESSAGE_MAX = 200;
 // Limits for answers from an agent (shared with the Worker's tool schemas).
@@ -215,7 +217,7 @@ export function setContent(doc, id, content) {
     const lead = parsed.blocks[0].sep;
     const at = indexOf(doc, id);
     let pos = 0;
-    const made = parsed.blocks.map((pb, i) => {
+    parsed.blocks.forEach((pb, i) => {
       const last = i === parsed.blocks.length - 1;
       const head = pb.type === "heading" || pb.type === "title";
       const b = i === 0 ? block : { id: freshId(doc), type: pb.type, text: "", sep: eolize(pb.sep) };
@@ -233,9 +235,7 @@ export function setContent(doc, id, content) {
       b.text = eolize(text);
       result.pieces[i] = { id: b.id, start, prefix: head ? prefixOf(b).length : 0 };
       if (i > 0) { doc.blocks.splice(at + i, 0, b); result.created.push(b); }
-      return b;
     });
-    void made;
   }
   normalizeTitles(doc);
   // A script has one title: a "# " line that stays plain text (or became the title) hides what it hides now.
@@ -345,7 +345,7 @@ export function titleOf(doc) {
 }
 
 /* ---------- Exports ---------- */
-const collapse = (s) => s.replace(/[ \t]*\r?\n[ \t]*/g, " ").replace(/\s+/g, " ").trim();
+const collapse = (s) => s.replace(/\s+/g, " ").trim();
 const spokenParas = (doc) => outline(doc).sections.filter((s) => s.spoken).flatMap((s) => s.blocks.filter((b) => b.type === "para"));
 
 // The camera script shows only the spoken words: a link's words without its address, no link lines.
@@ -419,7 +419,7 @@ export function exportPrompter(doc) {
 export const PROMPTER_SITE = "https://prompter.techies.tools";
 export const PROMPTER_MAX_CHARS = 100_000;
 
-function toBase64Url(bytes) {
+export function toBase64Url(bytes) {
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -495,7 +495,7 @@ export function makeAsk(doc, { blockId, start, end, action, instruction, by, sco
     id: newId(10),
     scope,
     action,
-    instruction: (instruction ?? ACTIONS[action]?.instruction ?? "").trim() || ACTIONS[action]?.instruction || "",
+    instruction: instruction?.trim() || ACTIONS[action]?.instruction || "",
     by,
     createdAt: now.toISOString(),
     status: "waiting",
@@ -594,6 +594,14 @@ export function moveAsks(asks, fromId, toId, fromStart, shift) {
   }
   return moves;
 }
+// After setContent (its result `r`) split or retyped block `id`: anchors move into the blocks their text went to.
+export function movePieces(asks, id, r) {
+  for (let i = r.pieces.length - 1; i >= 0; i--) {
+    const p = r.pieces[i];
+    if (i > 0) moveAsks(asks, id, p.id, p.start, -(p.start + p.prefix));
+    else if (p.start + p.prefix) moveAsks(asks, id, id, 0, -(p.start + p.prefix));
+  }
+}
 // Open asks and "Sounds like me" marks go where `at(anchor, ask)` says their words went: { blockId, start, end, quote },
 // null when the words are gone, undefined to leave the anchor alone. Used by an edit that knows where every word went
 // (a change across paragraphs, TOOLS-484), so no anchor is searched for by its quote: a repeated word has other copies.
@@ -635,10 +643,10 @@ export function unmoveAsks(asks, moves) {
   return { back, redo };
 }
 
-// Check an agent's answer_ask arguments against the ask and the script.
-// Returns { answer } ready for receiveAnswer, or { error } with a short reason for the agent.
 // Which asks a "links" answer fits: "Find links" (a selection or the whole script) and a free ask on a selection.
 const linksFit = (ask) => ask.action === "links" ? ask.scope === "selection" || ask.scope === "script" : ask.scope === "selection" && ask.action === "ask";
+// Check an agent's answer_ask arguments against the ask and the script.
+// Returns { answer } ready for receiveAnswer, or { error } with a short reason for the agent.
 export function checkAnswer(ask, args, doc) {
   if (!ask) return { error: "Unknown ask. Call list_asks or wait_for_asks for current ask ids." };
   if (ask.scope === "broll") return { error: ask.action === "plan" ? "This is a \"Plan B-roll\" ask. Answer it with answer_broll." : "This ask is for B-roll sketches. Answer it with sketch_shot, one call per shot." };
@@ -673,10 +681,8 @@ export function checkAnswer(ask, args, doc) {
         || (typeof l.url !== "string" || !safeUrl(l.url) ? `Link ${i + 1}'s url must be a full https:// address (at most ${LIMITS.url} characters, no spaces).` : "");
       if (e) return { error: e };
     }
-  } else if (a.kind !== "note" && (typeof a.text !== "string" || !a.text.trim())) {
+  } else if (typeof a.text !== "string" || !a.text.trim()) {
     return { error: `A ${a.kind} answer needs text.` };
-  } else if (a.kind === "note" && (typeof a.text !== "string" || !a.text.trim())) {
-    return { error: "A note answer needs text." };
   }
   if (a.tone != null && a.tone !== "ok" && a.tone !== "look") return { error: "tone must be ok or look." };
   const answer = cleanAnswer(ask, a);
@@ -894,8 +900,7 @@ export const normalize = (s) => String(s).toLowerCase().normalize("NFKC").replac
 
 /** The spoken paragraphs, in order, as the matcher sees them. */
 export function spokenBlocks(doc) {
-  return outline(doc).sections.filter((s) => s.spoken)
-    .flatMap((s) => s.blocks.filter((b) => b.type === "para"))
+  return spokenParas(doc)
     .map((b) => ({ id: b.id, n: ` ${normalize(spokenWords(contentOf(b)))} ` })); // a link or a cue counts as its words (step G)
 }
 

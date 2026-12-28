@@ -12,16 +12,18 @@ import { createSaving, sameWords, underFreeName } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf, writtenStore } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-// A function or one-line const as app.js has it; "" when app.js has none of that name.
+// A function or one-line const as app.js has it; a name app.js does not have fails here.
 function source(name) {
   const fn = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(APP)?.index;
   if (fn !== undefined) return APP.slice(fn, APP.indexOf("\n}", fn) + 2);
-  return new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0].replace("const", "var") ?? "";
+  const line = new RegExp(`^const ${name} = .*;`, "m").exec(APP)?.[0];
+  if (!line) throw new Error(`app.js has no ${name}`);
+  return line.replace("const", "var");
 }
-const FROM_APP = ["draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
+const FROM_APP = ["displayName", "draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
   "isOpening", "wordsKept", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
-  "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
+  "fillLine", "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 
@@ -70,8 +72,8 @@ function makeTab(w) {
     askedSeq: 0, numbers: 0, making: 0, LS: "", writtenStore, localStorage: kept, slash: {}, brollStatus: () => "none", deleting: [], sameFile: async (a, b) => a === b || (!!a && !!b && (a.helper || b.helper ? sameHelperHandle(a, b) : a.id === b.id && a.name === b.name)),
     keptFor: async () => null, isInBrowser: async (h) => !h.id, placeFor: async () => null, remember: async () => {},
     openFile: nothing, emptyNote: nothing, browserSaving: false, askingToOpen: null, askingSeq: 0, scriptProblem: () => "", selectTitle: nothing, renderSaveState: nothing,
-    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], brollKey: String, listKey: String, store,
-    idbGet: async () => null, idbSet: nothing, idbPut: async () => {}, readKept: async () => null,
+    nameTaken: async () => () => false, updateRecent: async () => {}, keyed: async (fn) => fn(), listsHeld: async (names, fn) => fn(), LATER_MS: 1, idbLinkedNames: async () => [], store,
+    readKept: async () => null,
     ...Object.fromEntries(["hideBar", "closeCard", "closeBroll", "renderTop", "renderAll", "renderDerived", "editorJump", "goToPlace", "renderKept",
       "loadBroll", "recogniseHelperFiles", "offerAsks", "brollIfAsks", "adoptKept", "dropKept"].map((n) => [n, nothing])),
   };
@@ -931,7 +933,7 @@ test("app: a script whose file is gone offers a copy, and stays open while its w
 function tabWithAsides(w) {
   const t = w.tab(), held = [], source2 = ["leaveScript", "keptFor", "dropKept", "holdOpen", "leftGone", "saveKept"].map(source).join("\n");
   Object.assign(t.box, {
-    Aside, sameWords, asides: [], places: [], RECENT_MAX: 9, ui: { view: "script" }, scrollY: 0, commandNow: () => null, brollShots: () => [], renderKept() {}, arrived: new Map(),
+    Aside, sameWords, asides: [], places: [], RECENT_MAX: 9, ui: { view: "script" }, scrollY: 0, commandNow: () => null, brollShots: () => [], renderKept() {},
     copies: { open: async (names) => { held.push([names].flat().filter(Boolean)); } }, isInBrowser: async () => true, adoptKept(k) { t.state.asks = k.asks; },
   });
   vm.runInContext(source2, t.box);
@@ -973,6 +975,127 @@ function tabWithAgent(w) {
   t.answer = async (id, text) => { const s = t.box.asides.find((x) => x.asks.some((a) => a.id === id)); const said = t.box.answerKept(s, s.asks.find((a) => a.id === id), { kind: "replace", text }); await settle(); return said; };
   return t;
 }
+// Pause deletion after the editor releases its hold on a script with a taken ask.
+async function deletingTab(outcome) {
+  const w = browser({ "a.md": "# A\n\nSome words here.\n", "b.md": "# B\n" });
+  const t = tabWithAgent(w), hold = gate();
+  await t.open(t.script("a.md"));
+  askTaken(t);
+  await t.open(t.script("b.md"));
+  const kept = t.box.asides[0];
+  vm.runInContext(["deleteBrowserScript", "handleCall"].map(source).join("\n"), t.box);
+  Object.assign(t.box, { nameShared: async () => false, lastHandle: null, WebSocket: { OPEN: 1 } });
+  Object.assign(t.box.copies, {
+    elsewhere: async () => false,
+    remove: async () => {
+      await hold.pass();
+      if (outcome === "error") throw new DOMException("Unsupported", "NotSupportedError");
+      if (outcome === "busy") return false;
+      return { id: "held" };
+    },
+  });
+  const remove = () => t.box.deleteBrowserScript({ name: kept.name, handle: kept.handle });
+  const reply = (kind = "replace") => {
+    let response;
+    t.box.handleCall({ id: 1, tool: "answer_ask", args: { askId: "q", kind, text: "Few words" } },
+      { readyState: 1, send: message => { response = JSON.parse(message); } });
+    return response;
+  };
+  return { w, t, kept, hold, remove, reply };
+}
+test("Delete refuses to lose a queued note when the draft store is full and the file is unchanged", async () => {
+  const { w, kept, t, hold, remove, reply } = await deletingTab("deleted");
+  const earlier = gate();
+  kept.writes = earlier.pass();
+  w.full = true;
+  assert.ok(reply("note").result);
+  const deletion = remove();
+  await settle();
+  earlier.finish();
+  hold.finish();
+  await assert.rejects(deletion, /unsaved/i);
+  assert.equal(kept.asks[0].answer.text, "Few words");
+  assert.equal(t.box.asides[0], kept);
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  w.full = false;
+  await remove();
+  assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+});
+
+test("typing and saving stay with the open script while a different one is being deleted", async () => {
+  const { w, t, kept, hold, remove } = await deletingTab("busy");
+  const deletion = remove();
+  await hold.reached;
+  await t.open(kept.handle);
+  assert.equal(t.state.name, "b.md");
+  t.type("# B\n\nOnly the open script changes.\n");
+  await t.save();
+  assert.equal(w.files.get("b.md"), "# B\n\nOnly the open script changes.\n");
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  hold.finish();
+  assert.equal(await deletion, false);
+});
+
+test("sharing ends before the script can be deleted from another script's menu", async () => {
+  const w = browser({ "a.md": "# A\n", "b.md": "# B\n" }), t = tabWithAgent(w);
+  await t.open(t.script("a.md"));
+  let stoppedAt;
+  t.box.together = { sharing: true, stop() { stoppedAt = t.state.name; this.sharing = false; } };
+  await t.open(t.script("b.md"));
+  assert.equal(stoppedAt, "a.md");
+  assert.equal(t.box.together.sharing, false);
+  assert.equal(t.state.name, "b.md");
+});
+
+test("Delete refuses to drop an accepted reply if neither file nor draft could be saved", async () => {
+  const { w, kept, t, hold, remove, reply } = await deletingTab("deleted");
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  hold.finish();
+  await assert.rejects(remove(), /unsaved/i);
+  assert.equal(t.box.asides[0], kept);
+  assert.equal(Doc.serialize(kept.doc), "# A\n\nFew words here.\n");
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  w.off = w.full = false;
+  t.box.saveKept(kept);
+  await kept.writes;
+  assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+});
+for (const outcome of ["error", "busy", "deleted"]) {
+  test("answer_ask during Delete gets a refusal before it changes the script: " + outcome, async () => {
+    const { w, t, kept, hold, remove, reply } = await deletingTab(outcome);
+    const deletion = remove();
+    await hold.reached;
+    const response = reply();
+    hold.finish();
+    if (outcome === "error") await assert.rejects(deletion, { name: "NotSupportedError" });
+    else await deletion;
+    assert.match(response.error, /Delete.*a\.md.*answer it again/);
+    assert.equal(Doc.serialize(kept.doc), "# A\n\nSome words here.\n");
+    assert.equal(kept.asks[0].status, "taken");
+    if (outcome === "deleted") return assert.equal(t.box.asides.length, 0);
+    assert.ok(reply().result);
+    await kept.writes;
+    assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+  });
+
+  test("an answer queued behind an earlier save reaches storage before Delete: " + outcome, async () => {
+    const { w, kept, hold, remove, reply } = await deletingTab(outcome);
+    const earlier = gate();
+    kept.writes = earlier.pass();
+    assert.ok(reply().result);
+    const deletion = remove();
+    await settle();
+    earlier.finish();
+    await hold.reached;
+    const beforeMove = w.files.get("a.md");
+    hold.finish();
+    if (outcome === "error") await assert.rejects(deletion, { name: "NotSupportedError" });
+    else await deletion;
+    assert.equal(beforeMove, "# A\n\nFew words here.\n");
+  });
+}
+
 // The videos whose prompter file is marked as not written, as the app sees it.
 const missed = (t) => ["v", "x", "b", "c"].filter((v) => { const m = t.box.prompterMissed, key = `helper:${v}:script`; return m.get ? m.get(key) : m.has(key); });
 const VIDEOS = { "v:script": "# V\n\nSome words here.\n", "x:script": "# X\n\nOther.\n" };
@@ -1180,12 +1303,12 @@ function gate() {
 const soon = (p) => Promise.race([p, settle()]); // what was asked for, or as long as a test waits
 // A tab with every way to open a script. A script "# a" is open with words typed in it, unless `empty`.
 async function tabForOpening(w, empty) {
-  const t = tabWithAgent(w), { box } = t, shown = [];
+  const t = tabWithAgent(w), { box } = t;
   let next = null, lookup = null; // the gate of what is asked for now, and of the agent's next look at the recent scripts
   t.forgotten = [];
   Object.assign(box, {
     browserSaving: true, canPick: true, FILE_TYPES: [], window: { showOpenFilePicker: async () => [box.picked] }, permitted: async (h, ask) => ask || !h.locked,
-    recentScripts: async () => { const found = [box.picked].filter(Boolean).map((handle) => ({ name: handle.name, handle })), g = lookup; lookup = null; await g?.pass(); return found; }, replaced: null, showReplaced: (r) => shown.push(r), putScript: (doc) => { t.state.doc = doc; },
+    recentScripts: async () => { const found = [box.picked].filter(Boolean).map((handle) => ({ name: handle.name, handle })), g = lookup; lookup = null; await g?.pass(); return found; }, replaced: null, showReplaced: () => {}, putScript: (doc) => { t.state.doc = doc; },
     nameTaken: async () => (n) => w.files.has(n), SAMPLE: { url: "/demo", name: "demo.md" }, fetch: async () => { await next.pass(); return { ok: true, text: async () => "# Demo\n" }; },
     forget: async (h) => { t.forgotten.push(h.name); },
     copies: { open: async () => {}, discard: async (name) => w.files.delete(name), rename: async () => false },
@@ -1246,7 +1369,7 @@ for (const [first, one] of Object.entries(WAYS)) {
           const start = async (way, id, g) => { g.video = way.video && id; t.on(null); const no = await way.before?.(t, id); if (no?.error) return [Promise.resolve(no)]; t.on(g); if (way.before) t.box.picked.getFile = t.handle(id).getFile; const p = Promise.resolve(way.do(t, id, g)).catch((e) => ({ threw: e })); await soon(Promise.race([g.reached, p])); return [p]; }; // in a list: it is not waited for here
           const [p1] = await start(one, "b", g1), before = t.state.doc && t.text();
           const [p2] = await start(two, "c", g2);
-          const marked = t.aside?.opening != null && (t.box.isOpening?.(t.aside) ?? true);
+          const marked = t.aside?.opening != null && t.box.isOpening(t.aside);
           const refused = /waiting for the person/.test((await Promise.race([p2, null]))?.error ?? "");
           const fails = how.includes("fails") && !one.unsaved, order = how.endsWith("last") ? [[g2, p2, true], [g1, p1, !how.includes("fails")]] : [[g1, p1, !how.includes("fails")], [g2, p2, true]];
           // Nobody asked for what the Studio opens by itself, so it never takes the place of what was asked for.
@@ -1269,7 +1392,7 @@ for (const [first, one] of Object.entries(WAYS)) {
           if (t.forgotten.some((name) => !name.startsWith("untitled"))) say(`taken off the recent list: ${t.forgotten}`);
           if (missed(t).length) say("a prompter warning");
           if (last && t.banner() && !(second === "Open that version" && t.banner().startsWith("Unsaved changes"))) say(`the line says ${t.banner()}`);
-          if (isHelperHandle(opened) && t.helper.activeVideoId() !== opened.videoId) say(`the Studio's video is ${t.helper.activeVideoId()}`);
+          if (isHelperHandle(opened) && opened.videoId !== winner[1]) say(`the Studio's video is ${opened.videoId}`);
           if (last && !two.claimsLate && says.some((x) => x.startsWith("Couldn't open"))) say(`says ${says}`);
           const kept = JSON.stringify([...w.files.values(), ...w.words(), t.state.doc && t.text()]);
           if (!empty && !one.quick && !two.quick && !kept.includes("Typed here.")) say("the typed words are gone");
@@ -1327,8 +1450,7 @@ test("a read that never ends blocks no later script, and says it could not open 
 });
 
 test("Reopen keeps offering a script that was only overtaken by another one", async () => {
-  const w = browser({ b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, true), g = gate(), forgotten = [];
-  t.box.forget = async (h) => { forgotten.push(h.name); };
+  const w = browser({ b: "# b\n", c: "# c\n" }), t = await tabForOpening(w, true), g = gate();
   t.on(g);
   t.box.lastHandle = t.handle("b");
   const p = t.box.reopen();
@@ -1337,21 +1459,20 @@ test("Reopen keeps offering a script that was only overtaken by another one", as
   g.finish();
   await soon(p);
   await settle();
-  assert.deepEqual([t.text(), forgotten], ["# c\n", []]);
+  assert.deepEqual([t.text(), t.forgotten], ["# c\n", []]);
 });
 
 test("Reopen keeps offering a script whose file is only slow to answer", async () => {
-  const w = browser({ b: "# b\n" }), t = await tabForOpening(w, true), late = [], forgotten = [];
-  t.box.forget = async (h) => { forgotten.push(h.name); };
+  const w = browser({ b: "# b\n" }), t = await tabForOpening(w, true), late = [];
   t.box.setTimeout = (fn) => { late.push(fn); };
   t.box.lastHandle = { ...t.handle("b"), getFile: () => new Promise(() => {}) };
   t.box.reopen();
   for (let i = 0; i < 2; i++) { await settle(); late.splice(0).forEach((fn) => fn()); }
   await settle();
-  assert.deepEqual(forgotten, []);
+  assert.deepEqual(t.forgotten, []);
   t.box.lastHandle.getFile = async () => { throw new Error("moved"); };
   await t.box.reopen();
-  assert.deepEqual(forgotten, ["b.md"]);
+  assert.deepEqual(t.forgotten, ["b.md"]);
 });
 
 test("an open_script that opens nothing leaves the script the person asked for alone", async () => {
@@ -1420,12 +1541,17 @@ test("a script kept aside takes its agent's answer from the moment another scrip
   const p = t.box.openRecent(t.handle("b"));
   await g.reached;
   assert.ok(t.aside.opening != null, "while it opens it takes none");
+  vm.runInContext(source("handleCall"), t.box);
+  t.box.WebSocket = { OPEN: 1 };
+  let reply;
+  t.box.handleCall({ id: 1, tool: "answer_ask", args: { askId: t.aside.asks[0].id } },
+    { readyState: 1, send: message => { reply = JSON.parse(message); } });
+  assert.match(reply.error, /is opening now/, "the agent sees that the script is opening");
   await t.open(t.handle("c", null));
-  assert.equal(t.box.isOpening?.(t.aside), false);
+  assert.equal(t.box.isOpening(t.aside), false);
   g.finish();
   await p;
   assert.deepEqual([t.text(), t.box.asides.map((s) => s.handle.id), t.aside.opening], ["# c\n", ["b"], undefined]);
-  assert.match(source("handleCall"), /if \(kept && isOpening\(kept\.aside\)\) return send\(\{ error:/, "the agent's answer asks the same");
 });
 
 test("the agent's open_script requests keep the order they were asked in, and a question on screen stays", async () => {

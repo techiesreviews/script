@@ -6,6 +6,9 @@
 // It plays the agent over fetch to /mcp and the person with real clicks over CDP. Its traffic goes to the base URL and the debugging port.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { newPairing } from "../public/agent-link.js";
+import { attach, click, connectChrome, untilOn } from "./lib/cdp.mjs";
+import { doubleClick, wordSpot } from "./lib/demo-selection.mjs";
+import { textCaller } from "./lib/mcp.mjs";
 
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
@@ -18,55 +21,21 @@ const check = (ok, label, extra = "") => {
 };
 
 /* ---------- One Chrome page over CDP ---------- */
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
+const { cdp, send } = await connectChrome(PORT);
+// "Leave this page?" after the script changed: yes, or the reload would wait for it for ever.
 cdp.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
-  // "Leave this page?" after the script changed: yes, or the reload would wait for it for ever.
-  if (m.method === "Page.javascriptDialogOpening") cdp.send(JSON.stringify({ id: ++nextId, method: "Page.handleJavaScriptDialog", params: { accept: true }, sessionId: m.sessionId }));
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
+  if (m.method === "Page.javascriptDialogOpening") send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {}); // safe to drop: a page that closed needs no answer
 });
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 async function openPage(width, height, sameAs = null) {
   const { browserContextId } = sameAs ? { browserContextId: sameAs.contextId } : await send("Target.createBrowserContext"); // its own storage: a fresh person
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
   const page = {
+    ...target,
     contextId: browserContextId,
-    targetId,
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
-    async until(expression, label, ms = 8000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        // A page still navigating (a guest's link just opened) has no elements yet: keep waiting.
-        if (await page.eval(expression).catch(() => false)) return true;
-        if (Date.now() > end) { check(false, `timed out: ${label}`); return false; }
-        await sleep(60);
-      }
-    },
+    until: untilOn(target, (label) => check(false, `timed out: ${label}`)),
     // A real press at the middle of the element, after bringing it into view.
-    async click(selector) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
-    },
+    click: (selector) => click(target, selector),
     async shot(name) {
       if (!SHOTS) return;
       mkdirSync(SHOTS, { recursive: true });
@@ -83,19 +52,7 @@ async function openPage(width, height, sameAs = null) {
 }
 
 /* ---------- The agent ---------- */
-let rpcId = 0;
-async function mcp(token, name, args) {
-  const res = await fetch(`${BASE}/mcp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const body = await res.json();
-  const text = body?.result?.content?.[0]?.text ?? "";
-  if (body?.result?.isError || body?.error) throw new Error(`${name}: ${text || JSON.stringify(body.error)}`);
-  return text;
-}
+const mcp = textCaller(BASE);
 const drawing = (n) => `<svg viewBox="0 0 260 140"><circle cx="${40 + n * 20}" cy="70" r="30"/></svg>`;
 
 // A fresh person with the demo open, and the agent connected to their tab.
@@ -117,7 +74,29 @@ async function openDemo(width, height) {
   return { page, agent };
 }
 const clickAt = async (page, { x, y }) => { for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); };
-const pressKey = async (page, key, code, vk, text) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, ...(type === "keyDown" && text ? { text } : {}) }); };
+const pressKey = async (page, key, code, vk, text, modifiers = 0) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(type === "keyDown" && text ? { text } : {}) }); };
+// The same key press, and then time for the page to follow it.
+const press = async (page, key, code, vk, modifiers = 0, text) => { await pressKey(page, key, code, vk, text, modifiers); await sleep(250); };
+const paste = (page, text) => page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", ${JSON.stringify(text)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+// Selects from one text offset to another in an element (a caret when they are the same).
+const selectionIn = (elementExpression, from, to = from) => `(() => { const el = ${elementExpression}, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let n; while ((n = w.nextNode())) if (!n.parentElement.closest("[data-skip], [contenteditable='false']")) nodes.push(n); const point = (at) => { for (const x of nodes) { if (at <= x.data.length) return [x, at]; at -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(${from})); r.setEnd(...point(${to})); el.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`;
+const closeChip = async (page) => {
+  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
+  await sleep(150);
+};
+// The host shares the open script; a guest joins it and has its shots.
+async function joinGuest(page, width, height) {
+  await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
+  await page.click("#shareBtn");
+  await page.until(`!!window.__link`, "the share link");
+  const guest = await openPage(width, height);
+  await guest.send("Page.navigate", { url: await page.eval(`window.__link`) });
+  await guest.until(`!document.querySelector("#joinForm").hidden`, "the Join form");
+  await guest.eval(`document.querySelector("#joinName").value = "Guest"`);
+  await guest.click("#joinForm button");
+  await guest.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the guest's script", 12000);
+  return guest;
+}
 
 // A press on the bar: it sits at the top of the page, so the person scrolls up to it.
 async function pressBar(page, which) {
@@ -159,10 +138,6 @@ async function noCover(page, tag) {
   await page.eval(`scrollTo({ top: 0, behavior: "instant" })`);
 }
 
-// A word in the first paragraph that fits on screen, for a real double-click.
-const wordSpot = `(() => { const l = [...document.querySelectorAll("#script .line__text, #script .line")].find((x) => x.textContent.includes("A blank page.")), w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const at = n.textContent.indexOf("deadline"); if (at < 0) continue; const r = document.createRange(); r.setStart(n, at); r.setEnd(n, at + 8); const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; } return null; })()`;
-const doubleClick = async (page, at) => { for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount }); await sleep(250); };
-
 // The selection bar's text input: type into it, and send with Enter.
 async function barSend(page, text) {
   await page.click("#askInput");
@@ -194,7 +169,7 @@ async function runBold(width, height) {
   check(weight >= 600, `${tag}: the marked word shows bold`, weight);
   // A paste that breaks the bold stretch inside an open ask's range cancels the ask: it doesn't move onto other words.
   const paraOf = `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("page."))`;
-  const pick = (from, to) => `(() => { const el = ${paraOf}, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let n; while ((n = w.nextNode())) if (!n.parentElement.closest("[data-skip], [contenteditable='false']")) nodes.push(n); const point = (at) => { for (const x of nodes) { if (at <= x.data.length) return [x, at]; at -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(${from})); r.setEnd(...point(${to})); el.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`;
+  const pick = (from, to) => selectionIn(paraOf, from, to);
   const line = () => page.eval(`${paraOf}.textContent`);
   const opening = (await line()).indexOf("**");
   await page.eval(pick(opening, opening + word.length + 10));
@@ -202,7 +177,7 @@ async function runBold(width, height) {
   await barSend(page, "shorter");
   check(await page.until(`!!${paraOf}.querySelector("[data-ask]")`, "an ask over the bold word"), `${tag}: an ask sits over the bold word`);
   await page.eval(pick(opening + 3, opening + 4));
-  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", "=*"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  await paste(page, "=*");
   check(await page.until(`!${paraOf}.querySelector("[data-ask]")`, "the ask cancelled"), `${tag}: a paste that breaks the bold stretch inside the ask cancels it`);
   // Also when its words come again later in the line: it is cancelled, not moved onto the later copy by a search.
   await page.eval(`(() => { const el = ${paraOf}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
@@ -214,7 +189,7 @@ async function runBold(width, height) {
   await barSend(page, "shorter");
   check(await page.until(`!!${paraOf}.querySelector("[data-ask]")`, "an ask on the repeated words"), `${tag}: an ask sits on the first of two repeated phrases`);
   await page.eval(pick(copy + 4, copy + 5));
-  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", "=*"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  await paste(page, "=*");
   check(await page.until(`!${paraOf}.querySelector("[data-ask]")`, "the repeated ask cancelled"), `${tag}: that paste cancels it, it doesn't jump to the later copy`);
   // An ask already answered with a note closes the same way: the agent is told it was cancelled.
   await page.eval(`(() => { const el = ${paraOf}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
@@ -228,7 +203,7 @@ async function runBold(width, height) {
   const taken = JSON.parse(await agent("wait_for_asks", { waitSeconds: 0 })).asks.at(-1);
   await agent("answer_ask", { askId: taken.id, kind: "note", text: "A note." });
   await page.eval(pick(reached + 3, reached + 4));
-  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", "=*"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  await paste(page, "=*");
   await sleep(300);
   const closed = JSON.parse(await agent("list_asks", {})).asks.find((x) => x.id === taken.id)?.status;
   check(closed === "cancelled", `${tag}: an answered ask closes as cancelled`, closed);
@@ -243,8 +218,7 @@ async function runBoldKeys(width, height) {
   const marked = (t) => t.replace(/(?<![\p{L}\p{N}*])\*\*[^\s*](?:[^*\n]*[^\s*])?\*\*(?![\p{L}\p{N}*])/gu, "");
   const lineOf = async () => JSON.parse(await agent("get_script", {})).markdown.split("\n").find((l) => l.includes("A blank page."));
   const paraOf = `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("A blank page."))`;
-  const pick = (from, to = from) => `(() => { const el = ${paraOf}, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let n; while ((n = w.nextNode())) if (!n.parentElement.closest("[data-skip], [contenteditable='false']")) nodes.push(n); const point = (at) => { for (const x of nodes) { if (at <= x.data.length) return [x, at]; at -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(${from})); r.setEnd(...point(${to})); el.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`;
-  const press = async (key, code, vk, modifiers = 0) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers }); await sleep(250); };
+  const pick = (from, to = from) => selectionIn(paraOf, from, to);
   const CTRL = 2, back = ["Backspace", "Backspace", 8], del = ["Delete", "Delete", 46];
   await page.eval(`(() => { const el = ${paraOf}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
   await page.send("Input.insertText", { text: ` ${S}` });
@@ -271,13 +245,13 @@ async function runBoldKeys(width, height) {
     const before = await lineOf();
     await page.eval(pick(at(c.from), at(c.to ?? c.from)));
     await sleep(250);
-    await press(...c.keys);
+    await press(page, ...c.keys);
     const got = await tail();
     if (c.want) check(got === c.want, `${tag}: ${c.name}`, got);
     check(!marked(got).includes("*"), `${tag}: ${c.name}: no stray marks`, got);
     check(got.replace(/\*/g, "").length <= S.replace(/\*/g, "").length && got !== S, `${tag}: ${c.name}: the deletion happened`, got);
     await page.eval(`${paraOf}.focus()`);
-    await press("z", "KeyZ", 90, CTRL);
+    await press(page, "z", "KeyZ", 90, CTRL);
     check((await lineOf()) === before, `${tag}: ${c.name}: one Ctrl+Z brings it back`, await tail());
   }
   await page.close();
@@ -292,9 +266,8 @@ async function runLinkIcon(width, height) {
   const { page, agent } = await openDemo(width, height);
   const lineOf = async () => JSON.parse(await agent("get_script", {})).markdown.split("\n").find((l) => l.includes("A blank page."));
   const paraOf = `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("A blank page."))`;
-  const pick = (from, to) => `(() => { const el = ${paraOf}, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let n; while ((n = w.nextNode())) if (!n.parentElement.closest("[data-skip], [contenteditable='false']")) nodes.push(n); const point = (at) => { for (const x of nodes) { if (at <= x.data.length) return [x, at]; at -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(${from})); r.setEnd(...point(${to})); el.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event("selectionchange")); })()`;
+  const pick = (from, to) => `${selectionIn(paraOf, from, to)}; document.dispatchEvent(new Event("selectionchange"));`;
   const CTRL = 2;
-  const press = async (key, code, vk, modifiers = 0) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}) }); await sleep(250); };
   const select = async (words) => {
     await page.eval(`getSelection().removeAllRanges()`);
     await sleep(150);
@@ -329,14 +302,14 @@ async function runLinkIcon(width, height) {
   check(await page.eval(`!!CSS.highlights?.has("link-preview")`), `${tag}: a full address: the words show linked`);
   await page.shot(`link-${width}-typing`);
   check((await lineOf()) === plain, `${tag}: nothing is in the text before Enter`);
-  await press("Escape", "Escape", 27);
+  await press(page, "Escape", "Escape", 27);
   check((await lineOf()) === plain, `${tag}: Escape cancels: the text is unchanged`);
   check(await page.eval(`!document.querySelector("#editBar").hidden && document.querySelector("#askInput").placeholder !== "https://" && !CSS.highlights?.has("link-preview")`), `${tag}: Escape goes back to asking, the bar stays`);
   await page.click("#linkBtn");
   await sleep(150);
   await page.send("Input.insertText", { text: URL });
   await sleep(100);
-  await press("Enter", "Enter", 13);
+  await press(page, "Enter", "Enter", 13, 0, "\r");
   const linked = await lineOf();
   check(linked.endsWith(`Then try the free plan of [WP Activity Log](${URL}) yourself.`), `${tag}: Enter links the words`, linked.slice(-90));
   check(await btn(`b.dataset.icon === "unlink" && b.getAttribute("aria-pressed") === "true" && b.dataset.tip === ${JSON.stringify(URL)}`), `${tag}: on a link the icon is a broken chain holding the address`);
@@ -355,7 +328,7 @@ async function runLinkIcon(width, height) {
   await sleep(250);
   check((await lineOf()) === plain, `${tag}: a click on the broken chain removes the link, the words stay`);
   await page.eval(`${paraOf}.focus()`);
-  await press("z", "KeyZ", 90, CTRL);
+  await press(page, "z", "KeyZ", 90, CTRL);
   check((await lineOf()) === linked, `${tag}: Ctrl+Z brings the link back`);
   // Bold on the whole link: a whole bold link; it shows bold and keeps its underline.
   await select("WP Activity Log");
@@ -376,7 +349,7 @@ async function runLinkIcon(width, height) {
     await sleep(300);
     check((await lineOf()).endsWith(`of **[WP Actixvity Log](${URL})** yourself.`), `${tag}: typing inside a bold link keeps its marks`, (await lineOf()).slice(-80));
     await page.eval(`${paraOf}.focus()`);
-    await press("z", "KeyZ", 90, CTRL);
+    await press(page, "z", "KeyZ", 90, CTRL);
     check((await lineOf()).endsWith(`of **[WP Activity Log](${URL})** yourself.`), `${tag}: Ctrl+Z takes the typing back`, (await lineOf()).slice(-80));
   }
   check(await select("WP Activity Log") && await btn(`b.dataset.icon === "unlink"`) && await page.eval(`document.querySelector("#boldBtn").getAttribute("aria-pressed") === "true"`), `${tag}: on a bold link both B and the link icon show on`);
@@ -398,7 +371,7 @@ async function runLinkIcon(width, height) {
   await page.click("#linkBtn");
   await sleep(150);
   await page.send("Input.insertText", { text: "https://example.com/free" });
-  await press("Enter", "Enter", 13);
+  await press(page, "Enter", "Enter", 13, 0, "\r");
   check((await lineOf()).includes("try **the [free](https://example.com/free) plan** of"), `${tag}: a link inside bold words`, (await lineOf()).slice(-120));
   // B in the address field that makes the words part link, part not: the field has nothing left to link and closes.
   {
@@ -412,11 +385,11 @@ async function runLinkIcon(width, height) {
   await page.click("#linkBtn");
   await sleep(150);
   await page.send("Input.insertText", { text: "https://example.com/plan" });
-  await press("b", "KeyB", 66, CTRL);
+  await press(page, "b", "KeyB", 66, CTRL);
   check((await lineOf()).includes("try **the [free](https://example.com/free) plan of** "), `${tag}: Ctrl+B joins the bold over the link`, (await lineOf()).slice(-120));
   check(await page.eval(`document.querySelector("#askField").dataset.mode !== "link" && document.querySelector("#askInput").value === "" && document.querySelector("#askInput").placeholder !== "https://" && document.querySelector("#linkBtn").disabled`), `${tag}: the words are part link now: the address field closes, the icon is grey`);
   await page.eval(`${paraOf}.focus()`);
-  await press("z", "KeyZ", 90, CTRL);
+  await press(page, "z", "KeyZ", 90, CTRL);
   check((await lineOf()).includes("try **the [free](https://example.com/free) plan** of"), `${tag}: Ctrl+Z takes that bold back`, (await lineOf()).slice(-120));
   // A long address goes in whole (the asking input stops at 500 characters).
   {
@@ -427,11 +400,11 @@ async function runLinkIcon(width, height) {
     await page.send("Input.insertText", { text: long });
     await sleep(100);
     check((await page.eval(`document.querySelector("#askInput").value.length`)) === 600, `${tag}: a 600-character address fits in the field`);
-    await press("Enter", "Enter", 13);
+    await press(page, "Enter", "Enter", 13, 0, "\r");
     check((await lineOf()).includes(`[yourself](${long})`), `${tag}: the whole long address goes in`);
     check(await page.eval(`document.querySelector("#askInput").maxLength === 500`), `${tag}: the asking input is back to 500 characters`);
     await page.eval(`${paraOf}.focus()`);
-    await press("z", "KeyZ", 90, CTRL);
+    await press(page, "z", "KeyZ", 90, CTRL);
   }
   // Ctrl+B in the address field bolds the words and keeps what is typed; Enter then links the bold words.
   await select("yourself");
@@ -439,13 +412,13 @@ async function runLinkIcon(width, height) {
   await sleep(150);
   await page.send("Input.insertText", { text: "https://example.com/you" });
   await sleep(100);
-  await press("b", "KeyB", 66, CTRL);
+  await press(page, "b", "KeyB", 66, CTRL);
   check((await lineOf()).includes("**yourself**") && await page.eval(`document.querySelector("#askInput").value === "https://example.com/you" && document.querySelector("#askInput").placeholder === "https://" && document.querySelector("#askField").dataset.mode === "link"`), `${tag}: Ctrl+B in the address field bolds and keeps the address`, (await lineOf()).slice(-60));
-  await press("Enter", "Enter", 13);
+  await press(page, "Enter", "Enter", 13, 0, "\r");
   check((await lineOf()).includes("**[yourself](https://example.com/you)**"), `${tag}: Enter then links the bold words: a whole bold link`, (await lineOf()).slice(-60));
-  for (let i = 0; i < 2; i++) { await page.eval(`${paraOf}.focus()`); await press("z", "KeyZ", 90, CTRL); }
+  for (let i = 0; i < 2; i++) { await page.eval(`${paraOf}.focus()`); await press(page, "z", "KeyZ", 90, CTRL); }
   // Undo walks back one change at a time, the words never change.
-  for (let i = 0; i < 4; i++) { await page.eval(`${paraOf}.focus()`); await press("z", "KeyZ", 90, CTRL); }
+  for (let i = 0; i < 4; i++) { await page.eval(`${paraOf}.focus()`); await press(page, "z", "KeyZ", 90, CTRL); }
   check((await lineOf()) === plain, `${tag}: the last four Ctrl+Z go back to the plain line`, (await lineOf()).slice(-80));
   await page.close();
 }
@@ -454,15 +427,7 @@ async function runLinkIcon(width, height) {
 async function runLinkGuest(width, height) {
   const tag = `${width} px link guest`, URL = "https://example.com/deadline";
   const { page, agent } = await openDemo(1280, 800);
-  await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
-  await page.click("#shareBtn");
-  await page.until(`!!window.__link`, "the share link");
-  const guest = await openPage(width, height);
-  await guest.send("Page.navigate", { url: await page.eval(`window.__link`) });
-  await guest.until(`!document.querySelector("#joinForm").hidden`, "the Join form");
-  await guest.eval(`document.querySelector("#joinName").value = "Guest"`);
-  await guest.click("#joinForm button");
-  await guest.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the guest's script", 12000);
+  const guest = await joinGuest(page, width, height);
   await guest.send("Page.bringToFront");
   const md = async () => JSON.parse(await agent("get_script", {})).markdown;
   const before = await md();
@@ -513,7 +478,7 @@ async function runMenuHeight(width, height) {
   const over = await page.eval(`(() => { const r = document.querySelector("#scriptList").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + Math.min(r.height, innerHeight - r.y) / 2 }; })()`);
   for (let i = 0; i < 14; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: over.x, y: over.y, deltaX: 0, deltaY: 300 }); await sleep(120); }
   await sleep(300);
-  // The bold colours moved to B on the selection bar (Lex 2026-11-07): New script is the menu's last item now.
+  // New script is the menu's last item.
   const wheeled = await page.eval(`(() => { const m = ${menu}.getBoundingClientRect(), r = document.querySelector("#menuNew").getBoundingClientRect(); return { fgBottom: r.bottom, menuBottom: m.bottom, top: ${menu}.scrollTop }; })()`);
   check(wheeled.top > 0 && wheeled.fgBottom <= wheeled.menuBottom + 0.5, `${tag}: the wheel over the recent list reaches New script below it`, JSON.stringify(wheeled));
   await page.eval(`${menu}.scrollTop = ${menu}.scrollHeight`);
@@ -531,7 +496,6 @@ async function runBoldKinds(width, height) {
   const tag = `${width} px`;
   const { page, agent } = await openDemo(width, height);
   const script = async () => JSON.parse(await agent("get_script", {}));
-  const press = async (key, code, vk, modifiers = 0, text) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(text && type === "keyDown" ? { text } : {}) }); await sleep(250); };
   const CTRL = 2, SHIFT = 8;
   await page.eval(`scrollTo({ top: 0, behavior: "instant" })`);
   const first = `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("A blank page."))`;
@@ -540,11 +504,11 @@ async function runBoldKinds(width, height) {
     // A line of its own under the demo's first line.
     await page.eval(`(() => { const el = ${first}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
     await sleep(150);
-    await press("Enter", "Enter", 13, 0, "\r");
+    await press(page, "Enter", "Enter", 13, 0, "\r");
     await page.send("Input.insertText", { text: line });
     await sleep(350);
     const para = `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.startsWith(${JSON.stringify(line)}))`;
-    const pick = (from, to = from) => `(() => { const el = ${para}, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let n; while ((n = w.nextNode())) if (!n.parentElement.closest("[data-skip], [contenteditable='false']")) nodes.push(n); const point = (at) => { for (const x of nodes) { if (at <= x.data.length) return [x, at]; at -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(${from})); r.setEnd(...point(${to})); el.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`;
+    const pick = (from, to = from) => selectionIn(para, from, to);
     const has = async () => (await script()).markdown.split("\n").includes(line);
     const start = await script();
     check(start.markdown.split("\n").includes(line), `${tag}: ${line}: a paragraph holding it`);
@@ -557,7 +521,7 @@ async function runBoldKinds(width, height) {
       // At the very start of a line, Backspace may join it to the line above, as it always does; Ctrl+Z takes that back.
       if (now.markdown !== start.markdown) {
         await page.eval(`${first}.focus()`);
-        await press("z", "KeyZ", 90, CTRL);
+        await press(page, "z", "KeyZ", 90, CTRL);
         check(await has(), `${tag}: ${line}: ${what}: one Ctrl+Z brings it back`);
       }
       check(await page.eval(`!!${para}`), `${tag}: ${line}: ${what}: it is still a paragraph`);
@@ -571,7 +535,7 @@ async function runBoldKinds(width, height) {
     ]) {
       await page.eval(pick(from));
       await sleep(250);
-      await press(...keys);
+      await press(page, ...keys);
       await same(what);
       // A refused edit leaves the caret where it was, never between the two asterisks.
       if (keys[0] === "Delete" && !keys[3]) check((await caretIn(para)) === 0, `${tag}: ${line}: ${what}: the caret stays`, await caretIn(para));
@@ -584,7 +548,7 @@ async function runBoldKinds(width, height) {
     await sleep(300);
     check((await script()).words >= start.words && !(await has()), `${tag}: ${line}: typing in its words works`);
     await page.eval(`${para.replace(JSON.stringify(line), JSON.stringify(line.slice(0, 4)))}?.focus()`);
-    await press("z", "KeyZ", 90, CTRL);
+    await press(page, "z", "KeyZ", 90, CTRL);
     check(await has(), `${tag}: ${line}: one Ctrl+Z takes the typing back`);
     // Enter right after the line's mark, and just before the space after it ("**1.| x y**"): the parts joined without their
     // marks would read as a list or a heading, so it is refused (nothing changes); otherwise it splits. No word leaves either way.
@@ -595,13 +559,13 @@ async function runBoldKinds(width, height) {
     ]) {
       await page.eval(pick(at));
       await sleep(250);
-      await press(...keys);
+      await press(page, ...keys);
       const split = await script();
       check(split.words === start.words, `${tag}: ${line}: ${what}: no spoken word leaves the counts`, split.words);
       if (what.includes("just before")) check(split.markdown === start.markdown, `${tag}: ${line}: ${what}: refused, nothing changes`, split.markdown.split("\n").filter((l) => l.includes("item") || l.includes("Plan") || l.includes("x y")).join(" | "));
       if (split.markdown !== start.markdown) {
         await page.eval(`${first}.focus()`);
-        await press("z", "KeyZ", 90, CTRL);
+        await press(page, "z", "KeyZ", 90, CTRL);
       }
       check(await has(), `${tag}: ${line}: ${what}: refused, or one Ctrl+Z takes it back`);
     }
@@ -610,13 +574,13 @@ async function runBoldKinds(width, height) {
   const addLine = async (line, under = first) => {
     await page.eval(`(() => { const el = ${under}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
     await sleep(150);
-    await press("Enter", "Enter", 13, 0, "\r");
+    await press(page, "Enter", "Enter", 13, 0, "\r");
     await page.send("Input.insertText", { text: line });
     await sleep(350);
     return `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.startsWith(${JSON.stringify(line)}))`;
   };
-  const placeIn = (para, from, to = from) => page.eval(`(() => { const el = ${para}, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let n; while ((n = w.nextNode())) if (!n.parentElement.closest("[data-skip], [contenteditable='false']")) nodes.push(n); const point = (at) => { for (const x of nodes) { if (at <= x.data.length) return [x, at]; at -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(${from})); r.setEnd(...point(${to})); el.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
-  const undoOnce = async () => { await page.eval(`${first}.focus()`); await press("z", "KeyZ", 90, CTRL); };
+  const placeIn = (para, from, to = from) => page.eval(selectionIn(para, from, to));
+  const undoOnce = async () => { await page.eval(`${first}.focus()`); await press(page, "z", "KeyZ", 90, CTRL); };
   const lines = async () => (await script()).markdown.split("\n");
 
   // A paste with a blank line over a bold word: it splits into paragraphs, nothing is dropped.
@@ -624,7 +588,7 @@ async function runBoldKinds(width, height) {
   const before1 = await script();
   await placeIn(paste1, 6, 10);
   await sleep(250);
-  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", "a\\n\\nb"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  await paste(page, "a\n\nb");
   await sleep(350);
   const after1 = await lines();
   check(after1.includes("big a") && after1.includes("b now"), `${tag}: a paste with a blank line over a bold word goes in as two paragraphs`, after1.filter((l) => l.includes("big") || l.includes(" now")).join(" | "));
@@ -634,7 +598,7 @@ async function runBoldKinds(width, height) {
   // Pasting a list on purpose over the start of a bold stretch: it goes in.
   await placeIn(paste1, 0, 7);
   await sleep(250);
-  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", "- item"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  await paste(page, "- item");
   await sleep(350);
   check((await lines()).some((l) => l.startsWith("- item")), `${tag}: a list pasted on purpose goes in`, (await lines()).find((l) => l.includes("item")));
   await undoOnce();
@@ -645,7 +609,7 @@ async function runBoldKinds(width, height) {
   const beforeOver = await script();
   await placeIn(over, 3, 4);
   await sleep(250);
-  await press("Enter", "Enter", 13, 0, "\r");
+  await press(page, "Enter", "Enter", 13, 0, "\r");
   const afterOver = await script();
   check(afterOver.markdown === beforeOver.markdown && afterOver.words === beforeOver.words, `${tag}: Enter over a selection inside a bold list-like line is refused, no word leaves`, (await lines()).find((l) => l.includes("y")));
   if (afterOver.markdown !== beforeOver.markdown) await undoOnce();
@@ -656,7 +620,7 @@ async function runBoldKinds(width, height) {
   const before2 = await script();
   await placeIn(lower, 0);
   await sleep(250);
-  await press("Backspace", "Backspace", 8);
+  await press(page, "Backspace", "Backspace", 8);
   const after2 = await script();
   check(after2.markdown === before2.markdown, `${tag}: joining onto a bold list-like line is refused`, after2.markdown.split("\n").find((l) => l.includes("- a")));
   check(!after2.markdown.includes("****"), `${tag}: no literal marks from that join`);
@@ -666,7 +630,7 @@ async function runBoldKinds(width, height) {
   const lower3 = await addLine("**y** z", upper3);
   await placeIn(lower3, 0);
   await sleep(250);
-  await press("Backspace", "Backspace", 8);
+  await press(page, "Backspace", "Backspace", 8);
   check((await lines()).includes("**big** **xy** z"), `${tag}: an ordinary join still works`, (await lines()).find((l) => l.includes("big")));
   await undoOnce();
   check((await lines()).includes("**big** x") && (await lines()).includes("**y** z"), `${tag}: one Ctrl+Z takes the join back`);
@@ -676,7 +640,7 @@ async function runBoldKinds(width, height) {
   const before4 = await script();
   await placeIn(typed, 0);
   await sleep(250);
-  for (const [k, c, v] of [["1", "Digit1", 49], [".", "Period", 190], [" ", "Space", 32]]) await press(k, c, v, 0, k);
+  for (const [k, c, v] of [["1", "Digit1", 49], [".", "Period", 190], [" ", "Space", 32]]) await press(page, k, c, v, 0, k);
   check((await lines()).includes("1. **word** x"), `${tag}: typing 1. and a space in front of a bold word`, (await lines()).find((l) => l.includes("word** x")));
   await undoOnce();
   check((await script()).markdown === before4.markdown, `${tag}: one Ctrl+Z takes that typing back`);
@@ -747,7 +711,7 @@ async function runSlimBar(width, height) {
   check(await page.eval(`(() => { const f = document.querySelector("#askForm").getBoundingClientRect(), b = document.querySelector("#boldBtn").getBoundingClientRect(), l = document.querySelector("#linkBtn").getBoundingClientRect(); const before = (x) => f.left > x.left || f.top >= x.bottom; return before(b) && before(l) && l.left > b.left; })()`), `${tag}: B, then the link icon, sit before the input`);
   check(await page.eval(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), `${tag}: no sideways scroll`);
 
-  // The ghost, and the Tab key that never changes the input's size.
+  // The ghost, and the checkmark that never changes the input's size.
   const inputBox = `(() => { const r = document.querySelector("#askInput").getBoundingClientRect(); return r.width + "x" + r.height; })()`;
   const sizeBefore = await page.eval(inputBox);
   await page.click("#askInput");
@@ -758,9 +722,9 @@ async function runSlimBar(width, height) {
   check((await page.eval(barOpen)) && (await script()) === start && !(await newAsks()).length, `${tag}: Enter with an empty input does nothing`);
   await page.send("Input.insertText", { text: "s" });
   await sleep(120);
-  check((await page.eval(ghost)) === "horter" && (await page.eval(tabOn)), `${tag}: typing s: the ghost shows the rest of Shorter and the Tab key shows`, await page.eval(ghost));
+  check((await page.eval(ghost)) === "horter" && (await page.eval(tabOn)), `${tag}: typing s: the ghost shows the rest of Shorter and the checkmark shows`, await page.eval(ghost));
   await page.shot(`${width}-bar-ghost`);
-  check((await page.eval(inputBox)) === sizeBefore, `${tag}: the Tab key doesn't change the input's size`, `${sizeBefore} ${await page.eval(inputBox)}`);
+  check((await page.eval(inputBox)) === sizeBefore, `${tag}: the checkmark doesn't change the input's size`, `${sizeBefore} ${await page.eval(inputBox)}`);
   const aligned = await page.eval(`(() => { const m = document.createElement("canvas").getContext("2d"), i = document.querySelector("#askInput"), c = getComputedStyle(i); m.font = c.font; const b = document.querySelector("#askGhost b").getBoundingClientRect(), left = i.getBoundingClientRect().left + parseFloat(c.paddingLeft) + m.measureText(i.value).width; return Math.abs(b.left - left); })()`);
   check(aligned <= 1.5, `${tag}: the ghost starts right after the typed letters`, aligned);
   const live = `document.querySelector("#askLive").textContent`;
@@ -778,12 +742,12 @@ async function runSlimBar(width, height) {
   check((await page.eval(value)) === "Shorter" && (await page.eval(`document.activeElement.id`)) === "askInput", `${tag}: Tab takes the ghost and stays in the input`, await page.eval(value));
   check(!(await page.eval(tabOn)) && (await page.eval(inputBox)) === sizeBefore, `${tag}: after Tab: no ghost, same size`);
   check(/Accepted: Shorter/.test(await page.eval(live)), `${tag}: what Tab took is read out`, await page.eval(live));
-  // The Tab key can be pressed too (no Tab key on a phone).
+  // The checkmark can be pressed too (no Tab key on a phone).
   await page.eval(`(() => { const i = document.querySelector("#askInput"); i.value = "si"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
   await sleep(80);
   await page.click("#askTab");
   await sleep(100);
-  check((await page.eval(value)) === "Simpler" && (await page.eval(`document.activeElement.id`)) === "askInput", `${tag}: pressing the Tab key takes the ghost`, await page.eval(value));
+  check((await page.eval(value)) === "Simpler" && (await page.eval(`document.activeElement.id`)) === "askInput", `${tag}: pressing the checkmark takes the ghost`, await page.eval(value));
   await closeBar();
   check(!(await page.eval(barOpen)) && (await script()) === start, `${tag}: Escape closes and changes no text`);
 
@@ -791,7 +755,6 @@ async function runSlimBar(width, height) {
   const sent = [["shorter", "shorter"], ["Simpler", "simpler"], ["sound like me", "like"], ["b-roll", "broll"]];
   for (const [typed, action] of sent) {
     await selectWord();
-    const word = await page.eval(`document.querySelector("#ebLabel").textContent`);
     await type(typed);
     await pressKey(page, "Enter", "Enter", 13, "\r");
     if (typed === "shorter") {
@@ -799,12 +762,11 @@ async function runSlimBar(width, height) {
       await page.shot(`${width}-bar-sending`);
     }
     const asks = await newAsks();
-    check(asks.length === 1 && asks[0].action === action && asks[0].quote === "deadline", `${tag}: ${typed}: makes the ${action} ask on the selected word`, JSON.stringify(asks.map((a) => [a.action, a.quote])) + word);
+    check(asks.length === 1 && asks[0].action === action && asks[0].quote === "deadline", `${tag}: ${typed}: makes the ${action} ask on the selected word`, JSON.stringify(asks.map((a) => [a.action, a.quote])));
     check(asks[0]?.instruction === (await page.eval(`import("/doc.js").then((D) => D.ACTIONS[${JSON.stringify(action)}].instruction)`)), `${tag}: ${typed}: the same words go to the agent as before`);
     await page.until(`document.querySelector("#editBar").hidden`, "the bar closing after sending");
     check((await script()) === start, `${tag}: ${typed}: no text changed`);
-    await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-    await sleep(150);
+    await closeChip(page);
   }
   // A free ask goes as typed, also from the Send button, and comes back as a suggestion next time.
   await selectWord();
@@ -813,8 +775,7 @@ async function runSlimBar(width, height) {
   const free = await newAsks();
   check(free.length === 1 && free[0].action === "ask" && free[0].instruction === "Make it funnier", `${tag}: a free ask goes as typed`, JSON.stringify(free.map((a) => a.instruction)));
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
   await selectWord();
   await type("mak");
   check((await page.eval(ghost)) === "e it funnier", `${tag}: an earlier ask comes back as a suggestion`, await page.eval(ghost));
@@ -823,8 +784,7 @@ async function runSlimBar(width, height) {
   const short = await newAsks();
   check(short[0]?.action === "ask" && short[0]?.instruction === "mak", `${tag}: Enter sends what is typed, not the ghost`);
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
 
   // More: the menu with what it held, one of which asks.
   await selectWord();
@@ -846,8 +806,7 @@ async function runSlimBar(width, height) {
   const facts = await newAsks();
   check(facts[0]?.action === "facts", `${tag}: a menu item makes its ask`, JSON.stringify(facts.map((a) => a.action)));
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
 
   // Add B-roll opens its card, as the menu item did.
   await selectWord();
@@ -887,27 +846,25 @@ async function runSlimBar(width, height) {
   await newAsks();
   await page.eval(`getSelection().removeAllRanges()`);
   await closeBar();
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
 
   // A phone keyboard composes each word: the ghost shows during that, and an Enter that ends it sends nothing.
   await selectWord();
   await page.click("#askInput");
   await page.send("Input.imeSetComposition", { text: "sh", selectionStart: 2, selectionEnd: 2 });
   await sleep(120);
-  check((await page.eval(ghost)) === "orter" && (await page.eval(tabOn)), `${tag}: while composing: the ghost and the Tab key show`, await page.eval(ghost));
+  check((await page.eval(ghost)) === "orter" && (await page.eval(tabOn)), `${tag}: while composing: the ghost and the checkmark show`, await page.eval(ghost));
   for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 229, ...(type === "keyDown" ? { text: "\r" } : {}) });
   await sleep(120);
   check((await page.eval(barOpen)) && !(await newAsks()).length, `${tag}: an Enter that ends a composition sends nothing`);
   await page.click("#askTab");
   await sleep(120);
-  check((await page.eval(value)) === "Shorter", `${tag}: the Tab key takes the ghost during a composition`, await page.eval(value));
+  check((await page.eval(value)) === "Shorter", `${tag}: the checkmark takes the ghost during a composition`, await page.eval(value));
   await pressKey(page, "Enter", "Enter", 13, "\r");
   const composed = await newAsks();
   check(composed[0]?.action === "shorter", `${tag}: then a normal Enter sends it`, JSON.stringify(composed.map((a) => a.action)));
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
 
   // The on-screen keyboard: the bar stays above it, and moves to the top rather than sit on the words.
   if (width < 640) {
@@ -952,11 +909,11 @@ async function runSlimBar(width, height) {
   await agent("mark_cue", { cues: [{ quote: "Most" }] });
   await sleep(300);
   check((await script()).includes("**Most** of us"), `${tag}: bold on part of the words: the agent's bold is there`);
-  check(!(await page.eval(ghost)).includes("gone") && !(await page.eval(`document.querySelector("#askForm .edit-bar__send").disabled`)), `${tag}: bold on part of the words: they aren't gone`, await page.eval(ghost));
+  check(!(await page.eval(`document.querySelector("#askForm .edit-bar__send").disabled`)), `${tag}: bold on part of the words: they aren't gone`);
   // The bold comes off again: still there.
   await agent("unmark_cue", { cues: [{ quote: "Most" }] });
   await sleep(300);
-  check(!(await page.eval(ghost)).includes("gone") && !(await page.eval(`document.querySelector("#askForm .edit-bar__send").disabled`)), `${tag}: the bold off again: they still aren't gone`, await page.eval(ghost));
+  check(!(await page.eval(`document.querySelector("#askForm .edit-bar__send").disabled`)), `${tag}: the bold off again: they still aren't gone`);
   // Bold again, part of the words: the ask goes while they cross its edge.
   await agent("mark_cue", { cues: [{ quote: "Most" }] });
   await sleep(300);
@@ -965,8 +922,7 @@ async function runSlimBar(width, height) {
   const parted = await newAsks();
   check(parted[0]?.instruction === "warmer" && parted[0]?.quote.includes("Most") && parted[0]?.quote.includes("of"), `${tag}: and the ask goes on them`, JSON.stringify(parted.map((x) => x.quote)));
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
   await agent("set_script", { markdown: start });
   await sleep(300);
 
@@ -988,8 +944,7 @@ async function runSlimBar(width, height) {
   const before = await page.eval(`(() => { const d = document.querySelector("#script [data-ask]"), r = document.createRange(); r.setStart(d.closest(".block"), 0); r.setEndBefore(d); return r.toString(); })()`);
   check(repeated[0]?.instruction === "warmer" && before.includes("Twice over."), `${tag}: repeated words: the ask stays on the second copy`, before.slice(-40));
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
   await agent("set_script", { markdown: start });
   await sleep(300);
 
@@ -1009,8 +964,7 @@ async function runSlimBar(width, height) {
   const after = await page.eval(`(() => { const d = [...document.querySelectorAll("#script [data-ask]")].at(-1), r = document.createRange(); r.setStart(d.closest(".block"), 0); r.setEndBefore(d); return r.toString(); })()`);
   check(after.endsWith("the the the"), `${tag}: a mark before the words: the ask stays on the last copy`, after.slice(-30));
   await page.until(`document.querySelector("#editBar").hidden`, "the bar closing");
-  await page.eval(`document.querySelector("#script .ask-chip__x")?.click()`);
-  await sleep(150);
+  await closeChip(page);
   await agent("set_script", { markdown: start });
   await sleep(300);
 
@@ -1177,15 +1131,7 @@ async function runBarPlace(width, height) {
 async function runSlimGuest(width, height) {
   const tag = `${width} px guest`;
   const { page, agent } = await openDemo(1280, 800);
-  await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
-  await page.click("#shareBtn");
-  await page.until(`!!window.__link`, "the share link");
-  const guest = await openPage(width, height);
-  await guest.send("Page.navigate", { url: await page.eval(`window.__link`) });
-  await guest.until(`!document.querySelector("#joinForm").hidden`, "the Join form");
-  await guest.eval(`document.querySelector("#joinName").value = "Guest"`);
-  await guest.click("#joinForm button");
-  await guest.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the guest's script", 12000);
+  const guest = await joinGuest(page, width, height);
   await guest.send("Page.bringToFront");
   for (const [typed, action] of [["b-roll", "broll"], ["shorter", "shorter"], ["Say it warmer", "ask"]]) {
     await guest.eval(`getSelection().removeAllRanges()`);
@@ -1266,9 +1212,7 @@ async function runAskInBold(width, height) {
   check(await page.eval(`(() => { const w = document.createTreeWalker(${firstPara}, NodeFilter.SHOW_TEXT), seen = []; let n; while ((n = w.nextNode())) if (["big", "word", "now"].includes(n.data.trim())) seen.push(Number(getComputedStyle(n.parentElement).fontWeight)); return seen.length === 3 && seen.every((x) => x >= 600); })()`), `${tag}: and all its words still show bold`);
   check((await agent("get_script", {}).then((t) => JSON.parse(t).markdown)).includes("Say **big word now** okay."), `${tag}: the text keeps its marks`);
   // Typing in the line and a click in it leave the text as it was.
-  await page.eval(`(() => { const el = ${firstPara}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
-  await page.send("Input.insertText", { text: "!" });
-  await sleep(300);
+  await typeAtEnd(page, "!");
   check((await agent("get_script", {}).then((t) => JSON.parse(t).markdown)).includes("Say **big word now** okay.!"), `${tag}: typing after it works`);
   await page.close();
 }
@@ -1356,15 +1300,7 @@ async function runAskInBoldEdges(width, height) {
 async function runGuestSelection(width, height) {
   const tag = `${width} px`;
   const { page, agent } = await openDemo(1280, 800);
-  await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
-  await page.click("#shareBtn");
-  await page.until(`!!window.__link`, "the share link");
-  const guest = await openPage(width, height);
-  await guest.send("Page.navigate", { url: await page.eval(`window.__link`) });
-  await guest.until(`!document.querySelector("#joinForm").hidden`, "the Join form");
-  await guest.eval(`document.querySelector("#joinName").value = "Guest"`);
-  await guest.click("#joinForm button");
-  await guest.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the guest's script", 12000);
+  const guest = await joinGuest(page, width, height);
   await guest.send("Page.bringToFront");
   await guest.eval(`scrollTo({ top: 0, behavior: "instant" })`);
   await doubleClick(guest, await guest.eval(wordSpot));
@@ -1452,8 +1388,11 @@ async function runPassage(width, height) {
   check((await read()).markdown === first.markdown, `${tag}: a whole new text without a revision still goes in`);
 }
 
-// How bold looks (step S): orange and bold by default, in the prompter's orange in dark mode; the menu holds only the colours,
-// and they can be chosen. An older "off" switch left in the browser means nothing and goes away.
+// A colour as the page computes it.
+const probe = (page, colour) => page.eval(`(() => { const a = document.createElement("span"); a.style.color = "${colour}"; document.body.append(a); const c = getComputedStyle(a).color; a.remove(); return c; })()`);
+
+// How bold looks (step S): orange and bold by default, in the prompter's orange in dark mode, or in the colours the person
+// chose. An older "off" switch left in the browser means nothing and goes away.
 async function runBoldLook(width, height) {
   const tag = `${width} px look`;
   const { page, agent } = await openDemo(width, height);
@@ -1478,8 +1417,7 @@ async function runBoldLook(width, height) {
   await sleep(250);
   const dark = await look();
   check(dark.weight === 800, `${tag}: the word is bold`, JSON.stringify(dark));
-  const probe = (colour) => page.eval(`(() => { const a = document.createElement("span"); a.style.color = "${colour}"; document.body.append(a); const c = getComputedStyle(a).color; a.remove(); return c; })()`);
-  const orange = await probe("oklch(65% 0.227 32.3)");
+  const orange = await probe(page, "oklch(65% 0.227 32.3)");
   check(dark.color === orange, `${tag}: dark mode: the word has the prompter's orange`, `${dark.color} ${orange}`);
   check(dark.background === "rgba(0, 0, 0, 0)", `${tag}: no background by default`, dark.background);
   const said = await agent("get_script", {});
@@ -1504,7 +1442,7 @@ async function runBoldLook(width, height) {
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await sleep(150);
   const light = await look();
-  const lightOrange = await probe("oklch(52% 0.17 37)");
+  const lightOrange = await probe(page, "oklch(52% 0.17 37)");
   await hoverOpen();
   check((await shown()) === "#b53707 #fafafa", `${tag}: light mode: the fields show the orange and the page's colour`, await shown());
   await pressKey(page, "Escape", "Escape", 27);
@@ -1557,15 +1495,11 @@ async function runBoldLook(width, height) {
   await older.close();
 }
 
-// Bold's own rules with real keys: an edit that would turn a bold line into another kind of block is refused and the marks stay
-// (the line keeps its words in the spoken text); a stretch alone on its line, its words deleted outer ones first, leaves no marks.
 /* ---------- The bold colours by B (Lex 2026-11-07, Variant A) ---------- */
 const popOpen = `document.querySelector("#boldPop").matches(":popover-open")`;
 // The mouse over an element's middle, with no button held: a hover.
 async function hoverOn(page, selector) {
-  const at = await page.eval(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at, button: "none" });
-  return at;
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await centre(page, selector)), button: "none" });
 }
 const tapAt = async (page, { x, y }) => {
   await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
@@ -1584,7 +1518,7 @@ async function runBoldPop(width, height) {
   const stored = () => page.eval(`JSON.parse(localStorage.getItem("script-editor:boldStyle"))`);
   const cueLook = () => page.eval(`(() => { const w = document.querySelector("#script [data-cue] .md-link__words"); if (!w) return null; const c = getComputedStyle(w); return { color: c.color, background: c.backgroundColor }; })()`);
   const sampleLook = () => page.eval(`(() => { const c = getComputedStyle(document.querySelector("#boldSample b")); return { color: c.color, background: c.backgroundColor, weight: Number(c.fontWeight) }; })()`);
-  const orange = await page.eval(`(() => { const a = document.createElement("span"); a.style.color = "oklch(52% 0.17 37)"; document.body.append(a); const c = getComputedStyle(a).color; a.remove(); return c; })()`);
+  const orange = await probe(page, "oklch(52% 0.17 37)");
   const selectWord = async () => {
     await page.eval(`getSelection().removeAllRanges()`);
     await sleep(200);
@@ -1704,15 +1638,11 @@ async function runBoldPop(width, height) {
     // The keyboard: Shift+Tab from the input onto B opens them; Tab goes into them; Escape goes back to B.
     await selectWord();
     await page.click("#askInput");
-    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
-    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
-    await sleep(100);
-    // Shift+Tab from the input lands on Reset, the popover's last item, before B: back once more to B.
     const focused = () => page.eval(`document.activeElement?.id || document.activeElement?.className || ""`);
-    if ((await focused()) !== "boldBtn") for (let i = 0; i < 16 && (await focused()) !== "boldBtn"; i++) {
-      await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
-      await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
-    }
+    const backTab = async (delay = 150) => { await pressKey(page, "Tab", "Tab", 9, "", 8); if (delay) await sleep(delay); };
+    await backTab(100);
+    // Shift+Tab from the input lands on Reset, the popover's last item, before B: back once more to B.
+    for (let i = 0; i < 16 && (await focused()) !== "boldBtn"; i++) await backTab(0);
     await sleep(150);
     check((await focused()) === "boldBtn" && (await page.eval(popOpen)), `${tag}: keyboard focus on B opens the colours`, await focused());
     await pressKey(page, "Tab", "Tab", 9);
@@ -1740,7 +1670,6 @@ async function runBoldPop(width, height) {
     await sleep(900); // 700 ms when they sit away from B
     check(!(await page.eval(popOpen)), `${tag}: the focus leaving closes the colours`);
     // The link icon sits between B and the input (step V): Shift+Tab reaches it first, then B.
-    const backTab = async () => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 }); await sleep(150); };
     await backTab();
     check((await focused()) === "linkBtn" && !(await page.eval(popOpen)), `${tag}: one Shift+Tab from the input lands on the link icon`, await focused());
     await backTab();
@@ -1780,17 +1709,18 @@ async function runBoldPop(width, height) {
   await page.close();
 }
 
+// Bold's own rules with real keys: an edit that would turn a bold line into another kind of block is refused and the marks stay
+// (the line keeps its words in the spoken text); a stretch alone on its line, its words deleted outer ones first, leaves no marks.
 async function runBoldRefuses(width, height) {
   const tag = `${width} px`;
   const { page, agent } = await openDemo(width, height);
   const script = async () => JSON.parse(await agent("get_script", {}));
-  const press = async (key, code, vk, modifiers = 0, text) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(text && type === "keyDown" ? { text } : {}) }); await sleep(250); };
   await page.eval(`scrollTo({ top: 0, behavior: "instant" })`);
   const first = `[...document.querySelectorAll('#script .block[data-type="para"]')].find((x) => x.textContent.includes("A blank page."))`;
   const addLine = async (line) => {
     await page.eval(`(() => { const el = ${first}; el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
     await sleep(150);
-    await press("Enter", "Enter", 13, 0, "\r");
+    await press(page, "Enter", "Enter", 13, 0, "\r");
     await page.send("Input.insertText", { text: line });
     await sleep(350);
   };
@@ -1803,9 +1733,9 @@ async function runBoldRefuses(width, height) {
     await page.eval(pickIn(line, from, to));
     await sleep(250);
     if (how === "paste") {
-      await page.eval(`(() => { const d = new DataTransfer(); d.setData("text/plain", "**"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+      await paste(page, "**");
       await sleep(300);
-    } else await press("Backspace", "Backspace", 8);
+    } else await press(page, "Backspace", "Backspace", 8);
     const now = await script();
     check(now.markdown.split("\n").includes(line) && now.words === words, `${tag}: ${line}: ${how} over ${word} is refused, the line stays as it was`, now.markdown.split("\n").filter((l) => /more|less|- z/.test(l)).join(" | "));
   }
@@ -1816,7 +1746,7 @@ async function runBoldRefuses(width, height) {
     const from = line.indexOf(word);
     await page.eval(pickIn(line, from, from + word.length));
     await sleep(250);
-    await press("Backspace", "Backspace", 8);
+    await press(page, "Backspace", "Backspace", 8);
   }
   const after = await script();
   check(!after.markdown.split("\n").some((l) => /^\s*\*\*\s*\*\*\s*$/.test(l) || /\*\*(one|two|three)/.test(l)), `${tag}: a stretch alone on its line, outer words deleted first: no marks left`, after.markdown.split("\n").filter((l) => /^\s*\*\*/.test(l)).join(" | "));
@@ -2087,7 +2017,6 @@ async function run(width, height) {
   const screenNow = await page.eval(screenAt);
   // On a phone width the section chip's own scrollIntoView (renderToc, not this feature) nudges the page by about 8 px.
   check(Math.abs(screenNow - screenWas) <= (width < 500 ? 9 : 1), `${tag}: back from the storyboard, the text is where it was`, `${screenWas} ${screenNow}`);
-  await page.eval(`scrollTo({ top: 0, behavior: "instant" })`);
 
   // Back to the very top after the row came while away: the page is at the top, the whole bar in sight.
   await page.eval(`scrollTo({ top: 0, behavior: "instant" })`);
@@ -2137,16 +2066,7 @@ async function run(width, height) {
 
   // A guest in a shared script sees the pictures but no bar: the host keeps or undoes them.
   if (width > 500) {
-    await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.__link = t; } } })`);
-    await page.click("#shareBtn");
-    await page.until(`!!window.__link`, "the share link");
-    const link = await page.eval(`window.__link`);
-    const guest = await openPage(width, height);
-    await guest.send("Page.navigate", { url: link });
-    await guest.until(`!document.querySelector("#joinForm").hidden`, "the Join form");
-    await guest.eval(`document.querySelector("#joinName").value = "Guest"`);
-    await guest.click("#joinForm button");
-    await guest.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the guest's script", 12000);
+    const guest = await joinGuest(page, width, height);
     await agent("sketch_shot", { shotId: "B1", svg: drawing(5) });
     await agent("sketch_shot", { shotId: "B2", svg: drawing(6) });
     check(await barIs("2 images", "the host"), `${tag}: the host has the bar`);

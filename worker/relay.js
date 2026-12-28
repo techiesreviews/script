@@ -12,10 +12,17 @@ import { DurableObject } from "cloudflare:workers";
 import { PAIR_IDLE_MS } from "../public/agent-link.js";
 
 export const ALARM_SLACK_MS = 60_000;
-export const IMAGE_PART = 256 * 1024;
+const IMAGE_PART = 256 * 1024;
 // A tab's use moves the end of the pairing at most once an hour, so a busy tab does not write on every reload.
 const TOUCH_EVERY_MS = 60 * 60 * 1000;
 const HASH_RE = /^[0-9a-f]{64}$/;
+
+// Waits for the tab's answer to `id`, kept in `pending` before `send()` runs. A send that gives false is "no-tab".
+const answerTo = (pending, ws, id, ms, send) => new Promise((resolve) => {
+  const timer = setTimeout(() => { pending.delete(id); resolve({ status: "timeout" }); }, ms);
+  pending.set(id, { ws, done: (r) => { clearTimeout(timer); pending.delete(id); resolve(r); } });
+  if (!send()) pending.get(id)?.done({ status: "no-tab" });
+});
 
 export class Relay extends DurableObject {
   constructor(ctx, env) {
@@ -129,7 +136,15 @@ export class Relay extends DurableObject {
     }
   }
 
+  async webSocketError(ws) {
+    return this.webSocketClose(ws, 1006);
+  }
+
   async webSocketClose(ws, code) {
+    // A replacement tab may already have calls of its own when the old socket closes.
+    for (const p of this.pending.values()) {
+      if (p.ws === ws) p.done({ status: "no-tab" });
+    }
     try { ws.close(code === 1005 || code === 1006 ? 1000 : code, "bye"); } catch { /* closed */ }
   }
 
@@ -175,13 +190,7 @@ export class Relay extends DurableObject {
       if (!ws) return { status: "no-tab" };
       const id = crypto.randomUUID();
       const timeout = Math.min(Math.max(Number(message.timeout) || 10_000, 1_000), 35_000);
-      return await new Promise((resolve) => {
-        const timer = setTimeout(() => { this.pending.delete(id); resolve({ status: "timeout" }); }, timeout);
-        this.pending.set(id, { done: (r) => { clearTimeout(timer); this.pending.delete(id); resolve(r); } });
-        if (!this.send(ws, { type: "call", id, tool: message.tool, args: message.args ?? {} })) {
-          this.pending.get(id)?.done({ status: "no-tab" });
-        }
-      });
+      return await answerTo(this.pending, ws, id, timeout, () => this.send(ws, { type: "call", id, tool: message.tool, args: message.args ?? {} }));
     }
     return { status: "ok" };
   }
@@ -198,11 +207,8 @@ export class Relay extends DurableObject {
     const data = new Uint8Array(bytes);
     const id = crypto.randomUUID();
     const parts = Math.max(1, Math.ceil(data.byteLength / IMAGE_PART));
-    return await new Promise((resolve) => {
-      const timer = setTimeout(() => { this.pending.delete(id); resolve({ status: "timeout" }); }, 30_000);
-      this.pending.set(id, { done: (r) => { clearTimeout(timer); this.pending.delete(id); resolve(r); } });
-      const fail = () => this.pending.get(id)?.done({ status: "no-tab" });
-      if (!this.send(ws, { type: "image", id, code, mime: type, parts, size: data.byteLength })) return fail();
+    return await answerTo(this.pending, ws, id, 30_000, () => {
+      if (!this.send(ws, { type: "image", id, code, mime: type, parts, size: data.byteLength })) return false;
       const head = new TextEncoder().encode(id);
       for (let part = 0; part < parts; part++) {
         const chunk = data.subarray(part * IMAGE_PART, (part + 1) * IMAGE_PART);
@@ -210,8 +216,9 @@ export class Relay extends DurableObject {
         frame.set(head, 0);
         new DataView(frame.buffer).setUint32(36, part);
         frame.set(chunk, 40);
-        try { ws.send(frame.buffer); } catch { return fail(); }
+        try { ws.send(frame.buffer); } catch { return false; }
       }
+      return true;
     });
   }
 }

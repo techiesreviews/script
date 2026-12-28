@@ -96,7 +96,7 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") 
 //   tabs' saves into one script run one after the other, so the second sees the first's words before it writes. A new
 //   script (`create`) and a script taking another name (`rename`) write under that name's lock too.
 export const LEFT_COPIES_KEY = "movedCopies"; // where the names of the copies left behind are kept (app.js browserHas reads it too)
-export function createLeftCopies({ store, dir, locks = tabLocks(), write = writeHandle, wait = LOCK_WAIT_MS }) {
+export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write = writeHandle, wait = LOCK_WAIT_MS }) {
   const KEY = LEFT_COPIES_KEY, PRINTS = "movedCopyPrints"; // the names, and each copy's fingerprint as the tab that moved it knew it
   const names = () => { const v = store.get(KEY); return Array.isArray(v) ? v : []; };
   const prints = () => { const v = store.get(PRINTS); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
@@ -126,9 +126,10 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
   const isGone = (e) => e?.name === "NotFoundError";
   // A script's row for the list (null: its file is gone). One whose time can't be read is listed without it.
   const row = async (handle) => {
-    let at = 0;
-    try { at = (await handle.getFile()).lastModified; } catch (e) { if (isGone(e)) return null; }
-    return { handle, name: handle.name, at, browser: true };
+    // Keep the File snapshot from this listing. Only Delete needs to read its contents.
+    let file;
+    try { file = await handle.getFile(); } catch (e) { if (isGone(e)) return null; }
+    return { handle, name: handle.name, at: file?.lastModified ?? 0, browser: true, file };
   };
 
   // The browser scripts this tab has in use: the open one and those kept aside (a name, a list of names, or null for
@@ -182,11 +183,29 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     return true;
   }));
 
-  // The person deletes a script: only while no tab has it open or saves into it. False: one does, and nothing went.
-  const remove = async (name) => !!(await unused(name, async () => {
-    try { await (await dir()).removeEntry(name); } catch { /* gone already */ }
-    return true;
-  }));
+  // Handles can follow a replacement at the same path. Compare the listed file and its bytes on the
+  // first click, then repeat the check under the exclusive lock immediately before removal.
+  async function verifiedHandle({ name, handle, modified, bytes }) {
+    const d = await dir();
+    const current = await d.getFileHandle(name);
+    if (handle.name !== name || !(await handle.isSameEntry(current))) throw new Error("The file changed");
+    const file = await current.getFile();
+    if (file.lastModified !== modified || file.size !== bytes.length) throw new Error("The file changed");
+    const now = new Uint8Array(await file.arrayBuffer());
+    if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw new Error("The file changed");
+    return current;
+  }
+  async function prepareRemoval({ name, handle, file }) {
+    if (!file || file.name !== name) throw new Error("Cannot verify this file");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length !== file.size) throw new Error("The file changed");
+    const chosen = { name, handle, modified: file.lastModified, bytes };
+    await verifiedHandle(chosen);
+    return chosen;
+  }
+  // False means another tab holds the file. A failed check or removal must never look like success.
+  const remove = async (chosen) => (await unused(chosen.name, () =>
+    hold(chosen, () => verifiedHandle(chosen)))) ?? false;
 
   // Right after the move. `words`: the copy as the moving tab last wrote or read it; only a copy that still holds
   // them is the script that moved. It goes at once when no tab uses it. A copy with other words (saved into by another
@@ -269,7 +288,7 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     try { out.push(...(await listed(left, found, skipped))); } catch { /* the cleanup waits for the next listing; the scripts found still show */ }
     return out;
   }
-  return { names, open, elsewhere, saving, create, rename, remove, discard, afterMove, listed, list };
+  return { names, open, elsewhere, saving, create, rename, prepareRemoval, remove, discard, afterMove, listed, list };
 }
 
 // Makes a script in the browser under a free name: `make(name)`, and once more under `free()`, the name free by then, each
@@ -287,7 +306,7 @@ export async function underFreeName(name, free, make) {
 /**
  * createSaving({ script, editor, files, browser, drafts, tab, gone, clock, on })
  * The caller keeps the open script's draft before it calls open() for another script.
- * - script: the open record; saving owns handle, name, inBrowser, blank, savedText, savedAt, fileModified, saving,
+ * - script: the open record; saving owns handle, name, inBrowser, blank, savedText, fileModified, saving,
  *   autoSaving, saveError, needsPermission, conflict and gone (its file is no longer there). No DOM; files and the clock are supplied below.
  * - editor: { ready(), doc(), text(), dirty(), paused() } — a script is open and the person may save it; its document
  *   object; its text as it would be saved; changed since the last save; a "/" command is being typed.
@@ -295,15 +314,14 @@ export async function underFreeName(name, free, make) {
  *   pickSave(suggestedName) → handle (null where files can't be picked), download(text, name),
  *   held(name, fn) → fn's result: runs a save into a script in the browser with its name held, alone among the saves
  *   into that script in every tab (createLeftCopies saving; optional),
- *   heldFile(key, fn) → fn's result: the same for a file on the computer, by the file's own key; rejects when another
+ *   heldFile(handle, fn) → fn's result: the same for a file on the computer, under a lock for that file; rejects when another
  *   tab keeps it too long (`alone`; optional) }
  * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified },
  *   discard(name, text) → takes one just made away again (optional) }
  * - drafts: local storage { get(key), set(key, value), del(key), keys(prefix) }; tab, gone: whose draft is whose
  *   (drafts.js createDrafts)
  * - keys: { of(handle, name) → the key a script's draft goes by (a file's own id, else its name), adopt(handle) → the
- *   key of a file just saved into (Save as; may be a promise), shared(handle) → a promise of the key all tabs know a
- *   file about to be written by (optional) } (TOOLS-361; optional: without it drafts go by name)
+ *   key of a file just saved into (Save as; may be a promise) } (TOOLS-361; optional: without it drafts go by name)
  * - clock: { now(), later(fn, ms) → id, cancel(id) }
  * - on: { status(), conflict(at), gone() — the open script's file is not there any more, written(handle), done(moved),
  *   renamed(from, to, { clear, place }) → a promise: moves the script's keys, calls place() (which switches this record
@@ -456,7 +474,6 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
             script.fileModified = written.modified;
             script.conflict = script.gone = false;
             script.savedText = text;
-            script.savedAt = clock.now();
             // A rename that fails leaves the old name; the text is saved either way.
             try { await on.written(handle); } catch { /* keeps its name */ }
           }
@@ -515,6 +532,21 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     else { script.needsPermission = false; script.saveError = "No permission to write this file."; on.status(); }
   }
 
+  // The end of a save that gave the script another place (Save as, or into the browser). `mine`: `opened` as it began.
+  function afterDirect(mine) {
+    // With another script open now, the saves made meanwhile run as after any save: scripts left go to their own
+    // files (or drafts), then the open script's own request with its own flags (a click may still show the prompt).
+    if (mine !== opened) return drain(true);
+    // Requests made during a save-as belonged to the old place; the new file is now current. Words for scripts left
+    // behind (an agent's answer in a script kept aside, saveLeft) still go to their own files first.
+    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
+    script.saving = false;
+    settleIdle();
+    queue = SaveQueue.emptyQueue();
+    on.done(true);
+    schedule();
+  }
+
   // "Markdown file (.md)" and Ctrl/Cmd+S without an open file where nothing can be saved in the browser: pick where to
   // save, then keep auto-saving there.
   async function saveAs() {
@@ -551,7 +583,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
             // that script's asks or words come back. Its own key only, never a name another script may go by.
             if (to !== handle.name) drafts.drop(to);
           }
-          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text, savedAt: clock.now() });
+          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text });
           return true;
         };
         if (to === from ? place() : await on.renamed(from, to, { clear: !!was, place })) {
@@ -570,22 +602,11 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         files.download(text, script.name);
         script.fileModified = clock.now(); // the downloaded copy is from now; the old file's day no longer fits it
         script.savedText = text;
-        script.savedAt = clock.now();
       }
     } catch (e) {
       if (mine === opened) script.saveError = e?.message || "Could not save.";
     }
-    // With another script open now, the saves made meanwhile run as after any save: scripts left go to their own
-    // files (or drafts), then the open script's own request with its own flags (a click may still show the prompt).
-    if (mine !== opened) return drain(true);
-    // Requests made during a save-as belonged to the old place; the new file is now current. Words for scripts left
-    // behind (an agent's answer in a script kept aside, saveLeft) still go to their own files first.
-    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
-    script.saving = false;
-    settleIdle();
-    queue = SaveQueue.emptyQueue();
-    on.done(true);
-    schedule();
+    return afterDirect(mine);
   }
   // The open script's file is gone and the person wants its words kept: in the browser under a free name when it was
   // there (a later save may give it its title's name, as for any script), else in a file they pick.
@@ -605,7 +626,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text));
       const place = () => {
         if (editor.doc() !== doc) return false;
-        Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, savedAt: clock.now(), needsPermission: false, conflict: false, gone: false });
+        Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
@@ -614,24 +635,18 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     } catch (e) {
       if (editor.doc() === doc) script.saveError = e?.message || "Could not save.";
     }
-    if (mine !== opened) return drain(true); // as after Save as: another script opened, and its saves wait
-    if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
-    script.saving = false;
-    settleIdle();
-    queue = SaveQueue.emptyQueue();
-    on.done(true);
-    schedule();
+    return afterDirect(mine);
   }
 
   // Another script opens: its record starts from its file (a pending auto-save of the last one was flushed before).
-  function open({ handle = null, name, browser: inBrowser = false, savedText, modified = 0, fresh = false }) {
+  function open({ handle = null, name, browser: inBrowser = false, savedText, modified = 0 }) {
     opened++;
     // A waiting click without a file (the demo's Ctrl+S during its Save as) has nowhere to go once its script is left,
     // and never runs on the script opened now. Its words are in the draft the app keeps on leaving (loadText), which is
     // as new or newer, or the app found nothing unsaved.
     if (queue.waiting && !queue.waiting.handle) queue = { ...queue, waiting: null };
     Object.assign(script, {
-      name, handle, inBrowser: !!handle && inBrowser, blank: "", savedText, savedAt: fresh ? 0 : modified,
+      name, handle, inBrowser: !!handle && inBrowser, blank: "", savedText,
       fileModified: modified, saveError: "", needsPermission: false, conflict: false, gone: false,
     });
     stop();

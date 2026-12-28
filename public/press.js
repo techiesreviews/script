@@ -26,7 +26,7 @@ export function startPress(e, {
     pid: e.pointerId, touch: e.pointerType === "touch",
     x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY,
     lifted: false, ended: false,
-    end: (how = "stop", ev = null) => finish(how, ev),
+    end: () => finish("stop", null),
   };
   let timer = 0;
   const mine = (ev) => ev.pointerId === p.pid;

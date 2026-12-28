@@ -41,6 +41,7 @@ const clock = () => {
   return c;
 };
 const settle = () => new Promise((r) => setTimeout(r, 0));
+const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
 const until = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await settle(); assert.ok(ok(), "settled"); };
 
 // A stand-in editor: the open script's record and its text, as app.js keeps them.
@@ -83,7 +84,7 @@ test("saving: the interface is small, and app.js reaches saving only through it"
   assert.deepEqual(Object.keys(saving.drafts).sort(), ["all", "del", "discard", "discarded", "drop", "failed", "get", "keep", "movable", "move", "offer", "ready", "restore", "saved", "set", "step", "stored", "take", "wrote"]);
   assert.equal(AUTOSAVE_MS, 1500);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /save-queue\.js|(Q|SaveQueue)\.(queueSave|settleQueue|splitQueue|changedOnDisk)/, "the save queue is the module's own");
+  assert.doesNotMatch(app, /save-queue\.js/, "the save queue is the module's own");
   assert.doesNotMatch(app, /\.createWritable\(|function (save|saveAs|saveInBrowser|writeLeft|diskConflict|keepDraft|finishSave)\(/, "no saving code is left in app.js");
   assert.doesNotMatch(app, /`draft:\$\{/, "drafts are kept by the module");
 });
@@ -100,7 +101,6 @@ test("saving: auto-save waits 1.5 s on the clock it is given, then writes to the
   assert.deepEqual(files.log, [["a.md", "# A\n\nOne. Two.\n"]]);
   assert.equal(script.savedText, ed.text);
   assert.equal(script.fileModified, files.disk.get("a.md").lastModified);
-  assert.equal(script.savedAt, time.t);
   assert.deepEqual(files.disk.get("a.md").text, ed.text);
   assert.ok(events.some((e) => e[0] === "written" && e[1] === "a.md"));
   // An auto-save never shows the browser's permission prompt.
@@ -410,7 +410,7 @@ test("saving: saveLeft while a save runs waits its turn, after the older write o
   assert.deepEqual(s.events.filter((e) => e[0] === "left").map((e) => e[2]), ["# A\n\nOne. Typed.\n", "# A\n\nOne. Typed. Answered.\n"], "the app hears each write of the left file");
 });
 
-test("saving: saveLeft during a Save as or a save into the browser still reaches its own file (review round 1, P2)", async () => {
+test("saving: saveLeft during a Save as or a save into the browser still reaches its own file", async () => {
   const s = setup();
   const A = s.script.handle;
   s.open(null, "# Demo\n\nWords.\n"); // the demo: no file yet
@@ -445,7 +445,7 @@ test("saving: saveLeft during a Save as or a save into the browser still reaches
   assert.equal(t.script.saving, false);
 });
 
-test("saving: a script left while its auto-save runs, then answered by the agent, ends with the answer in its file (second look, P1)", async () => {
+test("saving: a script left while its auto-save runs, then answered by the agent, ends with the answer in its file", async () => {
   const s = setup();
   const A = s.script.handle;
   const release = s.files.hold("a.md");
@@ -464,7 +464,7 @@ test("saving: a script left while its auto-save runs, then answered by the agent
   assert.equal(s.files.disk.get("a.md").text, "# A\n\nOne. Typed more. Answered.\n");
 });
 
-test("saving: saveLeft says it is done only once its own words are written, also when an older write of that file is on its way (second look, P1)", async () => {
+test("saving: saveLeft says it is done only once its own words are written, also when an older write of that file is on its way", async () => {
   const s = setup();
   const A = s.script.handle;
   const release = s.files.hold("a.md");
@@ -486,7 +486,7 @@ test("saving: saveLeft says it is done only once its own words are written, also
   assert.equal(s.files.disk.get("a.md").text, "# A\n\nThree.\n");
 });
 
-test("saving: idle() ends once every save asked for so far is written, the left ones too (second look on PR #76)", async () => {
+test("saving: idle() ends once every save asked for so far is written, the left ones too", async () => {
   const s = setup();
   const A = s.script.handle;
   await s.saving.idle(); // nothing runs: at once
@@ -516,7 +516,7 @@ test("saving: idle() ends once every save asked for so far is written, the left 
   assert.equal(s.files.disk.get("a.md").text, "# A\n\nAgain.\n");
 });
 
-test("saving: idle() waits through a save that was waiting behind the running one (second look on 1068e69)", async () => {
+test("saving: idle() waits through a save that was waiting behind the running one", async () => {
   const s = setup();
   const release = s.files.hold("a.md");
   s.ed.text = "# A\n\nFirst.\n";
@@ -838,7 +838,7 @@ test("saving: Ctrl+S where neither the browser nor a file picker can save downlo
   s.time.t = 90_000;
   await plain.save();
   assert.deepEqual(s.files.log, [["download", "demo.md", "# Demo\n\nTyped.\n"]]);
-  assert.deepEqual([s.script.savedText, s.script.fileModified, s.script.savedAt, s.script.handle], ["# Demo\n\nTyped.\n", 90_000, 90_000, null]);
+  assert.deepEqual([s.script.savedText, s.script.fileModified, s.script.handle], ["# Demo\n\nTyped.\n", 90_000, null]);
 });
 
 test("saving: drafts are kept by script name, and move with a rename", () => {
@@ -852,7 +852,7 @@ test("saving: drafts are kept by script name, and move with a rename", () => {
   saving.drafts.del("b.md");
   assert.equal(store.size, 0);
 });
-test("saving: a draft that can't be written under its new key stays under the old one (second look on TOOLS-361)", () => {
+test("saving: a draft that can't be written under its new key stays under the old one", () => {
   const s = setup();
   s.saving.drafts.set("script.md", { text: "unsaved", at: 5, asks: [] });
   s.ports.drafts.set = () => false; // local storage is full
@@ -931,7 +931,6 @@ test("saving: a listing frees a name only when its copy is really gone, also if 
 
 test("saving: a listing never shows a left-behind copy that another cleanup deleted while it walked the folder", async () => {
   const store = new Map([["movedCopies", ["stuck.md"]]]), files = new Map([["stuck.md", "old copy"], ["a.md", "a script"]]);
-  const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
   const handle = (name) => ({ kind: "file", name, async getFile() { if (!files.has(name)) throw notFound(); return { lastModified: 5 }; } });
   let pause = null;
   const dir = {
@@ -977,7 +976,6 @@ test("saving: a folder walk that fails partway still shows the scripts found so 
 test("saving: a left-behind copy that was saved into after the move is kept and shows again on the listing that finds it", async () => {
   const store = new Map(), files = new Map([["moved.md", { text: "at the move", lastModified: 100 }], ["other.md", { text: "untouched", lastModified: 100 }]]);
   let refuse = true;
-  const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
   const handle = (name) => ({ kind: "file", name, async getFile() { if (!files.has(name)) throw notFound(); const f = files.get(name); return { lastModified: f.lastModified, text: async () => f.text }; } });
   const dir = {
     async *values() { for (const name of [...files.keys()]) yield handle(name); },
@@ -1009,8 +1007,15 @@ async function tabs(files, kept = {}) {
   const prints = {};
   for (const [name, words] of Object.entries(kept)) prints[name] = await fingerprint(words);
   const store = new Map([["movedCopies", Object.keys(kept)], ["movedCopyPrints", prints]]), locks = tabLocks(), hooks = {};
-  const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
-  const handle = (name) => ({ kind: "file", name, async getFile() { if (!files.has(name)) throw notFound(); hooks.read?.(name); const f = files.get(name); return { lastModified: f.lastModified, text: async () => f.text }; } });
+  const handle = (name) => ({
+    kind: "file", name, isSameEntry: async (other) => name === other.name,
+    async getFile() {
+      if (!files.has(name)) throw notFound();
+      hooks.read?.(name);
+      const f = files.get(name);
+      return new File([f.text], name, { lastModified: f.lastModified });
+    },
+  });
   const dir = {
     async *values() { for (const name of [...files.keys()]) yield handle(name); },
     async removeEntry(name) { await hooks.remove?.(name); if (!files.has(name)) throw notFound(); files.delete(name); },
@@ -1019,7 +1024,7 @@ async function tabs(files, kept = {}) {
   const tab = (write) => createLeftCopies({ store: { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) }, dir: async () => dir, locks, ...(write ? { write } : {}) });
   // A tab's save into a browser script, as writeHandle does it: a file that is gone can't be written.
   const write = (name, text, lastModified) => async () => { if (!files.has(name)) throw notFound(); files.set(name, { text, lastModified }); };
-  return { store, hooks, tab, write, notFound, locks, dir };
+  return { store, hooks, tab, write, dir };
 }
 
 test("saving, two tabs: a browser copy another tab has open is never deleted, not by the move and not by a cleanup; it shows again with that tab's words once the tab leaves it", async () => {
@@ -1296,9 +1301,9 @@ async function sharedScript(name, text) {
       name: n,
       async createWritable() {
         let data = "";
-        return { write: async (t) => { data = t; }, close: async () => { await gates.close; if (map === files && !files.has(h.name)) throw shared.notFound(); map.set(h.name, { text: data, lastModified: ++tick }); } };
+        return { write: async (t) => { data = t; }, close: async () => { await gates.close; if (map === files && !files.has(h.name)) throw notFound(); map.set(h.name, { text: data, lastModified: ++tick }); } };
       },
-      async getFile() { await gates.time; if (!map.has(h.name)) throw shared.notFound(); const f = map.get(h.name); return { lastModified: f.lastModified, text: async () => f.text }; },
+      async getFile() { await gates.time; if (!map.has(h.name)) throw notFound(); const f = map.get(h.name); return { lastModified: f.lastModified, text: async () => f.text }; },
     };
     return h;
   };
@@ -1313,7 +1318,7 @@ async function sharedScript(name, text) {
       editor: { ready: () => true, doc: () => ed, text: () => ed.text, dirty: () => ed.text !== script.savedText, paused: () => false },
       files: {
         write: (h, words) => writeHandle(h, words),
-        file: async (h) => { const map = h === handle ? files : disk; if (!map.has(h.name)) throw shared.notFound(); const f = map.get(h.name); return { lastModified: f.lastModified, text: async () => f.text }; },
+        file: async (h) => { const map = h === handle ? files : disk; if (!map.has(h.name)) throw notFound(); const f = map.get(h.name); return { lastModified: f.lastModified, text: async () => f.text }; },
         permitted: async () => true,
         get pickSave() { return t.pick; },
         download() {},
@@ -1670,7 +1675,6 @@ function webLocks() {
     };
   };
 }
-const notFound = () => Object.assign(new Error("gone"), { name: "NotFoundError" });
 
 // The lock app.js takes for a write into a file on the computer, as it stands there.
 const appFileHeld = (locks, wait) => new Function("alone", "fileIdLocks", "isHelperHandle", "helperKeyOf",
@@ -1818,7 +1822,14 @@ test("alone: the step runs once, also where the lock can't be asked for, and nev
 async function lockedTabs(files) {
   const { dir } = await tabs(files), locks = webLocks();
   const store = { get: () => null, set() {} };
-  return { dir, tab: (own = locks(), wait) => createLeftCopies({ store, dir: async () => dir, locks: own, wait }) };
+  // This fixture isolates the lock lifetime. The recovery tests exercise the real move.
+  const hold = async (chosen, verify) => {
+    await verify();
+    await dir.moveToHolding(chosen.name);
+    return true;
+  };
+  dir.moveToHolding = async name => files.delete(name);
+  return { dir, tab: (own = locks(), wait) => createLeftCopies({ store, dir: async () => dir, locks: own, wait, hold }) };
 }
 
 test("saving, two tabs: a tab suspended halfway a save or a delete of a browser script does not block the other tab's save for good (TOOLS-656)", { timeout: 5000 }, async () => {
@@ -1830,10 +1841,10 @@ test("saving, two tabs: a tab suspended halfway a save or a delete of a browser 
   saving.open({ handle: { name: "x.md" }, name: "x.md", browser: true, savedText: "# X\n", modified: 1 });
   s.ed.text = "# X\n\nMore.\n";
   let wake, asleep;
-  dir.removeEntry = () => asleep;
-  for (const hangs of [() => a.saving("x.md", () => asleep), () => a.remove("x.md")]) {
+  dir.moveToHolding = () => asleep;
+  for (const hangs of [() => a.saving("x.md", () => asleep), (selected) => a.remove(selected)]) {
     asleep = new Promise((r) => { wake = r; });
-    const other = hangs();
+    const other = hangs(await a.prepareRemoval((await a.list())[0]));
     await ticks();
     await saving.save();
     assert.deepEqual([s.script.saving, s.script.saveError, files.get("x.md").text], [false, "Another tab is still saving this. Try again.", "# X\n"]);
@@ -1849,14 +1860,15 @@ test("saving, two tabs: a tab suspended halfway a save or a delete of a browser 
 test("saving, two tabs: a script kept aside is held too, next to the open one, until it is let go (TOOLS-656)", async () => {
   const files = new Map([["x.md", { text: "# X\n", lastModified: 1 }]]);
   const { tab } = await lockedTabs(files), a = tab(), b = tab();
+  const chosen = await b.prepareRemoval((await b.list())[0]);
   a.open(["open.md", "x.md"]);
   await ticks(3);
-  assert.deepEqual([await b.elsewhere("x.md"), await b.elsewhere("open.md"), await b.remove("x.md")], [true, true, false]);
+  assert.deepEqual([await b.elsewhere("x.md"), await b.elsewhere("open.md"), await b.remove(chosen)], [true, true, false]);
   a.open(["x.md"]);
   await ticks(3);
   assert.deepEqual([await b.elsewhere("x.md"), await b.elsewhere("open.md")], [true, false]);
   await a.open([]);
-  assert.equal(await b.remove("x.md"), true);
+  assert.equal(await b.remove(chosen), true);
 });
 
 test("saving, two tabs: a script keeps its name while another tab has it open, and its own hold and save never stop it (TOOLS-656)", async () => {
@@ -1877,20 +1889,21 @@ test("saving, two tabs: a script keeps its name while another tab has it open, a
 test("saving, two tabs: a script open in another tab, or being saved there, is not deleted (TOOLS-656)", async () => {
   const files = new Map([["x.md", { text: "# X\n", lastModified: 1 }]]);
   const { tab, dir } = await lockedTabs(files), a = tab(), b = tab();
+  const chosen = await a.prepareRemoval((await a.list())[0]);
   b.open("x.md");
   await ticks(3);
   assert.deepEqual([await a.elsewhere("x.md"), await b.elsewhere("x.md")], [true, false], "a tab's own hold is not another tab's");
-  assert.equal(await a.remove("x.md"), false);
+  assert.equal(await a.remove(chosen), false);
   let end;
   await b.open(null);
   const saved = b.saving("x.md", () => new Promise((r) => { end = r; }));
   await ticks(3);
-  assert.equal(await a.remove("x.md"), false);
+  assert.equal(await a.remove(chosen), false);
   end();
   await saved;
   assert.equal(files.has("x.md"), true);
-  assert.deepEqual([await a.elsewhere("x.md"), await a.remove("x.md"), files.has("x.md")], [false, true, false]);
-  assert.equal(await a.remove("x.md"), true, "gone already is gone");
+  assert.deepEqual([await a.elsewhere("x.md"), await a.remove(chosen), files.has("x.md")], [false, true, false]);
+  await assert.rejects(a.remove(chosen), { name: "NotFoundError" });
   // Without Web Locks a tab knows of no other one, as before; where the locks can't be looked at, one may have it.
   assert.equal(await createLeftCopies({ store: {}, dir: async () => dir }).elsewhere("x.md"), false);
   assert.equal(await tab({ ...tabLocks(), query: async () => { throw new Error("no"); } }).elsewhere("x.md"), true);

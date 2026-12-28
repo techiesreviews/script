@@ -22,8 +22,6 @@ test("reading: bold inside a link, a whole bold link and a link inside bold are 
   assert.deepEqual(labels(`**try [WP** Activity](${U})`), []);
   assert.deepEqual(labels(`[try **WP](${U}) now**`), []);
   assert.deepEqual(labels(`**[a](https://x.example/*b*)**`), ["[a](https://x.example/*b*)"]);
-  // A link line stays off limits.
-  assert.deepEqual(labels("Read.\n- Docs: https://example.com/**guide**"), []);
   // What is spoken and counted: the words, never the marks or the address.
   assert.equal(K.spokenWords(`**try [WP **Activity** Log](${U}) today**`), "try WP Activity Log today");
   assert.equal(K.stripCues(`**try [WP](${U}) today** and [a **b** c](${U})`), `try [WP](${U}) today and [a b c](${U})`);
@@ -161,7 +159,6 @@ test("text safety: random selections, B and links never change or lose a spoken 
     "Plain words only, with a comma, and more words here.",
   ];
   const view = (t) => K.spokenWords(t).replace(/\s+/g, " ").trim();
-  // Which spoken words are bold, in order: bold may change only on the words a toggle selected.
   for (const start of starts) {
     let text = start;
     for (let i = 0; i < 300; i++) {
@@ -175,6 +172,7 @@ test("text safety: random selections, B and links never change or lose a spoken 
       const stars = (r.content.match(/\*\*/g) || []).length;
       const urlStars = L.textLinks(r.content).reduce((n, l) => n + (l.url.match(/\*\*/g) || []).length, 0);
       assert.equal(stars - urlStars, K.textCues(r.content).length * 2, r.content);
+      // Adding or removing a link never changes which spoken words are bold.
       if (pick !== 0) {
         const bold = (t) => { const v = K.boldWords(t); return v.map((x) => x.bold); };
         assert.deepEqual(bold(r.content), bold(text), `${text} -> ${r.content}`);

@@ -26,7 +26,7 @@ function fakeBrowser(entries = []) {
                 queueMicrotask(() => {
                   if (fail.read === key) { q.error = new Error("read refused"); q.onerror(); return; }
                   q.result = stored.get(key);
-                  q.onsuccess();
+                  q.onsuccess?.();
                   done();
                 });
                 return q;
@@ -36,6 +36,7 @@ function fakeBrowser(entries = []) {
                 if (!fail.write) stored.set(key, value);
                 done();
               },
+              delete(key) { if (!fail.write) stored.delete(key); done(); },
               openCursor() {
                 const q = {}, rows = [...stored];
                 let at = 0;
@@ -168,4 +169,29 @@ test("handle store: app.js gives each of its storage names the matching call", (
   vm.runInContext(`${line[0].replace(/^\s*const /, "var ")}`, context);
   const names = { idbGet: "get", idbRead: "read", idbPut: "put", idbPutAll: "putAll", idbFill: "fill", idbSet: "set", idbLinkedNames: "linkedNames" };
   for (const [name, call] of Object.entries(names)) assert.equal(context[name], call, name);
+});
+
+test("recovery changes only the chosen history row and its B-roll in one transaction", async () => {
+  const b = fakeBrowser([["recent", ["a", "b"]], ["deletedScript:1", "saved"]]);
+  const storage = createHandleStore(b.env);
+  await storage.editRecent(rows => rows.filter(n => n !== "a"), [["broll:a", null]]);
+  assert.deepEqual(b.stored.get("recent"), ["b"]);
+  assert.equal(b.stored.get("broll:a"), null);
+  b.fail.write = "abort";
+  await assert.rejects(storage.editRecent(() => [], []));
+  await assert.rejects(storage.erase("deletedScript:1"));
+  assert.equal(b.stored.get("deletedScript:1"), "saved");
+  delete b.fail.write;
+  await storage.erase("deletedScript:1");
+  assert.ok(!b.stored.has("deletedScript:1"));
+});
+
+test("recovery refuses a newer B-roll value in the transaction before changing any keys", async () => {
+  const b = fakeBrowser([["recent", ["a"]], ["brollList:a", "later"]]);
+  const storage = createHandleStore(b.env);
+  await assert.rejects(storage.editRecent(() => [], [["brollList:a", null, "original"]]));
+  assert.equal(b.stored.get("brollList:a"), "later");
+  assert.deepEqual(b.stored.get("recent"), ["a"]);
+  await assert.rejects(storage.editRecent(() => [], [["brollList:a", "restored", null]]));
+  assert.equal(b.stored.get("brollList:a"), "later");
 });

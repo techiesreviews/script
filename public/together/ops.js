@@ -229,13 +229,27 @@ export function diff(before, after, caret = null) {
   }
   // New, in order: a split (Enter) when the text after the cut starts the new block, else an insert.
   const have = new Map(work.map((b) => [b.id, b]));
+  const unique = target.size === after.length && have.size === work.length;
   after.forEach((b, i) => {
     if (have.has(b.id)) return;
     const prev = i ? after[i - 1].id : null;
     const q = prev && have.get(prev);
     const keep = q && target.get(prev).text;
     if (q && q.text.startsWith(keep) && q.text.slice(keep.length).startsWith(b.text)) push({ type: "split", blockId: prev, at: keep.length, newId: b.id, attrs: { ...b.attrs } });
-    else push({ type: "insert", after: prev, block: { id: b.id, text: b.text, attrs: { ...b.attrs } } });
+    else {
+      const block = plainIO.make(b.id, b.text, b.attrs);
+      const op = { type: "insert", after: prev, block };
+      // The prefix is already in order. The map tells us this id is new.
+      // Keep the usual checks when ids are ambiguous.
+      if (unique && typeof b.id === "string" && (!i || (prev != null && work[i - 1]?.id === prev))) {
+        const inserted = plainIO.make(block.id, block.text, block.attrs);
+        work.splice(i, 0, inserted);
+        have.set(b.id, inserted);
+        ops.push(op);
+        return;
+      }
+      push(op);
+    }
     have.set(b.id, work.find((x) => x.id === b.id));
   });
   for (const b of after) {
@@ -252,17 +266,17 @@ export function diff(before, after, caret = null) {
 
 /* ---------- A change across blocks ---------- */
 const sameAttrs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => a[k] === b[k]);
-export const sameDoc = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id && x.text === b[i].text && sameAttrs(x.attrs, b[i].attrs));
+const sameBlock = (x, y) => x.id === y.id && x.text === y.text && sameAttrs(x.attrs, y.attrs);
+export const sameDoc = (a, b) => a.length === b.length && a.every((x, i) => sameBlock(x, b[i]));
 
 /** The one stretch where `before` and `after` differ: blocks `from`..`bTo` of before and `from`..`aTo` of after
  *  (both included), from `start` in the first block to `tail` characters before the end of the last. `whole`: blocks
  *  were only taken out, after the end of the first. `caret` as for diff. null when there is nothing to compare. */
 export function changedSpan(before, after, caret = null) {
-  const same = (x, y) => x.id === y.id && x.text === y.text && sameAttrs(x.attrs, y.attrs);
   const max = Math.min(before.length, after.length);
   let from = 0, back = 0;
-  while (from < max && same(before[from], after[from])) from++;
-  while (back < max - from && same(before[before.length - 1 - back], after[after.length - 1 - back])) back++;
+  while (from < max && sameBlock(before[from], after[from])) from++;
+  while (back < max - from && sameBlock(before[before.length - 1 - back], after[after.length - 1 - back])) back++;
   let bTo = before.length - 1 - back, aTo = after.length - 1 - back, whole = false;
   if (bTo < from && aTo < from) return null;
   // Whole blocks came or went: a block beside them, the same in both, holds the place.

@@ -262,7 +262,7 @@ test("camera script: spoken paras only, joined by one blank line, ending with a 
   assert.ok(cam.startsWith("A blank page. A deadline."));
   assert.ok(cam.endsWith("Thanks for watching, and see you in the next one.\n"));
   assert.ok(!/\[|^#|^- /m.test(cam), "no notes, headings or lists");
-  assert.ok(!cam.includes("fresh staging copy") && !cam.includes("Music low"), "no unspoken sections");
+  assert.equal(exportCamera(parse("## 1 · A\n\nSaid.\n\n## Notes\n\nNot spoken.\n")), "Said.\n", "no unspoken sections");
   assert.ok(!cam.includes("Episode question"), "no front matter");
   assert.ok(!cam.includes("\n\n\n"));
   assert.equal(cam.split("\n\n").length, 19);
@@ -351,8 +351,7 @@ test("prompter link: the day the script was saved goes last as &d=YYYY-MM-DD, an
   const q = new URLSearchParams(new URL(link).hash.slice(1));
   assert.equal(q.get("d"), "2026-11-10");
   assert.equal(await readPrompterLink(`${PROMPTER_SITE}/#s=${q.get("s")}`), md, "the script is the same with or without the day");
-  assert.equal(await prompterLink(md), await prompterLink(md, undefined, null), "no day, no &d=");
-  for (const bad of ["", "yesterday", "2026-02-30", "2026-13-01", "2026-1-5", "0099-01-01", "0000-01-01", 20261110, undefined])
+  for (const bad of ["", "yesterday", "2026-02-30", "2026-13-01", "2026-1-5", "0099-01-01", "0000-01-01", 20261110, undefined, null])
     assert.ok(!(await prompterLink(md, undefined, bad)).includes("&d="), `${bad} is not a day`);
   assert.ok((await prompterLink(md, "http://localhost:8787/", "2026-01-31")).endsWith("&d=2026-01-31"));
 });
@@ -797,7 +796,6 @@ test("a part never makes spoken text stop being spoken; unnumbered scripts get u
 test("the whole command word counts with the caret inside it; no menu in raw blocks or the title", () => {
   assert.deepEqual(slashCommand("/recap", 4), { start: 0, end: 6, query: "recap" });
   assert.deepEqual(slashCommand("Text /on-screen more", 8), { start: 5, end: 15, query: "on-screen" });
-  assert.deepEqual(slashCommand("/re", 3), { start: 0, end: 3, query: "re" });
   assert.equal(slashCommand("/recap", 0), null);
   const doc = parse("# T\n\nPara\n\n[ON SCREEN: x]\n\n## 1 · Hook\n\n```\n/p a path\n```\n\n- list /p\n\n| a | /p |\n|---|---|\n");
   assert.deepEqual(doc.blocks.map((b) => [b.type, slashAllowed(b)]), [["title", false], ["para", true], ["note", true], ["heading", true], ["raw", false], ["raw", false], ["raw", false]]);

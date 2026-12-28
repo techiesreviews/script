@@ -72,7 +72,7 @@ function lineRanges(text) {
   return out;
 }
 // Text links and link lines.
-const linkRanges = (text) => [...textLinks(text).map((l) => [l.start, l.end]), ...lineRanges(text)];
+export const linkRanges = (text) => [...textLinks(text).map((l) => [l.start, l.end]), ...lineRanges(text)];
 // The text with each text link made one run of a sign that is no letter, digit, space, "*" or bracket: a bold stretch may
 // hold whole links, and its own rules read the rest.
 const MASK = "\uE000";
@@ -118,7 +118,14 @@ function without(text, gone) {
   map.push(text.length);
   return { text: out, map };
 }
-const cueMarks = (text, cues = textCues(text)) => markup(text, cues, []).map((x) => (x === 1 ? 1 : 0));
+// The marks of these cues only (gone[i] set, for `without`).
+function cueMarks(text, cues = textCues(text)) {
+  const m = new Uint8Array(text.length);
+  for (const c of cues) m.fill(1, c.start, c.words.start).fill(1, c.words.end, c.end);
+  return m;
+}
+// The offset `x` of the whole text in the stripped one (`map` from `without`).
+const posIn = (map, x) => { let n = 0; while (n < map.length - 1 && map[n] < x) n++; return n; };
 /** An AI's new text, when the text it was asked about held marks: a "**" it copied that makes no cue goes. Ordinary text
  *  stays: a letter or digit on both sides (a**b), or spaces on both sides (a ** b). */
 export function dropLoneMarks(text) {
@@ -151,21 +158,16 @@ function marksAlign(from, to) {
   at[from.length] = to.length;
   return { at, stayed };
 }
-/** Where each offset of `from` is in `to`, when only "*" marks differ between them: an anchor follows its own characters,
- *  never a search through the text. An offset on a mark goes to the next character that stays. */
-export function marksMap(from, to) {
-  const { at } = marksAlign(from, to);
-  return (x) => at[x];
-}
+// A range through such a map: from its first character to just after its last one that stays.
+const rangeOf = ({ at, stayed }) => (start, end) => {
+  let last = end - 1;
+  while (last >= start && !stayed[last]) last--;
+  return { start: at[start], end: last >= start ? at[last] + 1 : at[start] };
+};
 /** Where a range of `from` goes in `to`: from its first character to just after its last one that stays, so its end never
  *  slides past a closing mark. */
 export function marksRange(from, to) {
-  const { at, stayed } = marksAlign(from, to);
-  return (start, end) => {
-    let last = end - 1;
-    while (last >= start && !stayed[last]) last--;
-    return { start: at[start], end: last >= start ? at[last] + 1 : at[start] };
-  };
+  return rangeOf(marksAlign(from, to));
 }
 /** A quote read without the marks (the agent gets the spoken text that way), found across a cue's edge: its range, only
  *  as far as was quoted, and the text there as it is now. A rewrite of it takes in the whole cue and keeps the cue's other
@@ -230,11 +232,7 @@ export function opsRange(text, ops) {
   }
   let j = 0;
   for (let i = 0; i <= n; i++) { j += put.get(i) || 0; at[i] = j; if (i < n && stayed[i]) j++; }
-  return (start, end) => {
-    let last = end - 1;
-    while (last >= start && !stayed[last]) last--;
-    return { start: at[start], end: last >= start ? at[last] + 1 : at[start] };
-  };
+  return rangeOf({ at, stayed });
 }
 // A change of marks only: the same spoken words, and the same of them bold (`sameBold`).
 const sameWords = (a, b) => spokenWords(a) === spokenWords(b);
@@ -270,11 +268,9 @@ export function toggleCue(content, start, end) {
   if (cueSelected(text, s, e)) {
     const at = spokenIn(text, s, e, m);
     const touched = cues.filter((c) => at.some((i) => i >= c.words.start && i < c.words.end));
-    const gone = new Uint8Array(text.length);
-    for (const c of touched) gone.fill(1, c.start, c.words.start).fill(1, c.words.end, c.end);
-    const v = without(text, gone), pos = (x) => { let n = 0; while (n < v.map.length - 1 && v.map[n] < x) n++; return n; };
+    const v = without(text, cueMarks(text, touched));
     const from = Math.min(...touched.map((c) => c.start)), to = Math.max(...touched.map((c) => c.end));
-    return { content: v.text, start: pos(touched[0].words.start), end: pos(Math.max(...touched.map((c) => c.words.end))), cue: false, from, to };
+    return { content: v.text, start: posIn(v.map, touched[0].words.start), end: posIn(v.map, Math.max(...touched.map((c) => c.words.end))), cue: false, from, to };
   }
   const touched = cues.filter((c) => s < c.end && e > c.start);
   let from = Math.min(s, ...touched.map((c) => c.start)), to = Math.max(e, ...touched.map((c) => c.end));
@@ -294,11 +290,8 @@ export function toggleCue(content, start, end) {
   }
   if (to <= from) return null;
   // The touched cues' marks go; the new marks go around the pieces.
-  const gone = new Uint8Array(text.length);
-  for (const c of touched) gone.fill(1, c.start, c.words.start).fill(1, c.words.end, c.end);
-  const v = without(text, gone), t = v.text;
-  const pos = (x) => { let n = 0; while (n < v.map.length - 1 && v.map[n] < x) n++; return n; };
-  let pieces = [[pos(from), pos(to)]];
+  const v = without(text, cueMarks(text, touched)), t = v.text;
+  let pieces = [[posIn(v.map, from), posIn(v.map, to)]];
   const links = textLinks(t);
   for (const l of links) {
     const next = [];
@@ -327,18 +320,22 @@ export function toggleCue(content, start, end) {
 }
 
 /* ---------- The link icon (Lex 2026-11-07) ---------- */
+// An edge in a link's hidden Markdown (a drag that starts right after its last word, or ends right before its first)
+// goes outside the link: only Markdown inside the selection counts.
+function outsideLinks(links, s, e) {
+  for (const l of links) {
+    if (s >= l.words.end && s < l.end) s = l.end;
+    if (e > l.start && e <= l.words.start) e = l.start;
+  }
+  return [s, e];
+}
 /** What the link icon does on the selected words: { state: "off" } (plain or bold words: it can link them), { state: "on",
  *  link } (all inside one link: it removes it; textLinks() shape), "mixed" (part link, part plain, or across lines: grey)
  *  or "none" (no words, or a link line). */
 export function linkState(content, start, end) {
   const text = String(content ?? ""), links = textLinks(text);
   let [s, e] = trimRange(text, start, end);
-  // An edge in a link's hidden Markdown (a drag that starts right after its last word, or ends right before its first)
-  // goes outside the link: only Markdown inside the selection counts.
-  for (const l of links) {
-    if (s >= l.words.end && s < l.end) s = l.end;
-    if (e > l.start && e <= l.words.start) e = l.start;
-  }
+  [s, e] = outsideLinks(links, s, e);
   [s, e] = trimRange(text, s, Math.max(s, e));
   if (e <= s || overlaps(lineRanges(text), s, e)) return { state: "none" };
   if (text.slice(s, e).includes("\n")) return { state: "mixed" };
@@ -366,10 +363,7 @@ export function addLink(content, start, end, url) {
   if (!safeUrl(url) || linkState(text, start, end).state !== "off") return null;
   const cues = textCues(text), m = markup(text, cues);
   let [s, e] = trimRange(text, start, end);
-  for (const l of textLinks(text)) {
-    if (s >= l.words.end && s < l.end) s = l.end;
-    if (e > l.start && e <= l.words.start) e = l.start;
-  }
+  [s, e] = outsideLinks(textLinks(text), s, e);
   while (s < e && (m[s] || /\s/.test(text[s]))) s++;
   while (e > s && (m[e - 1] || /\s/.test(text[e - 1]))) e--;
   if (e <= s) return null;
@@ -575,13 +569,19 @@ export function widenOverCues(content, start, end) {
   }
   if (s === start && e === end) return null;
   // Exactly the cut cues' marks go (an address in a link they hold may have a "*" of its own).
-  const gone = new Uint8Array(text.length);
-  for (const c of cut) gone.fill(1, c.start, c.words.start).fill(1, c.words.end, c.end);
+  const gone = cueMarks(text, cut);
   const keep = (a, b) => { let out = ""; for (let i = a; i < b; i++) if (!gone[i]) out += text[i]; return out; };
   return { start: s, end: e, before: keep(s, start), after: keep(end, e) };
 }
 
 /* ---------- The agent's mark_cue and unmark_cue ---------- */
+// The new text with the stretch of the old one it changes: { content, from, to }.
+export function changed(content, next) {
+  let from = 0, end = 0;
+  while (from < content.length && from < next.length && content[from] === next[from]) from++;
+  while (end < content.length - from && end < next.length - from && content[content.length - 1 - end] === next[next.length - 1 - end]) end++;
+  return { content: next, from, to: content.length - end };
+}
 // New bold on these ranges of a paragraph, the last first so the earlier offsets hold: { content, from, to } (from…to: the
 // changed stretch of the old content) or null when one would not read as bold there.
 function boldAll(content, picks) {
@@ -592,10 +592,7 @@ function boldAll(content, picks) {
     if (!r?.cue) return null;
     next = r.content;
   }
-  let from = 0, end = 0;
-  while (from < content.length && from < next.length && content[from] === next[from]) from++;
-  while (end < content.length - from && end < next.length - from && content[content.length - 1 - end] === next[next.length - 1 - end]) end++;
-  return { content: next, from, to: content.length - end };
+  return changed(content, next);
 }
 /**
  * Plan the agent's cue changes in the spoken paragraphs. segments: [{ id, content, avoid? }] in reading order

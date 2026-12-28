@@ -243,13 +243,6 @@ export function docFromSnapshot({ blocks, meta }) {
 }
 
 /* ---------- The app side ---------- */
-/**
- * createTogether(app): app = { doc(), name(), me, held(), selection(), restore(sel), element(id), applied(ops, sel, before),
- *   (before: the text of each block the edits change, from before them),
- *   loadGuest(doc, name, broll), guestEnded(status), joinFailed(status), sharing(on), renderTop(), renderDots(),
- *   asks(), setRoomAsks(asks), guestAsk(spec, by), guestAct(id, act, askerId), askRefused(ask), brollShare(),
- *   setRoomBroll(b), undoAgent(askId), sheet, scriptEl, icon(name) }
- */
 /** The script editor's adapter for RoomClient (no DOM of its own: everything goes through `app`). */
 export function scriptAdapter(app, { busy = () => false } = {}) {
   return {
@@ -279,6 +272,13 @@ export function scriptAdapter(app, { busy = () => false } = {}) {
 }
 // A retry asks under a new address: a browser keeps a module that failed to load as failed under its own address.
 const importRoom = (retry) => (retry ? import(`./together/room.js?retry=${retry}`) : import("./together/room.js"));
+/**
+ * createTogether(app): app = { doc(), name(), me, held(), selection(), restore(sel), element(id), applied(ops, sel, before),
+ *   (before: the text of each block the edits change, from before them),
+ *   loadGuest(doc, name, broll), guestEnded(status), joinFailed(status), sharing(on), renderTop(), renderDots(),
+ *   asks(), setRoomAsks(asks), guestAsk(spec, by), guestAct(id, act, askerId), askRefused(ask), brollShare(),
+ *   setRoomBroll(b), undoAgent(askId), jump(), rangeAt, seenAsks(), sheet, scriptEl, icon(name) }
+ */
 export function createTogether(app, { loadRoom = importRoom } = {}) {
   let room = null, composing = false, last = "", shared = { asks: "", broll: "" };
   // The room's part, fetched once (a failed load stays failed until the host clicks Share to edit again, which asks
@@ -478,7 +478,6 @@ export function createTogether(app, { loadRoom = importRoom } = {}) {
     get active() { return !!room && !room.stopped; },
     /** Sharing is on: a running room, or the host's share waiting for its part (the agent may not open another script over it; the person opening one stops it). */
     get sharing() { return (!!room && !room.stopped) || starting?.role === "host"; },
-    get guest() { return isGuest(); },
     get room() { return room; },
     get outbox() { return outbox.items; },
     /** Guest: join the room in the link with a name. */

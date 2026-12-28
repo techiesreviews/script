@@ -3,16 +3,10 @@
 // the list of blockers is written once, so a new one reaches all three.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { functionSource } from "./helpers.mjs";
 
-const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 
-function functionSource(name) {
-  const start = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(APP)?.index;
-  assert.notEqual(start, undefined, name);
-  return APP.slice(start, APP.indexOf("\n}", start) + 2);
-}
 
 // The page's own openBlockers, busyChoice and openScript, run on plain values. `doc` is whether a script is open.
 function page({ asking = null, sharing = false, doc = false, handle = false, pendingDraft = false, conflict = false, dirty = false } = {}) {
@@ -23,7 +17,7 @@ function page({ asking = null, sharing = false, doc = false, handle = false, pen
     state: { name: "a.md", doc: doc ? {} : null, handle: handle ? {} : null, pendingDraft: pendingDraft ? {} : null, conflict },
     isDirty: () => (dirtyReads.push(1), dirty),
   };
-  vm.runInContext(["openBlockers", "busyChoice", "openScript"].map(functionSource).join("\n"), vm.createContext(sandbox));
+  vm.runInContext(["displayName", "openBlockers", "busyChoice", "openScript"].map(functionSource).join("\n"), vm.createContext(sandbox));
   return { run: (code) => vm.runInContext(code, sandbox), dirtyReads };
 }
 const blockersOf = (opts) => ({ ...page(opts).run("openBlockers()") });

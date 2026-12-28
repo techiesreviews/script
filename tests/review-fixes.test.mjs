@@ -10,7 +10,6 @@ test("shared facts: the pairing's keys, its idle life and the no-asks answer com
   const link = await import("../public/agent-link.js");
   const mcp = await import("../worker/mcp.js");
   assert.equal(link.PAIR_IDLE_MS, 60 * 24 * 60 * 60 * 1000, "a pairing ends after 60 days without use");
-  assert.equal(link.TOKEN_MAX_AGE_MS, undefined, "the 8-hour token is gone");
   assert.equal(mcp.NO_ASKS, link.NO_ASKS);
   for (const f of ["public/app.js", "worker/mcp.js", "worker/index.js", "worker/relay.js"]) {
     assert.ok(!src(f).includes("No asks yet."), `${f} writes the no-asks answer itself`);
@@ -84,9 +83,9 @@ test("module names: the app's modules import each other under their own names, n
 
 test("left-behind copies: app.js gives them the browser's Web Locks (a stand-in in the tab without them), holds the open browser script, and saves with the name held", () => {
   const app = src("public/app.js");
-  const call = app.match(/createLeftCopies\(\{[^\n]*\}\)/)?.[0] ?? "";
+  const call = app.match(/const copies = createLeftCopies\(\{[^}]*\}\)/)?.[0] ?? "";
   assert.match(call, /locks: navigator\.locks \?\? tabLocks\(\)/, "the real lock manager, or one tab's stand-in: never no lock");
-  assert.match(app, /const holdOpen = \(\) => copies\.open\(\[\.\.\.\(state\.inBrowser && state\.handle \? \[state\.name\] : \[\]\), \.\.\.asides\.filter\(\(s\) => s\.browser\)\.map\(\(s\) => s\.handle\.name\)\]\);/);
+  assert.match(app, /const holdOpen = \(\) => copies\.open\(\[\.\.\.\(state\.inBrowser && state\.handle \? \[state\.name\] : \[\]\), \.\.\.asides\.filter\(\(s\) => s\.browser && !s\.gone\)\.map\(\(s\) => s\.handle\.name\)\]\);/, "only a script being removed releases its hold");
   const body = (name) => app.slice(app.indexOf(name), app.indexOf("\n}\n", app.indexOf(name)));
   assert.match(body("function loadText("), /saving\.open\([^\n]*\n\s*const freed = holdOpen\(\);/, "a script that opens is held (or the last one let go) at once");
   assert.match(body("async function followTitle("), /state\.name = name; holdOpen\(\); renderTop\(\);/, "a renamed script is held under its new name");

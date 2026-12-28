@@ -44,9 +44,9 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
   border-block-end: 1px solid var(--line);
 }
 .top > techies-suite { grid-column: 1; justify-self: start; }
-.doc { grid-column: 2; justify-self: start; max-inline-size: 100%; display: flex; align-items: flex-start; gap: 0.3rem; min-inline-size: 0; line-height: 1.2; }
+.doc { grid-column: 2; justify-self: start; max-inline-size: 100%; display: flex; align-items: flex-start; gap: 0.3rem; line-height: 1.2; }
 /* The whole block (name, chevron and the word count) is one button: it opens the script menu. */
-.doc__switch { display: flex; flex-direction: column; gap: 0.1rem; min-inline-size: 0; padding: 0.2rem 0.4rem; border: 0; border-radius: var(--radius); background: transparent; line-height: 1.2; text-align: start; cursor: pointer; }
+.doc__switch { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.2rem 0.4rem; border: 0; border-radius: var(--radius); background: transparent; line-height: 1.2; text-align: start; cursor: pointer; }
 .doc__title { display: flex; align-items: center; gap: 0.25rem; font-weight: 600; white-space: nowrap; }
 .doc__title svg { color: var(--muted); }
 .doc__switch:active, .top:has(#scriptMenu:popover-open) .doc__switch { background: var(--pressed); }
@@ -366,11 +366,11 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
   .script[data-mod] .md-link:not(.md-cue) .md-link__words { cursor: pointer; }
 }
 /* Cues, shown as bold (fleet issue #14; Lex 2026-11-06): the "**" marks hide and show like a link's Markdown. The look
-   lives only in this rule: orange and bold like the prompter's own (--bold-ink), or the person's colours (the colours by B, step U).
+   lives only in these two rules: orange and bold like the prompter's own (--bold-ink), or the person's colours (the colours by B, step U).
    Only the bold words themselves: a link inside bold keeps its own dotted underline (step V). */
-.md-cue > .md-link__words { text-decoration: none; font-weight: 800; color: var(--bold-fg, var(--bold-ink)); background: var(--bold-bg, transparent); box-decoration-break: clone; }
-/* A bold stretch an ask, note or mark cuts through is drawn in pieces: the same look, its "**" hidden (TOOLS-52 item 5). */
-.md-cut { font-weight: 800; color: var(--bold-fg, var(--bold-ink)); background: var(--bold-bg, transparent); box-decoration-break: clone; }
+.md-cut, .md-cue > .md-link__words { font-weight: 800; color: var(--bold-fg, var(--bold-ink)); background: var(--bold-bg, transparent); box-decoration-break: clone; }
+.md-cue > .md-link__words { text-decoration: none; }
+/* A bold stretch an ask, note or mark cuts through is drawn in pieces (.md-cut), its "**" hidden (TOOLS-52 item 5). */
 .md-cut__mark:not([data-open]) { display: none; }
 .md-cut__mark { color: var(--faint); overflow-wrap: anywhere; }
 .edit-bar__button--bold svg { stroke-width: 2.8; }
@@ -476,12 +476,12 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .edit-bar__button[aria-pressed="true"] { border-color: var(--accent); }
 .edit-bar__ask {
   --ask-fs: 0.85rem;
-  /* The field stays at least 200 px wide while there is room: the room for the padding, Tab key and Send is added on. Under that, B takes a row of its own. */
-  display: flex; align-items: center; flex: 1 1 calc(200px + 0.5rem + 3.1rem + var(--send-size, 2rem) + 4px); min-inline-size: 0; gap: 2px; padding-inline-start: 0.5rem;
+  /* The field stays at least 200 px wide while there is room: the room for the padding, accept button and Send is added on. Under that, B takes a row of its own. */
+  display: flex; align-items: center; flex: 1 1 calc(200px + 0.5rem + 3.1rem + var(--send-size, 2rem) + 4px); gap: 2px; padding-inline-start: 0.5rem;
   border-radius: var(--radius); background: var(--raised);
 }
 .edit-bar__ask:focus-within { box-shadow: 0 0 0 2px var(--accent); }
-.edit-bar__field { position: relative; display: flex; align-items: center; flex: 1 1 auto; min-inline-size: 0; }
+.edit-bar__field { position: relative; display: flex; align-items: center; flex: 1 1 auto; }
 .edit-bar__field input, .edit-bar__ghost, .edit-bar__sending { padding: 0 0.1rem; font: inherit; font-size: var(--ask-fs); line-height: 1.2; }
 .edit-bar__field input {
   position: relative; inline-size: 100%; min-block-size: 2.25rem; border: 0; background: transparent; color: inherit;
@@ -497,13 +497,10 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .edit-bar__field[data-state="sending"] input { color: transparent; caret-color: transparent; }
 .edit-bar__field[data-state="sending"] input::placeholder { color: transparent; }
 .edit-bar__spin { flex: none; inline-size: 0.9rem; block-size: 0.9rem; border: 2px solid var(--line-strong); border-block-start-color: var(--accent); border-radius: 50%; }
-/* The Tab key always takes its room, so showing it never changes the input's size. */
+/* The accept button always takes its room, so showing it never changes the input's size. */
 .edit-bar__tab { display: grid; place-items: center; flex: none; inline-size: 3.1rem; min-block-size: 2.25rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .edit-bar__tab[data-on="false"] { visibility: hidden; }
-.edit-bar__tab kbd {
-  padding: 0.1rem 0.4rem; border: 1px solid var(--line-strong); border-block-end-width: 2px; border-radius: var(--radius-small);
-  background: var(--surface); color: var(--muted); font: 600 0.72rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
+.edit-bar__tab .i { color: var(--muted); }
 .edit-bar__send { display: grid; place-items: center; flex: none; inline-size: 2rem; block-size: 2rem; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--muted); cursor: pointer; }
 .edit-bar__send:active:enabled { background: var(--pressed); }
 .edit-bar__send:disabled { color: var(--faint); cursor: default; }
@@ -516,7 +513,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 #script[data-span] .block { caret-color: transparent; }
 @media (hover: hover) and (pointer: fine) {
   .edit-bar__button:enabled:hover, .edit-bar__send:enabled:hover { background: var(--hover); }
-  .edit-bar__tab:hover kbd { border-color: var(--muted); color: var(--text); }
+  .edit-bar__tab:hover .i { color: var(--text); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .edit-bar:not([hidden]) { animation: lift-in 160ms var(--ease-out); }
@@ -568,6 +565,13 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 
 /* ---------- Script switcher (under the file name) ---------- */
 .menu--scripts { inline-size: min(21rem, calc(100vw - 1.5rem)); }
+.menu--deleted { position-area: none; inset: 0; margin: auto; inline-size: min(25rem, calc(100vw - 1.5rem)); block-size: fit-content; }
+.menu--deleted .menu__head { margin: 0; }
+.scripts__recover { min-inline-size: 0; inline-size: 100%; }
+.scripts__recover:focus-visible, .scripts__open:focus-visible { outline-offset: -2px; }
+.scripts__recover .scripts__action { flex: none; white-space: nowrap; color: var(--accent-ink); font-weight: 600; }
+.scripts__recover:disabled { cursor: default; }
+.scripts__recover:disabled .scripts__action { color: var(--muted); }
 /* The recent list, the open script's actions and the Bold settings can be taller than a short window: scroll inside. */
 .menu--scripts { max-block-size: calc(100dvh - 4.5rem); overflow-y: auto; overscroll-behavior: contain; }
 #docInfo { anchor-name: --doc; }
@@ -580,16 +584,17 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .scripts { display: grid; gap: 1px; max-block-size: min(22rem, 55dvh); overflow-y: auto; scrollbar-width: thin; } /* no overscroll-behavior: at its end the wheel goes on scrolling the menu around it */
 .scripts__row { display: flex; align-items: center; gap: 0.15rem; border-radius: var(--radius); }
 .scripts__row:has([aria-current="true"]) { background: var(--raised); }
-.scripts__open { display: flex; flex: 1; align-items: center; gap: 0.5rem; min-inline-size: 0; min-block-size: 2.25rem; padding: 0.3rem 0.5rem; border: 0; border-radius: var(--radius); background: transparent; text-align: start; cursor: pointer; }
-.scripts__open:active { background: var(--pressed); }
+.scripts__recover, .scripts__open { display: flex; flex: 1; align-items: center; gap: 0.5rem; min-block-size: 2.25rem; padding: 0.3rem 0.5rem; border: 0; border-radius: var(--radius); background: transparent; text-align: start; cursor: pointer; }
+.scripts__recover:enabled:active, .scripts__open:active { background: var(--pressed); }
 .scripts__open svg { color: var(--accent-ink); }
-.scripts__name { flex: 1; min-inline-size: 0; font-weight: 600; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.scripts__name { flex: 1; font-weight: 600; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 .scripts__when { flex: none; color: var(--faint); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .scripts__remove { flex: none; margin-inline-end: 0.25rem; } /* room for the 36 px touch area (.icon-btn::after) inside the list */
 .scripts__tag { flex: none; padding: 0.05rem 0.4rem; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: 0.7rem; font-weight: 600; }
 .scripts__delete { flex: none; margin-inline-end: 0.15rem; padding: 0.3rem 0.6rem; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
 .scripts__delete[data-refused] { background: transparent; color: var(--accent-ink); } /* another tab has it: not deleted */
-.scripts__empty { padding: 0.4rem 0.5rem; color: var(--muted); font-size: 0.85rem; }
+.scripts__row:has([data-refused]) .scripts__when { display: none; }
+.scripts__empty, #scriptNotice:not(:empty) { padding: 0.4rem 0.5rem; color: var(--muted); font-size: 0.85rem; }
 /* Several scripts (TOOLS-358, prototype approved by Lex 2026-11-19): the agent at work in another script. The orange
    dot is bigger than the 7 px "not saved yet" dot and sits higher, at the file name's corner, so the two are not mixed
    up; no number in it. The menu row says it in words: a small spinner and "AI working", then "AI done" and the dot. */
@@ -604,14 +609,13 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
   .doc__title .ai-dot { animation: pop-in 320ms var(--ease-out); }
 }
 @media (hover: hover) and (pointer: fine) {
-  .scripts__open:hover { background: var(--hover); }
+  .scripts__recover:enabled:hover, .scripts__open:hover { background: var(--hover); }
   .scripts__remove { opacity: 0; }
   .scripts__row:is(:hover, :focus-within) .scripts__remove { opacity: 1; }
 }
 
 /* ---------- Agent menu (the editor's MCP menu: rows, one action at the bottom) ---------- */
 .agent-btn[data-state="on"] .status-dot { background: var(--agent); opacity: 1; }
-.agent-btn[data-state="elsewhere"] .status-dot { background: var(--faint); }
 .menu--agent { inline-size: min(20rem, calc(100vw - 1.5rem)); }
 .menu__agents:empty, .menu__agents:empty + .menu__divider { display: none; }
 .menu__divider { block-size: 1px; margin: 0.35rem 0.25rem; background: var(--line); }
@@ -627,7 +631,6 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .icon-btn { position: relative; display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); cursor: pointer; }
 .icon-btn::after { content: ""; position: absolute; inset: min(0px, (100% - 36px) / 2); }
 .icon-btn:active { background: var(--pressed); }
-.menu-action .status-dot { background: var(--faint); }
 .menu-action[data-state="waiting"] .status-dot { background: var(--accent); opacity: 1; }
 .menu-action[data-state="on"] .status-dot { background: var(--agent); opacity: 1; }
 .menu-action__copy { display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; border-radius: var(--radius); color: var(--muted); }
@@ -873,8 +876,6 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 @media (pointer: coarse) { .slash-menu__item { min-block-size: 2.75rem; } }
 @media (hover: hover) and (pointer: fine) { .slash-menu__item[aria-selected="false"]:hover { background: var(--hover); } }
 @media (prefers-reduced-motion: no-preference) { .slash-menu:not([hidden]) { animation: lift-in 120ms var(--ease-out); } }
-/* "Type / for parts" on a brand-new script's empty first line (Lex to decide: remove this rule and its attribute to drop it). */
-.block[data-placeholder]:empty::before { content: attr(data-placeholder); position: absolute; color: var(--faint); pointer-events: none; }
 
 /* ---------- Working together (step D): people in the top bar, Share to edit, joining with a name ---------- */
 .people { display: flex; align-items: center; padding-inline: 0.3rem 0.2rem; }
@@ -904,7 +905,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 }
 /* Phones: compact icon buttons, the agent's status as a small dot on its icon, so the switch can stay centred. */
 @container app (width < 36rem) {
-  .top__end, .share { gap: 0.25rem; }
+  .top__end { gap: 0.25rem; }
   .top__end .tb:has(.lbl), .top__end .tb--icon { min-inline-size: 2rem; padding-inline: 0.45rem; }
   .agent-btn > .status-dot { position: absolute; inset-block-start: 0.3rem; inset-inline-end: 0.3rem; inline-size: 6px; block-size: 6px; box-shadow: 0 0 0 1.5px var(--bg); }
 }

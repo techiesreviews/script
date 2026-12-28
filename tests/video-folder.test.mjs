@@ -1,12 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parse, serialize, exportPrompter } from "../public/doc.js";
+import { parse, serialize, exportPrompter, PROMPTER_MAX_CHARS } from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { parseBroll, matchShots, scriptOrder, exportBroll } from "../public/broll.js";
 import { makeZip } from "../public/zip.js";
-import { videoFolder, writeFolder, folderNote, settleFolder, listState, FOLDER_NAMES, prompterLinkFile, withPrompterLink, fileDay, scriptDay, LINK_NAME } from "../public/video-folder.js";
-import { PROMPTER_MAX_CHARS } from "../public/doc.js";
+import { videoFolder, writeFolder, folderNote, settleFolder, listState, prompterLinkFile, withPrompterLink, fileDay, scriptDay } from "../public/video-folder.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const SCRIPT = read("../public/samples/demo-good-script.md");
@@ -30,7 +29,6 @@ const text = (f) => (typeof f.text === "string" ? f.text : new TextDecoder().dec
 test("video folder: the files carry the video-folder names", () => {
   const r = videoFolder(build({ sketches: { [parseBroll(LIST).shots[0].id]: PNG } }));
   for (const n of ["script.md", "prompter.md", "recording-notes.md", "b-roll.md", "b-roll.json"]) assert.ok(names(r).includes(n), `${n} is there`);
-  assert.deepEqual(FOLDER_NAMES, ["script.md", "prompter.md", "recording-notes.md", "b-roll.md", "b-roll.json"]);
   assert.ok(names(r).some((n) => /^pictures\/.+\.png$/.test(n)), "the picture is in pictures/");
   assert.ok(names(r).includes("save-receipt.md"));
   assert.equal(new Set(names(r)).size, names(r).length, "no name twice");
@@ -275,7 +273,7 @@ test("video folder: nothing is deleted; a picture whose format changed stays, an
   assert.ok(files.has(png), "the earlier picture is still in the folder");
   assert.ok(files.has(svg), "the new picture is written");
   const json = JSON.parse(files.get("b-roll.json"));
-  const entry = (Array.isArray(json) ? json : json.shots).find((s) => s.id === id);
+  const entry = json.shots.find((s) => s.id === id);
   assert.equal(entry.picture, svg);
 });
 
@@ -290,7 +288,6 @@ async function linkScript(link) {
 }
 
 test("prompter-link.txt: one line, the prompter link to the prompter.md text with the script's day", async () => {
-  assert.equal(LINK_NAME, "prompter-link.txt");
   const input = build();
   const f = await prompterLinkFile(exportPrompter(input.doc), "2026-11-05");
   assert.equal(f.name, "prompter-link.txt");

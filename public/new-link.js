@@ -1,17 +1,12 @@
 // A link that opens a new script with words in it (TOOLS-548): <origin>/#new=<the Markdown as UTF-8, base64url>.
 // The thumbnail canvas's "Send to script editor" makes one. The words stay after "#", so browsers never send them to a
 // server; the page opens them as a new script and takes them out of the address bar.
-import { SCRIPT_LIMITS } from "./doc.js";
+import { SCRIPT_LIMITS, toBase64Url } from "./doc.js";
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const NO_SCRIPT = "This link has no script in it.";
 
-function encode(text) {
-  const bytes = new TextEncoder().encode(text);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
+const encode = (text) => toBase64Url(new TextEncoder().encode(text));
 function decode(value) {
   if (!B64URL_RE.test(value) || value.length % 4 === 1) return null;
   try {

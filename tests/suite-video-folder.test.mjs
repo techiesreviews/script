@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parse, serialize, exportPrompter } from "../public/doc.js";
 import * as B from "../public/broll.js";
-import { videoFolder, writeFolder, openVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
-import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT, resolvePaths } from "../public/suite/video-folder.js";
+import { videoFolder, writeFolder, inspectVideoFolder, resolveFolderFilePath } from "../public/video-folder.js";
+import { createHelperClient, LAYOUT_SIX, LAYOUT_FLAT } from "../public/suite/video-folder.js";
 import { createSaving } from "../public/saving.js";
 import { createStudioHelper, writtenStore, isHelperHandle, sameHelperHandle, helperKeyOf } from "../public/studio-helper.js";
 
@@ -122,8 +122,13 @@ test("6-folder routing: writeFolder routes all script, cue, B-roll, link and pic
     assert.ok(files.has(rel), `expected ${rel} to be written`);
     assert.ok(out.written.includes(rel), `expected written[] to include ${rel}`);
   }
-  const picPath = [...files.keys()].find((k) => k.startsWith("05 Script and notes/pictures/") && k.endsWith(".png"));
-  assert.ok(picPath, "picture written under 05 Script and notes/pictures/");
+  // b-roll.md links each picture by this name, so it must land at exactly this place.
+  const pictures = pack.files.map((f) => f.name).filter((name) => name.startsWith("pictures/"));
+  assert.ok(pictures.length, "the sample has a picture");
+  for (const name of pictures) {
+    assert.ok(files.has(`05 Script and notes/${name}`), `expected ${name} under 05 Script and notes/`);
+    assert.ok(files.get("05 Script and notes/b-roll.md").includes(name), `expected b-roll.md to link ${name}`);
+  }
   assert.ok(!files.has("script.md"), "root script.md is not created in 6-folder layout");
   assert.equal(files.get("05 Script and notes/script.md"), sample.scriptText);
 });
@@ -145,7 +150,7 @@ test("6-folder routing: existing 05 Script and notes/prompter.md is kept and use
   assert.match(files.get("05 Script and notes/prompter-link.txt"), /^https:\/\/prompter\.techies\.tools\/#s=/);
 });
 
-test("6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05 Script and notes/ and flat root", async () => {
+test("6-folder routing: a folder's layout resolves script.md and b-roll.md from 05 Script and notes/ and flat root", async () => {
   const six = fakeTree({
     dirs: ["01 Final", "05 Script and notes"],
     files: {
@@ -153,20 +158,18 @@ test("6-folder routing: openVideoFolder resolves script.md and b-roll.md from 05
       "05 Script and notes/b-roll.md": "# B-roll\n",
     },
   });
-  const sixRes = await openVideoFolder(six.dir);
+  const sixRes = await inspectVideoFolder(six.dir);
   assert.equal(sixRes.layout, LAYOUT_SIX);
-  assert.equal(sixRes.scriptPath, "05 Script and notes/script.md");
-  assert.equal(await (await sixRes.scriptHandle.getFile()).text(), "# Six folder script\n");
-  assert.equal(await (await sixRes.brollHandle.getFile()).text(), "# B-roll\n");
+  assert.equal(resolveFolderFilePath("script.md", sixRes.paths), "05 Script and notes/script.md");
+  assert.equal(resolveFolderFilePath("b-roll.md", sixRes.paths), "05 Script and notes/b-roll.md");
 
   const flat = fakeTree({
     files: { "script.md": "# Flat folder script\n" },
   });
-  const flatRes = await openVideoFolder(flat.dir);
+  const flatRes = await inspectVideoFolder(flat.dir);
   assert.equal(flatRes.layout, LAYOUT_FLAT);
-  assert.equal(flatRes.scriptPath, "script.md");
-  assert.equal(await (await flatRes.scriptHandle.getFile()).text(), "# Flat folder script\n");
-  assert.equal(flatRes.brollHandle, null);
+  assert.equal(resolveFolderFilePath("script.md", flatRes.paths), "script.md");
+  assert.equal(resolveFolderFilePath("b-roll.md", flatRes.paths), "b-roll.md");
 });
 
 test("flat backward compatibility: writeFolder keeps flat folders writing at root", async () => {
@@ -182,18 +185,6 @@ test("flat backward compatibility: writeFolder keeps flat folders writing at roo
   assert.ok(files.has("prompter-link.txt"));
   assert.ok([...files.keys()].some((k) => k.startsWith("pictures/")));
   assert.ok(!files.has("05 Script and notes/script.md"));
-});
-
-test("resolveFolderFilePath maps known roles, pictures, and receipt cleanly", () => {
-  const six = resolvePaths(LAYOUT_SIX);
-  assert.equal(resolveFolderFilePath("script.md", six), "05 Script and notes/script.md");
-  assert.equal(resolveFolderFilePath("pictures/B1.png", six), "05 Script and notes/pictures/B1.png");
-  assert.equal(resolveFolderFilePath("save-receipt.md", six), "05 Script and notes/save-receipt.md");
-
-  const flat = resolvePaths(LAYOUT_FLAT);
-  assert.equal(resolveFolderFilePath("script.md", flat), "script.md");
-  assert.equal(resolveFolderFilePath("pictures/B1.png", flat), "pictures/B1.png");
-  assert.equal(resolveFolderFilePath("save-receipt.md", flat), "save-receipt.md");
 });
 
 test("studio helper: loads script on helperready, avoids clobbering active typing or unsaved edits, and auto-saves roles", async () => {
@@ -233,6 +224,11 @@ test("studio helper: loads script on helperready, avoids clobbering active typin
     showSwitchBanner: (video, proceed) => banners.push({ video, proceed }),
     exportPrompter: (doc) => exportPrompter(doc),
   });
+
+  for (const activeId of ["", "gone"]) {
+    assert.deepEqual(await helper.onHelperReady({ videos: [{ id: "vid-1" }], activeId }), { action: "none" });
+    assert.equal(loaded.length, 0);
+  }
 
   // 1. Initial helperready loads active video script.
   const r1 = await helper.onHelperReady({ videos: [{ id: "vid-1", title: "Video One" }, { id: "vid-2", title: "Video Two" }], activeId: "vid-1" });
@@ -306,15 +302,16 @@ function helperFolder(files = {}) {
     writeRole: async (id, role, text) => { roles.set(`${id}:${role}`, text); },
   };
   let open = null;
+  const written = { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) };
   const tab = () => createStudioHelper({
     client,
     getState: () => ({ doc: open && {}, handle: open, guest: false, hasRoomLink: false }),
     isDirty: () => false,
     ...opener((handle) => { open = handle; loaded.push(handle.videoId); }),
     exportPrompter: (doc) => doc.cues,
-    written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) },
+    written,
   });
-  return { roles, client, loaded, tab, written: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) }, open: (handle) => { open = handle; } };
+  return { roles, client, loaded, tab, written, open: (handle) => { open = handle; } };
 }
 
 test("studio helper: a b-roll.md or prompter.md someone else wrote survives every script save", async () => {
@@ -430,7 +427,6 @@ test("studio helper: with two quick picks the last one opens, whichever answers 
   answerA();
   assert.equal((await a).action, "skip");
   assert.deepEqual(f.loaded, ["b"]);
-  assert.equal(helper.activeVideoId(), "b");
 });
 
 test("studio helper: a pick that waits in the switch banner also stops an older pick", async () => {

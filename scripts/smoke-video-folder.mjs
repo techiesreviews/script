@@ -5,6 +5,8 @@
 // Serve public/ (for example `python3 -m http.server <port> --directory public`) and start a headless Chrome first, then:
 // node scripts/smoke-video-folder.mjs <base URL> <Chrome debugging port>
 // Its traffic goes to the base URL and the debugging port only.
+import { attach, click, connectChrome } from "./lib/cdp.mjs";
+
 const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
 const PORT = process.argv[3] || "9222";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,42 +25,18 @@ const check = (ok, label, extra = "") => {
   if (!ok) failures++;
 };
 
-const version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
-const cdp = new WebSocket(version.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { cdp.addEventListener("open", resolve); cdp.addEventListener("error", reject); });
-let nextId = 0;
-const waiting = new Map();
-cdp.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (!m.id || !waiting.has(m.id)) return;
-  const { resolve, reject } = waiting.get(m.id);
-  waiting.delete(m.id);
-  if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
-});
+const { cdp, send } = await connectChrome(PORT);
 // Requests held back by Fetch.enable, oldest first.
 const paused = [];
 cdp.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
   if (m.method === "Fetch.requestPaused") paused.push(m.params);
 });
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-  const id = ++nextId;
-  const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chrome didn't answer ${method}`)); }, 20000);
-  waiting.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-  cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-});
-
 async function openPage(width, height) {
   const { browserContextId } = await send("Target.createBrowserContext");
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const target = await attach(send, browserContextId);
   const page = {
-    send: (method, params) => send(method, params, sessionId),
-    async eval(expression) {
-      const r = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    },
+    ...target,
     async until(expression, label, ms = 8000) {
       const end = Date.now() + ms;
       for (;;) {
@@ -67,11 +45,7 @@ async function openPage(width, height) {
         await sleep(60);
       }
     },
-    async click(selector) {
-      const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      if (!box) throw new Error(`nothing to press: ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
-    },
+    click: (selector) => click(target, selector),
     close: () => send("Target.disposeBrowserContext", { browserContextId }),
   };
   await page.send("Page.enable");
@@ -95,6 +69,7 @@ const LIST = `(async () => {
   return out;
 })()`;
 const STUB = `window.showDirectoryPicker = async (o) => { window.__pickerOptions = o; const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle("video", { create: true }); }; true`;
+const openMenu = async (page) => { await page.click("#exportBtn"); await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu opens"); };
 
 async function run(width, height) {
   const tag = `${width} px:`;
@@ -161,32 +136,31 @@ async function runFallbacks() {
   await page.until(`document.readyState === "complete" && !!document.querySelector("#emptySample")`, "the start screen");
   await page.click("#emptySample");
   await page.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the demo's shots");
-  const open = async () => { await page.click("#exportBtn"); await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu opens"); };
   await page.eval(`window.showDirectoryPicker = async () => { throw new DOMException("", "AbortError"); }; true`);
-  await open();
+  await openMenu(page);
   await page.click(`[data-export="folder"]`);
   await sleep(400);
   check(await page.eval(`document.querySelector("#folderNote").hidden`), `${tag} a cancelled picker leaves the item as it was`);
-  await open();
+  await openMenu(page);
   await page.eval(`window.showDirectoryPicker = async () => { throw new DOMException("", "NotAllowedError"); }; true`);
   await page.click(`[data-export="folder"]`);
   check(await page.until(`document.querySelector("#folderNote").textContent === "Could not save"`, "a refused picker says so on the item"), `${tag} a refused picker says "Could not save" on the item`);
   // A second click while the first save waits for its folder starts nothing.
   await page.eval(`window.__picks = 0; window.showDirectoryPicker = async () => { window.__picks++; await new Promise((r) => setTimeout(r, 500)); const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle("video", { create: true }); }; true`);
   await page.eval(`document.querySelector("#exportMenu").hidePopover(); true`);
-  await open();
+  await openMenu(page);
   await page.eval(`document.querySelector('[data-export="folder"]').click(); document.querySelector('[data-export="folder"]').click(); true`);
   await page.until(`/^Saved /.test(document.querySelector("#folderNote").textContent)`, "the overlapping clicks end in one save");
   check(await page.eval(`window.__picks === 1`), `${tag} two quick clicks open the picker once`, await page.eval(`window.__picks`));
   // A cancelled picker keeps the note of the save before it.
   await page.eval(`window.showDirectoryPicker = async () => { throw new DOMException("", "AbortError"); }; document.querySelector("#exportMenu").hidePopover(); true`);
-  await open();
+  await openMenu(page);
   await page.click(`[data-export="folder"]`);
   await sleep(300);
   check(await page.eval(`/^Saved /.test(document.querySelector("#folderNote").textContent)`), `${tag} a cancelled picker keeps the last note`, await page.eval(`document.querySelector("#folderNote").textContent`));
   await page.eval(`delete window.showDirectoryPicker; window.__downloads = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { window.__downloads.push(this.download); }; true`);
   await page.eval(`document.querySelector("#exportMenu").hidePopover(); true`);
-  await open();
+  await openMenu(page);
   await page.click(`[data-export="folder"]`);
   await page.until(`/^Downloaded \\d{4}-\\d{2}-\\d{2}/.test(document.querySelector("#folderNote").textContent)`, "the item says it downloaded");
   check(await page.eval(`document.querySelector("#folderLabel").textContent === "Save to video folder (.zip)"`), `${tag} the label says it is a zip here`);
@@ -208,15 +182,14 @@ async function runListNotReady() {
   check(paused.length === 1, `${tag} the demo's B-roll list is held back while it loads`, paused.length);
   if (!paused.length) return page.close();
   await page.eval(`window.__picks = 0; window.showDirectoryPicker = async () => { window.__picks++; const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle("video", { create: true }); }; true`);
-  const open = async () => { await page.click("#exportBtn"); await page.until(`document.querySelector("#exportMenu").matches(":popover-open")`, "the Export menu opens"); };
-  await open();
+  await openMenu(page);
   await page.click(`[data-export="folder"]`);
   check(await page.until(`document.querySelector("#folderNote").textContent === "B-roll list still loading" && !document.querySelector("#folderNote").hidden`, "the item says the list is loading"), `${tag} a list still loading: the item says "B-roll list still loading"`);
   check(await page.eval(`window.__picks === 0`), `${tag} and the folder picker does not open`);
   await page.send("Fetch.continueRequest", { requestId: paused[0].requestId });
   await page.until(`document.querySelectorAll(".shot-frame").length >= 8`, "the demo's shots");
   check(await page.until(`document.querySelector("#folderNote").hidden && document.querySelector("#folderNote").textContent === ""`, "the note goes away"), `${tag} once the list is read, the note is gone without another click`);
-  await open();
+  await openMenu(page);
   await page.click(`[data-export="folder"]`);
   check(await page.until(`/^Saved /.test(document.querySelector("#folderNote").textContent)`, "a save works now"), `${tag} then a save works`);
   check(await page.eval(`window.__picks === 1`), `${tag} the picker opened once, for that save`);
