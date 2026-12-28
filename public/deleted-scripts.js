@@ -46,6 +46,12 @@ async function exists(folder, name) {
   catch (e) { if (e.name === "NotFoundError") return false; throw e; }
 }
 
+// Cleanup must not replace the error that stopped recovery or undo a verified result.
+async function cancelWriter(writer) {
+  try { await writer.abort(); }
+  catch { console.warn("Couldn’t cancel a browser file writer during script recovery."); }
+}
+
 // A Web Lock only coordinates editor tabs. Require a browser writer lock too. Older browsers
 // may silently ignore the mode option, so prove that a normal writer cannot open alongside it.
 async function exclusiveWriter(handle) {
@@ -67,7 +73,7 @@ async function exclusiveWriter(handle) {
     }
     throw new DOMException("Exclusive file writes unavailable", "NotSupportedError");
   } catch (error) {
-    await writer.abort();
+    await cancelWriter(writer);
     throw error;
   }
 }
@@ -226,7 +232,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       await writer.write(bytes);
       await writer.close();
       writer = null;
-    } finally { if (writer) await writer.abort().catch(() => {}); }
+    } finally { if (writer) await cancelWriter(writer); }
 
     // close publishes the bytes and releases the lock. Reopen the actual path and
     // lock it again before reading back, so a change in that gap never gets our data.
@@ -242,7 +248,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       // leaves the original visible in Deleted scripts, even if the copy also exists.
       await idb.put(record(item.id), { ...item, restoring: false, restoredAs: name });
       return true;
-    } finally { await guard.abort(); }
+    } finally { await cancelWriter(guard); }
   }
 
   async function restore(id) {
@@ -255,7 +261,8 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       const source = await exclusiveWriter(handle);
       let bytes;
       try { bytes = await contents(handle); }
-      finally { await source.abort(); }
+      catch (error) { await cancelWriter(source); throw error; }
+      await source.abort();
       for (let i = 0; i < 8; i++) {
         const name = restoredName(item.name);
         if (name.toLowerCase() === item.name.toLowerCase() || await exists(dest, name) || await taken(name)) continue;

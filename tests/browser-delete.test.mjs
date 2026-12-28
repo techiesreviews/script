@@ -46,7 +46,7 @@ async function menu({ arm = true } = {}) {
   });
   const list = h(), asides = [], notice = h(), search = Object.assign(h(), { value: "" });
   const ctx = vm.createContext({
-    checkDeletedScripts() {}, showDeleted() {},
+    checkDeletedScripts() {}, showDeleted() {}, fine: { matches: true },
     recoveryRow: (item, action) => {
       assert.equal(item.id, "holding-id");
       return { textContent: action };
@@ -180,6 +180,25 @@ test("the search field takes focus if the script disappears before confirmation"
   m.files.clear();
   await m.button.click();
   assert.equal(m.ctx.document.activeElement, m.ctx.$("#scriptSearch"));
+});
+
+test("a missing row on touch moves focus to the notice without opening the keyboard", async () => {
+  const m = await menu({ arm: false });
+  m.ctx.fine.matches = false;
+  m.button.focus();
+  m.files.clear();
+  await m.button.click();
+  assert.equal(m.ctx.document.activeElement, m.ctx.$("#scriptNotice"));
+  assert.match(m.ctx.document.activeElement.textContent, /Choose the script again/);
+});
+
+test("a failed lock check leaves Delete unarmed and names the script to check again", async () => {
+  const m = await menu({ arm: false });
+  m.ctx.copies.elsewhere = async () => { throw Error("Unavailable"); };
+  await m.button.click();
+  assert.match(m.ctx.$("#scriptNotice").textContent, /Beta\.md.*Choose the script again/);
+  assert.ok(!("confirm" in m.button.dataset));
+  assert.deepEqual(m.held, []);
 });
 
 test("a browser without exclusive writes explains why Delete is unavailable", async () => {

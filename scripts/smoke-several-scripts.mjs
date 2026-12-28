@@ -1547,6 +1547,7 @@ async function runRecoveryTitle(reopen, width) {
     if (reopen) {
       visible("status", await ui.eval('document.querySelector("#deletedList button").getAttribute("aria-label")'), "Restored " + title);
       await ui.key("Escape", "Escape", 27);
+      await ui.until('document.activeElement === document.querySelector("#emptyReopen")', "closing the last restore focuses Reopen");
       visible("reopen", await ui.eval('document.querySelector("#reopenLabel").textContent'), "Reopen " + title);
       await enter(ui, "#emptyReopen");
     } else {
