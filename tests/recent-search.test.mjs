@@ -4,15 +4,28 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-const menuCode = source.slice(source.indexOf("const rowData ="), source.indexOf('$("#menuOpen").addEventListener'));
+const menuCode = source.slice(source.indexOf("let recentChannel;"), source.indexOf('$("#menuOpen").addEventListener'));
 
 function menu() {
+  const document = { activeElement: null }, listeners = {};
+  let broadcast;
+  class BroadcastChannel {
+    addEventListener(type, fn) { if (type === "message") broadcast = fn; }
+    postMessage() {}
+  }
   const element = (_, className) => ({
-    className, children: [], dataset: {}, hidden: false,
-    append(...items) { this.children.push(...items); },
-    replaceChildren(...items) { this.children = items; },
+    className, children: [], dataset: {}, hidden: false, isConnected: true,
+    append(...items) {
+      for (const child of items) child.parentElement = this;
+      this.children.push(...items);
+    },
+    replaceChildren(...items) {
+      if (document.activeElement?.parentElement?.parentElement === this) document.activeElement = null;
+      this.children = [];
+      this.append(...items);
+    },
     addEventListener(type, fn) { this[type] = fn; },
-    focus() {}, setAttribute() {}, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
+    focus() { document.activeElement = this; }, setAttribute() {}, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
     querySelector(selector) { return this.children.find((el) => selector === "." + el.className); },
   });
   const list = element(), search = element(), popover = element(), opened = [];
@@ -27,13 +40,16 @@ function menu() {
   };
   let reads = 0;
   const context = vm.createContext({
+    document, BroadcastChannel, setTimeout, addEventListener(type, fn) { listeners[type] = fn; },
     $, $$: rows, h: element, rowEnd: element, state: {}, fine: {}, icon: () => "", menuSlash: null,
     recentScripts: async () => { reads++; return ["Alpha", "Beta"].map((name) => ({ name, handle: { name } })); },
-    sameFile: async () => false, keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
+    sameFile: async (a, b) => a?.name === b?.name, keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
   });
   vm.runInContext(menuCode, context);
   return {
-    context, names, opened, list, reads: () => reads,
+    context, names, opened, list, search, document, listeners, broadcast,
+    close() { popover.matches = () => false; popover.toggle({ newState: "closed" }); },
+    reads: () => reads,
     open: () => popover.toggle({ newState: "open" }),
     type(value) { search.value = value; return search.input(); },
     enter: () => search.keydown({ key: "Enter", preventDefault() {} }),
@@ -117,6 +133,9 @@ test("a refreshed menu keeps a pending deletion and its refusal", async () => {
   assert.equal(m.button().textContent, "In use elsewhere");
   await m.context.renderScriptList();
   assert.equal(m.button().textContent, "In use elsewhere");
+  assert.equal(m.document.activeElement, m.button());
+  m.button().blur();
+  assert.ok(!("refused" in m.button().dataset));
   assert.equal(attempts, 1);
 });
 
@@ -167,4 +186,55 @@ test("a rejected deletion releases the replacement button for a fresh confirmati
   await m.button().click();
   assert.equal(attempts, 2);
   assert.equal(m.button().textContent, "In use elsewhere");
+});
+
+test("an open menu keeps rows and focus during a second tab's refresh, a closed menu does no reads", async () => {
+  const m = menu(), load = m.context.recentScripts, gate = Promise.withResolvers();
+  m.open();
+  await settle();
+  m.list.children[1].children[0].focus();
+  m.context.recentScripts = async () => { const rows = await load(); await gate.promise; return rows.reverse(); };
+  m.broadcast();
+  assert.deepEqual(m.names(), ["Alpha", "Beta"]);
+  await m.enter();
+  assert.deepEqual(m.opened, [], "Enter must not open a stale first match");
+  gate.resolve();
+  await settle();
+  assert.deepEqual(m.names(), ["Beta", "Alpha"]);
+  assert.equal(m.document.activeElement, m.list.children[0].children[0]);
+  m.close();
+  m.broadcast();
+  await settle();
+  assert.equal(m.reads(), 2);
+});
+
+test("a refreshed row keeps focus on the same file when two files have the same name", async () => {
+  const m = menu();
+  const files = [1, 2].map(id => ({ name: "script.md", handle: { id } }));
+  m.context.recentScripts = async () => files;
+  m.context.sameFile = async (a, b) => a.id === b.id;
+  m.open();
+  await settle();
+  m.list.children[0].children[1].focus();
+  files.reverse();
+  await m.context.renderScriptList();
+  assert.equal(m.document.activeElement, m.list.children[1].children[1]);
+});
+
+test("a refresh waits for a row press to finish and leaves focus in search if the user moved it", async () => {
+  const m = menu();
+  m.open();
+  await settle();
+  const row = m.list.children[0];
+  row.children[0].focus();
+  m.list.pointerdown({ pointerId: 3, isPrimary: true, button: 0 });
+  m.broadcast();
+  await settle();
+  assert.equal(m.list.children[0] === row, true);
+  m.listeners.pointerup({ pointerId: 3 });
+  assert.equal(m.list.children[0] === row, true, "click still has a target");
+  m.search.focus();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(m.list.children[0] === row, false);
+  assert.equal(m.document.activeElement, m.search);
 });

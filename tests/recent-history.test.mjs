@@ -214,3 +214,18 @@ test("optional history failure never blocks cleanup of the browser copy after Sa
   await new Promise(setImmediate);
   assert.deepEqual(moved, [["browser.md", "the saved words"]]);
 });
+
+test("only successful history writes notify open menus", async () => {
+  const f = fixture();
+  let changes = 0;
+  f.context.recentChanged = () => { changes++; };
+  f.context.file = handle("draft.md");
+  await f.run("remember(file)");
+  assert.equal(changes, 1);
+  f.fail.write = "abort";
+  await assert.rejects(f.run("forget(file)"), /Recent history could not be kept/);
+  assert.equal(changes, 1);
+  delete f.fail.write;
+  await f.run("forget(file)");
+  assert.equal(changes, 2);
+});

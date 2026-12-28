@@ -3786,8 +3786,8 @@ function deleteButton(r) {
   } else x.innerHTML = icon("x");
   r.disarm = () => { if ("confirm" in x.dataset || "refused" in x.dataset) reset(); };
   // Removing a focused button during a refresh can fire blur before it disconnects.
-  const drawn = listToken;
-  x.addEventListener("blur", () => { if (drawn === listToken && x.isConnected) reset(); });
+  const drawn = drawnList;
+  x.addEventListener("blur", () => { if (drawn === drawnList && x.isConnected) reset(); });
   x.addEventListener("click", async () => {
     if (menuDeletes.get(r.name)?.pending) return;
     if (!("confirm" in x.dataset)) {
@@ -3826,7 +3826,24 @@ async function refreshRows() {
     li.querySelector(".scripts__end")?.replaceWith(rowEnd(li, r));
   }
 }
-let listToken = 0, listFor = null, listName = "";
+let listToken = 0, drawnList = 0, listFor = null, listName = "";
+// Keep the pressed row in place until the click that follows pointerup.
+let listPress = null;
+$("#scriptList").addEventListener("pointerdown", (e) => {
+  if (e.isPrimary && e.button === 0) listPress = { id: e.pointerId, resume: listPress?.resume };
+});
+function releaseListPress(e) {
+  const press = listPress;
+  if (!press || (e.type !== "blur" && press.id !== e.pointerId)) return;
+  setTimeout(() => {
+    if (press !== listPress) return;
+    listPress = null;
+    press.resume?.();
+  }, 0);
+}
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, releaseListPress, { capture: true });
+addEventListener("blur", releaseListPress);
+
 function listChanged() {
   return listFor !== state.handle || listName !== state.name;
 }
@@ -3834,8 +3851,6 @@ async function renderScriptList() {
   const token = ++listToken;
   listFor = state.handle;
   listName = state.name;
-  const ul = $("#scriptList");
-  ul.replaceChildren(); // Enter must never open a row left over from an earlier list.
   const rows = [];
   let currentListed = false;
   for (const r of await recentScripts()) {
@@ -3847,9 +3862,38 @@ async function renderScriptList() {
   }
   // The open script is always in the list, also the sample or a new script without a file.
   if (state.doc && !currentListed) rows.unshift({ handle: null, name: state.name, at: 0, current: true });
+  return drawScriptList(token, rows);
+}
+
+async function drawScriptList(token, rows) {
+  if (token !== listToken) return;
+  const focused = document.activeElement;
+  const previous = rowData.get(focused?.parentElement);
+  let target;
+  if (previous) {
+    // Two files on the computer can share a name. Restore focus only to the same file.
+    for (const row of rows) {
+      if (row.name !== previous.name || !!row.browser !== !!previous.browser) continue;
+      if (row.browser || row.handle === previous.handle || await sameFile(row.handle, previous.handle)) {
+        target = row;
+        break;
+      }
+    }
+  }
   if (token !== listToken) return;
   if (listChanged()) return renderScriptList();
-  for (const { kept, ...r } of rows) {
+  if (listPress) {
+    listPress.resume = () => drawScriptList(token, rows);
+    return;
+  }
+  const ul = $("#scriptList");
+  const wasOpenButton = previous && focused.parentElement.children[0] === focused;
+  if (document.activeElement !== focused) target = null;
+  let restore;
+  drawnList = token;
+  ul.replaceChildren();
+  for (const row of rows) {
+    const { kept, ...r } = row;
     r.ai = kept && asides.includes(kept) ? Aside.status(kept) : "";
     const li = h("li", "scripts__row");
     const open = h("button", "scripts__open", { type: "button" });
@@ -3886,9 +3930,14 @@ async function renderScriptList() {
       li.append(x);
     }
     ul.append(li);
+    if (row === target) restore = li;
   }
   ul.append(h("li", "scripts__empty"));
   filterScriptList();
+  if (restore && !restore.hidden) {
+    const [open, remove] = restore.children;
+    (wasOpenButton || !remove ? open : remove).focus();
+  }
 }
 // Filter the rows in place, including the latest query if typing began during the read.
 function filterScriptList(typing = false) {
@@ -3911,11 +3960,13 @@ function filterScriptList(typing = false) {
 $("#scriptMenu").addEventListener("toggle", (e) => {
   if (e.newState !== "open") {
     ++listToken;
+    listPress = null;
     for (const [name, entry] of menuDeletes) if (!entry.pending) menuDeletes.delete(name);
     $("#scriptList").replaceChildren();
     return;
   }
   $("#scriptSearch").value = "";
+  $("#scriptList").replaceChildren();
   renderScriptList();
   if (fine.matches) $("#scriptSearch").focus();
 });
@@ -3923,7 +3974,7 @@ $("#scriptSearch").addEventListener("input", () => filterScriptList(true));
 $("#scriptSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  $("#scriptList .scripts__row:not([hidden]) .scripts__open")?.click();
+  if (drawnList === listToken) $("#scriptList .scripts__row:not([hidden]) .scripts__open")?.click();
 });
 $("#menuOpen").addEventListener("click", async () => {
   if (menuSlash) menuSlash.switching = true;
