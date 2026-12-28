@@ -1420,12 +1420,17 @@ test("a script kept aside takes its agent's answer from the moment another scrip
   const p = t.box.openRecent(t.handle("b"));
   await g.reached;
   assert.ok(t.aside.opening != null, "while it opens it takes none");
+  vm.runInContext(source("handleCall"), t.box);
+  t.box.WebSocket = { OPEN: 1 };
+  let reply;
+  t.box.handleCall({ id: 1, tool: "answer_ask", args: { askId: t.aside.asks[0].id } },
+    { readyState: 1, send: message => { reply = JSON.parse(message); } });
+  assert.match(reply.error, /is opening now/, "the agent sees that the script is opening");
   await t.open(t.handle("c", null));
   assert.equal(t.box.isOpening(t.aside), false);
   g.finish();
   await p;
   assert.deepEqual([t.text(), t.box.asides.map((s) => s.handle.id), t.aside.opening], ["# c\n", ["b"], undefined]);
-  assert.match(source("handleCall"), /if \(kept && isOpening\(kept\.aside\)\) return send\(\{ error:/, "the agent's answer asks the same");
 });
 
 test("the agent's open_script requests keep the order they were asked in, and a question on screen stays", async () => {
