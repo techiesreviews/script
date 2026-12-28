@@ -568,7 +568,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .menu--deleted { position-area: none; inset: 0; margin: auto; inline-size: min(25rem, calc(100vw - 1.5rem)); block-size: fit-content; }
 .menu--deleted .menu__head { margin: 0; }
 .scripts__recover { min-inline-size: 0; inline-size: 100%; }
-.scripts__recover:focus-visible { outline-offset: -2px; }
+.scripts__recover:focus-visible, .scripts__open:focus-visible { outline-offset: -2px; }
 .scripts__recover .scripts__action { color: var(--accent-ink); font-weight: 600; }
 /* The recent list, the open script's actions and the Bold settings can be taller than a short window: scroll inside. */
 .menu--scripts { max-block-size: calc(100dvh - 4.5rem); overflow-y: auto; overscroll-behavior: contain; }
