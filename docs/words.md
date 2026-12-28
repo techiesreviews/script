@@ -27,6 +27,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **"The file changed on disk"** — the question shown when another program or tab changed the file: Save mine, or Open that version.
 - **"is gone" / Save a copy** — the line shown when the open script's file was renamed or deleted elsewhere; Save a copy puts its words in a new file. For a script the agent was still working in, the button is "Open it": it opens with its words, and offers the copy.
 - **"In use elsewhere"** — what Delete says when another tab has the browser script open: nothing is deleted.
+- **"Choose the script again"** means the editor refreshed the menu because the file changed or could not be checked. **"List changed"** and **"Couldn’t delete file"** mean Delete stopped without removing the script.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
 
 ## Asks and the agent

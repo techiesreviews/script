@@ -126,9 +126,10 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
   const isGone = (e) => e?.name === "NotFoundError";
   // A script's row for the list (null: its file is gone). One whose time can't be read is listed without it.
   const row = async (handle) => {
-    let at = 0;
-    try { at = (await handle.getFile()).lastModified; } catch (e) { if (isGone(e)) return null; }
-    return { handle, name: handle.name, at, browser: true };
+    // Keep the File snapshot from this listing. Only Delete needs to read its contents.
+    let file;
+    try { file = await handle.getFile(); } catch (e) { if (isGone(e)) return null; }
+    return { handle, name: handle.name, at: file?.lastModified ?? 0, browser: true, file };
   };
 
   // The browser scripts this tab has in use: the open one and those kept aside (a name, a list of names, or null for
@@ -182,9 +183,30 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     return true;
   }));
 
-  // The person deletes a script: only while no tab has it open or saves into it. False: one does, and nothing went.
-  const remove = async (name) => !!(await unused(name, async () => {
-    try { await (await dir()).removeEntry(name); } catch { /* gone already */ }
+  // Handles can follow a replacement at the same path. Compare the listed file and its bytes on the
+  // first click, then repeat the check under the exclusive lock immediately before removal.
+  async function verifiedDirectory({ name, handle, modified, bytes }) {
+    const d = await dir();
+    const current = await d.getFileHandle(name);
+    if (handle.name !== name || !(await handle.isSameEntry(current))) throw new Error("The file changed");
+    const file = await current.getFile();
+    if (file.lastModified !== modified || file.size !== bytes.length) throw new Error("The file changed");
+    const now = new Uint8Array(await file.arrayBuffer());
+    if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw new Error("The file changed");
+    return d;
+  }
+  async function prepareRemoval({ name, handle, file }) {
+    if (!file || file.name !== name) throw new Error("Cannot verify this file");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length !== file.size) throw new Error("The file changed");
+    const chosen = { name, handle, modified: file.lastModified, bytes };
+    await verifiedDirectory(chosen);
+    return chosen;
+  }
+  // False means another tab holds the file. A failed check or removal must never look like success.
+  const remove = async (chosen) => !!(await unused(chosen.name, async () => {
+    const d = await verifiedDirectory(chosen);
+    await d.removeEntry(chosen.name);
     return true;
   }));
 
@@ -269,7 +291,7 @@ export function createLeftCopies({ store, dir, locks = tabLocks(), write = write
     try { out.push(...(await listed(left, found, skipped))); } catch { /* the cleanup waits for the next listing; the scripts found still show */ }
     return out;
   }
-  return { names, open, elsewhere, saving, create, rename, remove, discard, afterMove, listed, list };
+  return { names, open, elsewhere, saving, create, rename, prepareRemoval, remove, discard, afterMove, listed, list };
 }
 
 // Makes a script in the browser under a free name: `make(name)`, and once more under `free()`, the name free by then, each
