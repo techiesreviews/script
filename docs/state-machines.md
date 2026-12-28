@@ -243,6 +243,7 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | working | an ask in it is waiting or taken |
 | done | an answer landed and was not seen |
 | opening | kept.opening while it is opened again: it takes no answer. A newer open of it takes over. From the moment anything else is asked for it is kept aside as before, and takes answers |
+| deleting | the browser script is on the deletion list. New replies must wait. Delete stops if an earlier reply or note cannot be saved. |
 
 **Must always hold**
 
@@ -256,7 +257,10 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
-| working | agent answers | done | text still fits | `public/app.js` answerKept |
+| working | agent answers | done | text still fits and Delete has not started on this browser script | `public/app.js` answerKept |
+| working or done | Delete starts | deleting | refuse new replies before changing the words. Wait for accepted replies to reach the file or draft before releasing the name. | `public/app.js` deleteBrowserScript and answerKept |
+| deleting | Delete fails or is refused | working or done | keep the script and its asks. Allow a retry. | `public/app.js` deleteBrowserScript |
+| deleting | file moved to Deleted scripts | not kept | the backup holds the file and its drafts | `public/app.js` deleteBrowserScript |
 | working or done | opened again, also from the Studio picker | not kept | through openHandle only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openHandle; "a script kept aside still opens when the save made as it was left takes longer…", "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
 | done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
 | done | opened again, its file gone | not kept | it opens from memory as "file gone" | `public/app.js` openHandle |

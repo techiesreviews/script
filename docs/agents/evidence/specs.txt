@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 675810 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 676393 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -314,6 +314,7 @@
 ✔ followRoomEdit: a host's ask goes through a guest's edit: closed when the edit fell inside, kept when it only spans its words
 ✔ alignChars: where each character of the old text is in the new, by the longest run kept in order
 ✔ a lone stretch with spaces around it on its line also loses its marks with its last words (no rule line)
+✔ Delete cannot interrupt a B-roll picture write and Restore keeps the finished picture
 ✔ writeQuota keeps an unfinished blank out of Recents without freeing its name
 ✔ closeQuota keeps an unfinished blank out of Recents without freeing its name
 ✔ historyQuota keeps an unfinished blank out of Recents without freeing its name
@@ -477,6 +478,16 @@
 ✔ Save mine never writes over words that could not be read: it asks again once they can
 ✔ app: a script whose file is gone offers a copy, and stays open while its words have no file (TOOLS-656)
 ✔ app: a browser script left while its agent works stays held, and when its file is gone its words are offered from memory (TOOLS-656)
+✔ Delete refuses to lose a queued note when the draft store is full and the file is unchanged
+✔ typing and saving stay with the open script while a different one is being deleted
+✔ sharing ends before the script can be deleted from another script's menu
+✔ Delete refuses to drop an accepted reply if neither file nor draft could be saved
+✔ answer_ask during Delete gets a refusal before it changes the script: error
+✔ an answer queued behind an earlier save reaches storage before Delete: error
+✔ answer_ask during Delete gets a refusal before it changes the script: busy
+✔ an answer queued behind an earlier save reaches storage before Delete: busy
+✔ answer_ask during Delete gets a refusal before it changes the script: deleted
+✔ an answer queued behind an earlier save reaches storage before Delete: deleted
 ✔ a video picked again in the Studio picker opens the one copy that was kept aside, with its asks (SCRIPT-EDITOR-8)
 ✔ a video picked again whose script changed elsewhere opens from its file, and offers the agent's words from the kept copy
 ✔ a new Studio script left before its first save opens again as it was, and its first save makes the file
@@ -654,7 +665,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 675810 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 676393 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -1070,9 +1081,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1068
+ℹ tests 1079
 ℹ suites 0
-ℹ pass 1068
+ℹ pass 1079
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

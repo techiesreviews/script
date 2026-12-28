@@ -103,8 +103,23 @@ function setup() {
   const deleted = restart();
   const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks, hold: deleted.hold });
   const remove = async () => copies.remove(await copies.prepareRemoval((await copies.list())[0]));
-  return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts };
+  return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts, locks };
 }
+
+test("Delete cannot interrupt a B-roll picture write and Restore keeps the finished picture", async () => {
+  const m = setup(), key = "brollList:" + name;
+  const picture = "B1 | River | data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await m.locks.request("script-editor:broll:" + name, { mode: "exclusive" }, async () => {
+    await assert.rejects(m.remove(), /In use elsewhere/);
+    assert.ok(m.live.has(name));
+    assert.equal(m.trash.size, 0);
+    m.db.set(key, picture);
+  });
+  const item = await m.remove();
+  const restored = await m.restart().restore(item.id);
+  assert.equal(m.db.get("brollList:" + restored), picture);
+  assert.equal(await m.live.get(restored).text(), "first");
+});
 
 // Recreate the browser inventory and Recents after a reload, keeping only persisted data.
 function reload(m) {
