@@ -3441,7 +3441,7 @@ async function storedRecent(read) {
   const last = await read("last"); // before the list, only the last file was kept
   return last?.name ? [{ handle: last, name: last.name, at: 0 }] : [];
 }
-async function recentScripts({ strict = false } = {}) {
+async function recentScripts({ strict = false, includeUnfinished = false } = {}) {
   // Display can degrade to the browser inventory; updates must never replace history they could not read.
   const read = strict ? idbRead : idbGet;
   const list = await storedRecent(read);
@@ -3452,6 +3452,21 @@ async function recentScripts({ strict = false } = {}) {
   for (const r of list) {
     if (r?.browser) { const b = inside.get(r.name); if (b) { out.push({ ...b, at: r.at || b.at }); inside.delete(r.name); } }
     else if (r?.handle?.name) out.push(r);
+  }
+  // A failed Restore can leave an empty destination. History takes precedence.
+  // When naming a script, even those empty files must keep their names reserved.
+  if (!includeUnfinished) for (const [name, row] of inside) {
+    if (row.file?.size !== 0 || !name.includes("-restored-")) continue;
+    try {
+      if (!(await (await recovery()).unfinished(name))) continue;
+      // Another tab may have written while we checked the record.
+      const file = await row.handle.getFile();
+      if (file.size === 0) inside.delete(name);
+      else inside.set(name, { ...row, file, at: file.lastModified });
+    } catch (error) {
+      // On uncertainty show the file, but don't publish it in saved history.
+      if (strict) throw error;
+    }
   }
   return [...out, ...[...inside.values()].sort((a, b) => b.at - a.at)];
 }
@@ -3587,7 +3602,7 @@ scriptKeys.migrate(recentInventory);
 // script (all by name, in any capitals: a browser script's drafts and B-roll keys go by its name). `own`: the script
 // being named.
 async function nameTaken(own = "") {
-  const names = new Set((await recentScripts()).map((r) => r.name.toLowerCase()));
+  const names = new Set((await recentScripts({ includeUnfinished: true })).map((r) => r.name.toLowerCase()));
   for (const n of copies.names()) names.add(n.toLowerCase());
   for (const n of await keyed(idbLinkedNames)) names.add(n.toLowerCase());
   names.add(SAMPLE.name.toLowerCase()); // the demo's name brings the demo's own B-roll list
@@ -3993,12 +4008,19 @@ function showDeleted(available) {
 }
 async function refreshDeleted() {
   const check = ++deletedCheck;
+  let folder;
   try {
-    const available = !!(await deletedFolder(false)) && await (await recovery()).hasDeleted();
+    folder = await deletedFolder(false);
+    const available = !!folder && await (await recovery()).hasDeleted();
     if (check === deletedCheck) showDeleted(available);
   } catch {
-    // Let the person try again when the browser couldn't read the list.
-    if (check === deletedCheck) showDeleted(true);
+    if (check !== deletedCheck) return;
+    // As with linkedNames, a failed open and blocked local storage mean no browser saving.
+    if (!folder) {
+      try { void localStorage.length; }
+      catch { return showDeleted(false); }
+    }
+    showDeleted(true);
   }
 }
 if (browserSaving && !roomLink) {

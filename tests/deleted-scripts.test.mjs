@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import vm from "node:vm";
+import { functionSource } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { createLeftCopies, tabLocks } from "../public/saving.js";
 import { createDeletedScripts, RETENTION, trustedTime } from "../public/deleted-scripts.js";
@@ -80,7 +82,7 @@ function setup() {
     remove: key => raw.delete(key),
   };
   const idb = {
-    async read(key) { return db.get(key); },
+    async read(key) { hooks.beforeRead?.(key); return db.get(key); },
     async put(key, value) { if (hooks.full) throw Error("quota"); db.set(key, value); },
     async erase(key) { db.delete(key); },
     async editRecent(change, pairs) {
@@ -103,6 +105,116 @@ function setup() {
   const remove = async () => copies.remove(await copies.prepareRemoval((await copies.list())[0]));
   return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts };
 }
+
+// Recreate the browser inventory and Recents after a reload, keeping only persisted data.
+function reload(m) {
+  const copies = createLeftCopies({ store: new Map(), dir: async () => m.dir });
+  const read = async key => m.db.get(key);
+  const ctx = vm.createContext({
+    copies, browserSaving: true, idbGet: read, idbRead: read, recovery: async () => m.restart(),
+    state: {}, store: new Map(), SAMPLE: { name: "demo.md" }, keyed: fn => fn(), idbLinkedNames: async () => [],
+    saving: { drafts: { all: () => [] } }, LS: "script-editor:", listKey: n => "brollList:" + n,
+    localStorage: { length: 0 },
+  });
+  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
+  return ctx;
+}
+
+for (const reason of ["writeQuota", "closeQuota", "historyQuota", "failed write"]) {
+  test(reason + " keeps an unfinished blank out of Recents without freeing its name", async () => {
+    const m = setup();
+    if (reason === "historyQuota") m.live.set(name, file(""));
+    const item = await m.remove();
+    if (reason === "failed write") m.hooks.beforeWrite = () => { throw Error("offline"); };
+    else m.hooks[reason] = true;
+    await assert.rejects(m.restart().restore(item.id), /Full|quota|offline/);
+    const [path] = m.attempts;
+    assert.equal(m.live.get(path).size, 0);
+    const page = reload(m);
+    assert.deepEqual(Array.from(await page.recentScripts(), r => r.name), []);
+    assert.equal((await page.scriptList()).recent.length, 0);
+    assert.ok((await page.nameTaken())(path.toUpperCase()));
+    await assert.rejects(page.copies.create(path, "new words"), { taken: true });
+    assert.equal((await m.restart().list())[0].id, item.id);
+    assert.ok(m.trash.has(item.id));
+    delete m.hooks.beforeWrite;
+    delete m.hooks[reason];
+    const restored = await m.restart().restore(item.id);
+    assert.notEqual(restored, path);
+    m.db.set("recent", []); // An intentionally blank restore still belongs in the inventory.
+    assert.deepEqual(Array.from(await reload(m).recentScripts(), r => r.name), [restored]);
+    assert.equal(await m.live.get(restored).text(), reason === "historyQuota" ? "" : "first");
+    assert.deepEqual(restoredDrafts(m, restored), ["draft", "words"]);
+    assert.equal(m.db.get("brollList:" + restored), "shots");
+    m.live.set(path, new File(["another tab"], path));
+    assert.ok((await reload(m).recentScripts()).some(row => row.name === path));
+    assert.equal(await m.live.get(path).text(), "another tab");
+  });
+}
+
+test("a refused creation cannot hide a future blank at the unused name", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.beforeCreate = () => { throw Error("creation refused"); };
+  await assert.rejects(m.restart().restore(item.id), /creation refused/);
+  const [path] = m.attempts;
+  assert.ok(!m.live.has(path));
+  m.live.set(path, new File([], path));
+  assert.equal((await reload(m).recentScripts())[0]?.name, path);
+});
+
+test("a failed check can show a row but cannot add it to persistent history", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.writeQuota = true;
+  await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+  const page = reload(m);
+  page.recovery = async () => { throw Error("offline"); };
+  assert.equal((await page.recentScripts())[0].name, m.attempts[0]);
+  await assert.rejects(page.recentScripts({ strict: true }), /offline/);
+  assert.equal((await reload(m).recentScripts()).length, 0);
+});
+
+test("another tab writes during the check for an unfinished blank", async () => {
+  const m = setup(), item = await m.remove();
+  m.hooks.closeQuota = true;
+  await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+  const [path] = m.attempts;
+  m.hooks.beforeRead = key => {
+    if (key === "pendingRestore:" + path) m.live.set(path, new File(["new words"], path));
+  };
+  const [row] = await reload(m).recentScripts();
+  assert.equal(row.name, path);
+  assert.equal(await row.file.text(), "new words");
+});
+
+for (const detail of ["draft", "broll", "brollList", "recent"]) {
+  test("a blank with another tab's " + detail + " stays visible", async () => {
+    const m = setup(), item = await m.remove();
+    m.hooks.writeQuota = true;
+    await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+    const [path] = m.attempts;
+    if (detail === "recent") m.db.set("recent", [{ browser: true, name: path }]);
+    else if (detail === "draft") m.raw.set("tabDraft:abc:" + path, "another draft");
+    else m.db.set(detail + ":" + path, "other shots");
+    assert.equal((await reload(m).recentScripts())[0].name, path);
+  });
+}
+
+test("untracked blank scripts and a competing tab's words remain visible after failed restoration", async () => {
+  const m = setup(), item = await m.remove();
+  const blank = "beta-restored-" + crypto.randomUUID().replaceAll("-", "") + ".md";
+  m.live.set(blank, new File([], blank));
+  m.live.set(name, file(""));
+  m.hooks.writeQuota = true;
+  await assert.rejects(m.restart().restore(item.id), { name: "QuotaExceededError" });
+  const [path] = m.attempts;
+  m.live.set(path, new File(["new words"], path));
+  m.raw.set("draft:" + path, "their draft");
+  m.db.set("brollList:" + path, "their shots");
+  const names = Array.from(await reload(m).recentScripts(), r => r.name);
+  assert.deepEqual(names.sort(), [blank, name, path].sort());
+  assert.equal(m.raw.get("draft:" + path), "their draft");
+  assert.equal(m.db.get("brollList:" + path), "their shots");
+});
 
 for (const action of ["discard", "save"]) {
   test(action + " retires a recovered draft without querying another tab's locks", async () => {

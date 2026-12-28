@@ -37,6 +37,31 @@ test("the browser label survives a reload, without changing a real disk filename
   assert.equal(ctx.displayName("walk-restored-1.md", true), "walk-restored-1.md");
 });
 
+for (const mode of ["blocked", "directory error", "list error", "empty", "held"]) {
+  test("both Deleted scripts buttons after " + mode, async () => {
+    const buttons = { "#menuDeleted": {}, "#emptyDeleted": {} };
+    const ctx = vm.createContext({
+      $: id => buttons[id], document: {}, deletedCheck: 0,
+      localStorage: { get length() {
+        if (mode === "blocked" || mode === "list error") throw new Error("blocked");
+        return 0;
+      } },
+      deletedFolder: async () => {
+        if (mode === "blocked" || mode === "directory error") throw new Error("no directory");
+        return {};
+      },
+      recovery: async () => ({ hasDeleted: async () => {
+        if (mode === "list error") throw new Error("retry later");
+        return mode === "held";
+      } }),
+    });
+    vm.runInContext(["showDeleted", "refreshDeleted"].map(functionSource).join("\n"), ctx);
+    await ctx.refreshDeleted();
+    const hidden = mode === "blocked" || mode === "empty";
+    assert.deepEqual(Object.values(buttons).map(b => b.hidden), [hidden, hidden]);
+  });
+}
+
 test("deleted scripts can be reached with and without a script open", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   for (const id of ["menuDeleted", "emptyDeleted"]) {

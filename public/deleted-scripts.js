@@ -2,6 +2,7 @@
 // Save the record before the move. Keep the backup after a verified restore until normal expiry.
 export const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const record = id => "deletedScript:" + id;
+const pending = name => "pendingRestore:" + name;
 const link = name => "broll:" + name;
 const listKey = name => "brollList:" + name;
 const validId = id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
@@ -181,6 +182,16 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       await idb.read(listKey(name)) != null || (await idb.read("recent"))?.some(r => r.browser && r.name === name);
   }
 
+  // A fresh name alone is not proof of a failed restore. Another tab's draft
+  // or B-roll takes precedence over the pending record.
+  async function unfinished(name) {
+    const id = await idb.read(pending(name));
+    if (!validId(id)) return false;
+    const prefix = "tabDraft:restore" + id.replaceAll("-", "") + "-";
+    if (localCopies(name).some(([key]) => !key.startsWith(prefix))) return false;
+    return await idb.read(link(name)) == null && await idb.read(listKey(name)) == null;
+  }
+
   async function restoreDetails(item, name) {
     if (await reserved(name)) throw new Error("Script details changed");
     // Keep the full label across reloads when the private path could only fit a short stem.
@@ -212,15 +223,25 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       if (rows.some(r => r.browser && r.name === name)) throw new Error("History changed");
       const row = { ...item.history, name, browser: true, at: item.history?.at ?? item.date ?? now() };
       return [row, ...rows];
-    }, [[link(name), item.link ?? null, null], [listKey(name), list ?? null, null]]);
+    }, [[link(name), item.link ?? null, null], [listKey(name), list ?? null, null], [pending(name), null, item.id]]);
     if (!draftsSafe()) throw new Error("Draft changed");
   }
 
   async function copyToFreeName(dest, name, bytes, item) {
     if (await exists(dest, name) || await reserved(name)) return false;
+    // Record the attempt before creating an empty file. Clear it in the transaction
+    // that publishes history, so even a restored blank stays visible after eviction.
+    await idb.put(pending(name), item.id);
     // create:true can return a file that another tab just made. Never write until the
     // browser excludes other writers and we can see that the destination is empty.
-    const target = await dest.getFileHandle(name, { create: true });
+    let target;
+    try {
+      if (!(await exists(dest, name))) target = await dest.getFileHandle(name, { create: true });
+    } finally {
+      // We never acquired this path. A later blank there belongs to someone else.
+      if (!target) await idb.erase(pending(name)).catch(() => console.warn("Couldn’t clear an unused restore reservation."));
+    }
+    if (!target) return false;
     let writer;
     try { writer = await exclusiveWriter(target); }
     catch (error) {
@@ -294,5 +315,5 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       });
     }
   }
-  return { hold, list, hasDeleted, restore, expire };
+  return { hold, list, hasDeleted, unfinished, restore, expire };
 }
