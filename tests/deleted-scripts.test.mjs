@@ -283,11 +283,13 @@ function reload(m) {
     copies, browserSaving: true, idbGet: read, idbRead: read, recovery: async () => m.restart(),
     idbSet: async (key, value) => { m.db.set(key, value); return true; },
     recentQueue: Promise.resolve(), asides: [], lastHandle: null,
+    recentChannel: null, refreshes: [],
+    reloadOpenMenu: () => ctx.refreshes.push(Array.from(m.db.get("recent"), r => r.name)),
     state: {}, store: new Map(), SAMPLE: { name: "demo.md" }, keyed: fn => fn(), idbLinkedNames: async () => [],
     saving: { drafts: { all: () => [] } }, LS: "script-editor:", listKey: n => "brollList:" + n,
     localStorage: { length: 0 },
   });
-  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "updateRecent", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
+  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "updateRecent", "recentChanged", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
   return ctx;
 }
 
@@ -346,6 +348,7 @@ test("an offline restore check still lets other files enter and leave history", 
   assert.deepEqual(Array.from(await page.recentScripts(), r => r.name), [disk.name, m.attempts[0]]);
   await page.updateRecent(rows => rows.filter(r => r.name !== disk.name));
   assert.equal(m.db.get("recent").length, 0);
+  assert.deepEqual(page.refreshes, [[disk.name], []]);
   assert.equal((await reload(m).recentScripts()).length, 0);
 });
 

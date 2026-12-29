@@ -180,14 +180,29 @@ for (const reason of ["renamed", "missing", "different handle", "changed time", 
     if (reason === "changed time") m.files.set("Beta.md", file("first", 2));
     if (reason === "unreadable") m.files.set("Beta.md", { size: 5, lastModified: 1, arrayBuffer: async () => { throw Error("unavailable"); } });
     if (reason === "blocked") m.hooks.blocked = true;
-    const before = [...m.files.keys()];
+    const before = new Map(m.files);
     await m.button.click();
     assert.deepEqual(m.removed, []);
-    assert.deepEqual([...m.files.keys()], before);
+    assert.deepEqual(m.held, []);
+    assert.deepEqual([...m.files.keys()], [...before.keys()]);
+    for (const [name, file] of before) assert.equal(m.files.get(name), file);
     assert.deepEqual(m.dropped, []);
-    assert.match(m.button.textContent, /not deleted|couldn.t|can.t/i);
-    assert.equal(m.button.disabled, false);
-    assert.ok(!("confirm" in m.button.dataset));
+    const row = m.list.children[0], button = row.children[1];
+    if (reason === "different handle" || reason === "changed time") {
+      // The warning belongs to the refreshed list. The old button has left the menu.
+      assert.equal(m.button.isConnected, false);
+      const notice = m.ctx.$("#scriptNotice");
+      assert.equal(notice.hidden, false);
+      assert.match(notice.textContent, /Beta\.md changed.*Choose the script again/);
+      assert.deepEqual(m.ui.names(), ["Beta.md"]);
+      assert.equal(m.ui.rowData.get(row).file, before.get("Beta.md"));
+      assert.equal(button["aria-label"], "Delete Beta.md");
+    } else {
+      assert.match(button.textContent, /not deleted|couldn.t|can.t/i);
+    }
+    assert.equal(button.isConnected, true);
+    assert.equal(button.disabled, false);
+    assert.ok(!("confirm" in button.dataset));
   });
 }
 
