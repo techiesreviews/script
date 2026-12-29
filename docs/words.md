@@ -32,6 +32,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **"Your agent’s reply couldn’t be saved"** means Delete stopped to keep the reply in this tab. The button says **Not deleted**.
 - **"This browser can’t undo Delete"** means the browser lacks a way to move or restore the script safely. The script stays where it is.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
+- **Unsaved changes / All copies** opens the list of safety-net copies you can read or download. **Original unknown** means the editor cannot confirm which script the copy belongs to. Choosing a copy here leaves the editor and every stored copy alone.
 
 ## Asks and the agent
 

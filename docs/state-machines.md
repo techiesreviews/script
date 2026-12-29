@@ -177,6 +177,17 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | words kept | the title changes and the storage has no room | words kept, the script keeps its name | none | `public/drafts.js` ready, `public/app.js` followTitle | "a title that changes while the browser's storage is full…", "a rename the browser refuses…" |
 | set aside | script renamed | set aside, under the new key | this tab goes on writing at its own number | `public/drafts.js` move | "words set aside go along when the script takes its title's name…" |
 
+### Reading copies without changing them
+
+The separate Unsaved changes page uses `public/unsaved-store.js`, `public/unsaved.js` and `public/unsaved-page.js`. It never calls Restore, Discard or Save. These transitions affect only that page. Tests live in `tests/unsaved.test.mjs` and `tests/unsaved-page.test.mjs`.
+
+| From | Action | To | Check |
+| --- | --- | --- | --- |
+| Any | Open or Refresh | List or read error | Read both stores again. A failed scan cannot produce an empty list. Show the counts of unreadable, unsupported, busy and withheld copies separately. |
+| List | Choose a copy | Preview or refresh needed | Recheck every revision in its group. Check older copies together because edits can erase the link between them. Never choose by name, time or list position. |
+| Preview | Download | Preview or refresh needed | Repeat the check. Offer Markdown only for complete text that can be encoded exactly. JSON holds the selected data only. |
+| Preview | All copies | List | Forget the selection and cancel pending downloads. No other version changes. |
+
 ## Opening scripts
 
 Makes sure that of several scripts asked for, the last one ends up open.

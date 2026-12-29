@@ -158,6 +158,11 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .menu-action svg { color: var(--muted); }
 .menu-action:active { background: var(--pressed); }
 .menu-action__text { flex: 1; }
+a:is(.menu-action, .tb) { color: inherit; text-decoration: none; }
+@media (hover: hover) and (pointer: fine) {
+  a:is(.menu-action, .tb):hover { background: var(--hover); }
+  a:is(.menu-action, .tb):active { background: var(--pressed); }
+}
 .small-btn { min-block-size: 1.65rem; padding-inline: 0.55rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: transparent; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
 .small-btn:active { background: var(--pressed); }
 @media (hover: hover) and (pointer: fine) {
