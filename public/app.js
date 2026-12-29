@@ -2625,7 +2625,10 @@ async function wordsKept(next) {
   await saving.idle();
   if (persistDraft()) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
-  else {
+  else if (!isDirty()) {
+    const text = `Couldn't open ${next}: this browser can't keep your agent’s note here`;
+    addToQuestion(text) || showBanner(text, [["Stay here", hideBanner]]);
+  } else {
     const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;
     addToQuestion(text) || quietLine(text, ["Save as a file", () => saving.saveAs()]);
   }
@@ -2894,9 +2897,11 @@ function saveKept(s) {
 // that key, the copy there is the open script's.
 function persistKept(s, requireDetails = s.browser) {
   if (s.gone) return;
-  const key = keyFor(s.handle, s.name);
-  if (state.doc && key === scriptKey()) return;
-  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails });
+  const key = keyFor(s.handle, s.name), draft = keptDraft(s);
+  // Two files with the same name can share a key when the browser cannot store file ids.
+  // Never replace the open file's draft. Warn if the reply still needs a copy.
+  if (state.doc && key === scriptKey()) return !saving.drafts.needsCopy(draft, requireDetails);
+  return saving.drafts.keep(key, draft, s.handle, { requireDetails });
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
@@ -3423,8 +3428,7 @@ async function reopen() {
 }
 
 /* ---------- Recent scripts: the switcher under the file name ---------- */
-async function openRecent(handle) {
-  const mine = takeNumber();
+async function openRecent(handle, mine = takeNumber()) {
   await permitted(handle, true);
   if (state.doc && (await sameFile(handle, state.handle))) return false; // the agent opened it meanwhile: not read again
   return openHandle(handle, { mine });
@@ -3483,12 +3487,13 @@ async function without(list, handle) {
   return out;
 }
 let recentQueue = Promise.resolve();
-function updateRecent(change) {
+function updateRecent(change, notice) {
   const operation = recentQueue.then(async () => {
     const old = await recentScripts({ strict: true });
     const list = await change(old);
     if (!(await idbSet("recent", list.map((r) => (r.browser ? { name: r.name, at: r.at, browser: true } : r))))) throw new Error("Recent history could not be kept");
     lastHandle = list[0]?.handle ?? null;
+    recentChanged(notice);
     // A kept file that fell off the list just now has no row to lead to it: it leaves memory, and its dot with it
     // (TOOLS-358). One that was never on a list read here (storage off) stays.
     for (const k of asides.filter((x) => !x.browser && !isOpening(x))) {
@@ -3516,10 +3521,10 @@ function scriptsDir() {
 // script never lands on a name another tab is taking, and a browser copy left behind by a move to a file is kept off
 // the list and moved to Deleted scripts on a later listing, never while a tab has it open or saves into it, and never with words the
 // tab that moved it did not know. Web Locks tell the tabs apart; a browser without them gets one tab's stand-in.
-const copies = createLeftCopies({
+const copies = watchBrowserScripts(createLeftCopies({
   store, dir: scriptsDir, locks: navigator.locks ?? tabLocks(),
   hold: holdBrowserScript,
-});
+}));
 // The open script and the ones kept aside for the agent, those in the browser, are held against the other tabs'
 // deletes, renames and cleanups: called whenever the open script, its place or its name changes, or one is kept aside.
 const holdOpen = () => copies.open([...(state.inBrowser && state.handle ? [state.name] : []), ...asides.filter((s) => s.browser && !s.gone).map((s) => s.handle.name)]);
@@ -3685,7 +3690,14 @@ async function followTitle(handle) {
     }, { clear: true, free: true, wait: LATER_MS });
   } finally { if (!renamed) undo(); }
   if (!renamed) return;
-  await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)));
+  // Chrome invalidates the old handle in other tabs. Tell their menus where focus can follow.
+  const notice = { type: "renamed", from, to: name };
+  try {
+    await updateRecent((list) => list.map((r) => (r.browser && r.name === from ? { ...r, handle, name } : r)), notice);
+  } catch (error) {
+    recentChanged(notice); // The file moved even though its history could not be saved.
+    throw error;
+  }
 }
 // Is another script known that goes by this name (not the file `handle`): the open one, one kept aside, one whose place
 // is kept, or a browser script on the list? A script open without a file counts too (keep the data). Files on the
@@ -3799,174 +3811,6 @@ function rowEnd(li, r) {
   }
   return end;
 }
-const rowData = new WeakMap(); // each drawn row's script
-// While the menu is open, an answer changes only the rows whose state changed, in place: keyboard focus on a row, and a
-// mouse press that has started on it, stay put (release review on PR #78).
-async function refreshRows() {
-  if (state.handle !== listFor) return renderScriptList(); // another script is open now (the agent opened it): drawn again
-  for (const li of $$("#scriptList .scripts__row")) {
-    const r = rowData.get(li);
-    if (!r || r.current || !r.handle) continue;
-    const kept = await keptFor(r.handle), ai = kept ? Aside.status(kept) : "";
-    if (ai === r.ai || !li.isConnected) continue;
-    r.ai = ai;
-    li.querySelector(".scripts__end")?.replaceWith(rowEnd(li, r));
-  }
-}
-let listToken = 0, listFor = null; // listFor: the open script the rows were drawn for
-async function renderScriptList(notice = "", retry) {
-  const token = ++listToken;
-  listFor = state.handle;
-  const rows = [];
-  let currentListed = false;
-  for (const r of await recentScripts()) {
-    const current = !!state.doc && (await sameFile(r.handle, state.handle));
-    currentListed ||= current;
-    const kept = current ? null : await keptFor(r.handle);
-    rows.push({ ...r, current, ai: kept ? Aside.status(kept) : "" });
-  }
-  // The open script is always in the list, also the sample or a new script without a file.
-  if (state.doc && !currentListed) rows.unshift({ handle: null, name: displayName(), at: 0, current: true });
-  if (token !== listToken) return;
-  const q = $("#scriptSearch").value.trim().toLowerCase();
-  const ul = $("#scriptList");
-  const refocus = retry && document.activeElement === retry.button;
-  let replacement;
-  ul.replaceChildren();
-  $("#scriptNotice").textContent = notice;
-  if (notice) ul.scrollTop = 0;
-  for (const r of rows) {
-    const label = displayName(r.name, !!r.browser);
-    if (q && !label.toLowerCase().includes(q)) continue;
-    const li = h("li", "scripts__row");
-    const open = h("button", "scripts__open", { type: "button" });
-    if (r.current) open.setAttribute("aria-current", "true");
-    const name = h("span", "scripts__name");
-    name.textContent = label;
-    open.append(name);
-    if (r.browser) {
-      const tag = h("span", "scripts__tag");
-      tag.textContent = "Browser";
-      open.append(tag);
-    }
-    open.append(rowEnd(li, r));
-    rowData.set(li, r);
-    if (r.current) open.insertAdjacentHTML("beforeend", icon("check"));
-    open.addEventListener("click", async () => {
-      if (menuSlash && !r.current && r.handle) menuSlash.switching = true; // the "/" command stays out of the script left
-      $("#scriptMenu").hidePopover();
-      if (r.current || !r.handle) return void takeNumber(); // the open script is the one asked for last
-      if (!(await openRecent(r.handle)) && menuSlash) menuSlash.switching = false; // nothing opened: back to the menu's rules
-    });
-    li.append(open);
-    if (r.handle && r.browser && !r.current) {
-      // Confirm on this row before moving the script to Deleted scripts.
-      const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${label}`, "aria-live": "polite" });
-      if (refocus && r.name === retry.name) replacement = x;
-      x.innerHTML = icon("x");
-      let selected, checking;
-      const chooseAgain = () => renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
-      const refuse = (message, reason = message) => {
-        selected = null;
-        delete x.dataset.confirm;
-        x.disabled = false;
-        x.dataset.refused = "";
-        x.className = "scripts__delete";
-        x.textContent = message;
-        x.setAttribute("aria-label", `${label}: ${reason}. Not deleted.`);
-        if (x.isConnected) x.focus();
-      };
-      x.addEventListener("click", async () => {
-        if (x.disabled || checking) return;
-        if (token !== listToken || !x.isConnected) return refuse("List changed");
-        if (!selected) {
-          const check = Promise.all([copies.prepareRemoval(r), copies.elsewhere(r.name)]);
-          checking = check;
-          let chosen, busy;
-          try { [chosen, busy] = await check; }
-          catch {
-            // Unreadable file or unexpected rejection. A failed lock query already counts as busy.
-            if (checking !== check || token !== listToken || !x.isConnected) return;
-            checking = null;
-            return chooseAgain();
-          }
-          if (checking !== check) return; // the button lost focus
-          checking = null;
-          if (token !== listToken || !x.isConnected) return;
-          if (busy) return refuse("In use elsewhere");
-          $("#scriptNotice").textContent = "";
-          selected = { ...chosen, title: label };
-          x.dataset.confirm = "";
-          delete x.dataset.refused;
-          x.className = "scripts__delete";
-          x.textContent = "Delete";
-          x.setAttribute("aria-label", `Delete ${label}`);
-          return;
-        }
-        x.disabled = true;
-        const chosen = selected;
-        selected = null;
-        delete x.dataset.confirm;
-        try {
-          const item = await deleteBrowserScript(chosen);
-          if (item) {
-            $("#scriptNotice").textContent = "";
-            rowData.delete(li);
-            li.className = "scripts__recovery";
-            li.removeAttribute?.("data-unseen");
-            showDeleted(true);
-            void checkDeletedScripts(item.id);
-            const undo = recoveryRow(item, "Undo");
-            li.replaceChildren(undo);
-            if (li.isConnected && token === listToken && document.activeElement === document.body &&
-              $("#scriptMenu").matches(":popover-open")) undo.focus();
-            return;
-          }
-          refuse("In use elsewhere");
-        } catch (error) {
-          if (token !== listToken || !x.isConnected) return;
-          if (error.name === "FileChangedError") {
-            // A queued reply may have changed the script since the first click.
-            refuse("Not deleted");
-            return chooseAgain();
-          }
-          if (error.name === "UnsavedAnswer" || error.name === "NotSupportedError") {
-            $("#scriptNotice").textContent = error.name === "UnsavedAnswer"
-              ? "Your agent’s reply couldn’t be saved" : "This browser can’t undo Delete";
-            refuse("Not deleted", $("#scriptNotice").textContent);
-          } else refuse("Couldn’t delete file");
-        }
-      });
-      x.addEventListener("blur", () => {
-        if (!x.isConnected || x.disabled) return;
-        checking = selected = null;
-        x.setAttribute("aria-label", `Delete ${label}`);
-        delete x.dataset.confirm;
-        delete x.dataset.refused;
-        x.className = "icon-btn scripts__remove";
-        x.innerHTML = icon("x");
-      });
-      li.append(x);
-    } else if (r.handle && !r.browser) {
-      const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Remove ${label} from the list` });
-      x.innerHTML = icon("x");
-      x.addEventListener("click", async () => {
-        try { await forget(r.handle); } catch { return; }
-        const kept = await keptFor(r.handle); // no row leads to it any more: its dot goes too
-        if (kept) { kept.removed = true; dropKept(kept.handle); }
-        renderScriptList();
-      });
-      li.append(x);
-    }
-    ul.append(li);
-  }
-  if (!ul.children.length) {
-    const li = h("li", "scripts__empty");
-    li.textContent = q ? "No match" : "No recent scripts";
-    ul.append(li);
-  }
-  if (refocus) (replacement ?? $(fine.matches ? "#scriptSearch" : "#scriptNotice")).focus();
-}
 function recoveryRow(item, action) {
   const button = h("button", "scripts__recover", { type: "button", "aria-live": "polite" });
   const name = h("span", "scripts__name"), when = h("span", "scripts__when"), label = h("span", "scripts__action");
@@ -3999,6 +3843,7 @@ function recoveryRow(item, action) {
 }
 
 async function restoredScript(name, button, label) {
+  recentChanged(null, { local: false }); // This tab redraws below with the restored title.
   void refreshDeleted();
   if (!state.doc) {
     try { lastHandle = await (await scriptsDir()).getFileHandle(name); }
@@ -4078,17 +3923,393 @@ if (browserSaving && !roomLink) {
   });
 }
 
+// Only signal that the list changed. Each open menu reads its own fresh handles.
+let recentChannel;
+try { recentChannel = new BroadcastChannel("script-editor:recent"); } catch { /* storage off */ }
+function reloadOpenMenu(notice) {
+  if ($("#scriptMenu").matches(":popover-open")) renderScriptList(notice);
+}
+recentChannel?.addEventListener("message", (event) => reloadOpenMenu(event?.data));
+function recentChanged(notice = null, { local = true } = {}) {
+  recentChannel?.postMessage(notice);
+  if (local) reloadOpenMenu(notice);
+}
+
+const rowData = new WeakMap(); // each drawn row's script
+// A move can finish after history was saved. Creating a copy can also succeed without history.
+// Listing stays read-only here: a menu refresh must never trigger another refresh.
+function watchBrowserScripts(files) {
+  const watched = { ...files };
+  for (const key of ["create", "discard", "remove", "afterMove"]) {
+    watched[key] = async (...args) => {
+      let result;
+      try { result = await files[key](...args); }
+      catch (error) {
+        // A failed write can leave a newly created file. A taken name never created one.
+        if (key === "create" && !error?.taken) recentChanged();
+        throw error;
+      }
+      // Delete turns its own row into Undo. Only other tabs need to reload for it.
+      if (result !== false) recentChanged(null, { local: key !== "remove" });
+      return result;
+    };
+  }
+  return watched;
+}
+
+// A refresh can replace the button while we wait for a save or another tab's lock.
+const menuDeletes = new Map();
+function showDelete({ button, label, pending = false, armed, message, reason }) {
+  button.disabled = pending;
+  delete button.dataset.confirm;
+  delete button.dataset.refused;
+  button.className = "scripts__delete";
+  button.textContent = message ?? "Delete";
+  if (armed) button.dataset.confirm = "";
+  if (message) button.dataset.refused = "";
+  button.setAttribute("aria-label", message ? `${label}: ${reason ?? message}. Not deleted.` : `Delete ${label}`);
+}
+function resetDelete(button, name) {
+  const entry = menuDeletes.get(name);
+  if (entry?.button !== button) return;
+  menuDeletes.delete(name);
+  button.disabled = false;
+  delete button.dataset.confirm;
+  delete button.dataset.refused;
+  button.className = "icon-btn scripts__remove";
+  button.innerHTML = icon("x");
+  button.setAttribute("aria-label", `Delete ${entry.label}`);
+}
+
+// An old browser handle can point at a new file under the same name. Only a
+// matching snapshot may keep the button state. Removal checks again under lock.
+async function sameDelete(row, entry) {
+  if (!row || !entry.chosen || row.label !== entry.label) return false;
+  if (!(await sameFile(row.handle, entry.chosen.handle))) return false;
+  try {
+    const { modified, bytes } = await copies.prepareRemoval(row);
+    const chosen = entry.chosen;
+    return modified === chosen.modified && bytes.length === chosen.bytes.length &&
+      bytes.every((value, i) => value === chosen.bytes[i]);
+  } catch { return false; }
+}
+
+function deleteButton(r) {
+  const { name, label } = r;
+  const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Delete ${label}`, "aria-live": "polite" });
+  const existing = menuDeletes.get(name);
+  if (existing) {
+    existing.button = x;
+    showDelete(existing);
+  } else x.innerHTML = icon("x");
+  // Removing a focused button during a refresh can fire blur before it disconnects.
+  const drawn = drawnList;
+  x.addEventListener("blur", () => { if (drawn === drawnList && x.isConnected && !x.disabled) resetDelete(x, name); });
+  x.addEventListener("click", async () => {
+    const active = menuDeletes.get(name);
+    if (!x.isConnected || drawn !== drawnList || active?.pending || active?.checking) return;
+    if (drawn !== listToken) {
+      resetDelete(x, name);
+      return showDelete({ button: x, label, message: "List changed" });
+    }
+    if (!active?.armed) {
+      resetDelete(x, name);
+      const entry = { button: x, label, checking: true };
+      menuDeletes.set(name, entry);
+      let chosen, busy;
+      try { [chosen, busy] = await Promise.all([copies.prepareRemoval(r), copies.elsewhere(name)]); }
+      catch {
+        if (menuDeletes.get(name) !== entry) return;
+        resetDelete(x, name);
+        if (drawn === listToken && x.isConnected) return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, x);
+        return;
+      }
+      if (menuDeletes.get(name) !== entry) return;
+      if (drawn !== listToken || !x.isConnected) return resetDelete(x, name);
+      entry.checking = false;
+      entry.chosen = { ...chosen, title: label };
+      entry.armed = !busy;
+      if (busy) entry.message = "In use elsewhere";
+      else $("#scriptNotice").textContent = "";
+      showDelete(entry);
+      return;
+    }
+    active.armed = false;
+    active.pending = true;
+    showDelete(active);
+    let item;
+    try { item = await deleteBrowserScript(active.chosen); }
+    catch (error) {
+      if (menuDeletes.get(name) !== active) return;
+      if (error.name === "FileChangedError") {
+        // A queued reply can change the file between confirmation and removal.
+        const button = active.button;
+        resetDelete(button, name);
+        if (drawnList === listToken && button.isConnected && $("#scriptMenu").matches(":popover-open")) {
+          return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, button);
+        }
+        return;
+      }
+      if (error.name === "UnsavedAnswer" || error.name === "NotSupportedError") {
+        active.reason = error.name === "UnsavedAnswer"
+          ? "Your agent’s reply couldn’t be saved" : "This browser can’t undo Delete";
+        $("#scriptNotice").textContent = active.reason;
+        active.message = "Not deleted";
+      } else active.message = "Couldn’t delete file";
+    }
+    if (item) {
+      showDeleted(true);
+      void checkDeletedScripts(item.id);
+    }
+    // A replacement row can already have its own confirmation or deletion.
+    if (menuDeletes.get(name) !== active) return;
+    const button = active.button;
+    if (!$("#scriptMenu").matches(":popover-open") || (drawnList === listToken && !button.isConnected)) {
+      return resetDelete(button, name);
+    }
+    if (item) {
+      resetDelete(button, name);
+      if (button !== x || drawn !== listToken) return renderScriptList();
+      $("#scriptNotice").textContent = "";
+      const li = button.parentElement;
+      rowData.delete(li);
+      r.deleted = true;
+      li.className = "scripts__recovery";
+      li.removeAttribute("data-unseen");
+      const undo = recoveryRow(item, "Undo");
+      li.replaceChildren(undo);
+      if (document.activeElement === document.body) undo.focus();
+      return;
+    }
+    active.pending = false;
+    active.message ??= "In use elsewhere";
+    showDelete(active);
+    if (button.isConnected && (!document.activeElement || document.activeElement === document.body)) button.focus();
+  });
+  return x;
+}
+// While the menu is open, an answer changes only the rows whose state changed, in place: keyboard focus on a row, and a
+// mouse press that has started on it, stay put (release review on PR #78).
+async function refreshRows() {
+  if (listChanged()) return renderScriptList(); // another script is open now (the agent opened it): drawn again
+  const rows = listRows;
+  for (const r of rows) {
+    if (r.current || r.deleted || !r.handle) continue;
+    const kept = await keptFor(r.handle);
+    if (rows !== listRows) return;
+    r.kept = kept;
+    const ai = kept ? Aside.status(kept) : "";
+    if (!r.li || ai === r.ai) continue;
+    r.ai = ai;
+    r.li.querySelector(".scripts__end")?.replaceWith(rowEnd(r.li, r));
+  }
+}
+let listRows = []; // File details in display order. Only matches need buttons.
+let listToken = 0, drawnList = 0, listFor = null, listName = "";
+// Keep the pressed row in place until the click that follows pointerup.
+let listPress = null, pendingEnter = null;
+$("#scriptList").addEventListener("pointerdown", (e) => {
+  if (e.isPrimary && e.button === 0) listPress = { id: e.pointerId, resume: listPress?.resume };
+});
+function releaseListPress(e) {
+  const press = listPress;
+  if (!press || (e.type !== "blur" && press.id !== e.pointerId)) return;
+  setTimeout(() => {
+    if (press !== listPress) return;
+    listPress = null;
+    return press.resume?.();
+  }, 0);
+}
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, releaseListPress, { capture: true });
+addEventListener("blur", releaseListPress);
+
+function listChanged() {
+  return listFor !== state.handle || listName !== state.name;
+}
+async function renderScriptList(notice, retry) {
+  const token = ++listToken;
+  listFor = state.handle;
+  listName = state.name;
+  const rows = [], files = await recentScripts();
+  // Check a few handles together, keeping the order and stopping between groups if the menu changed.
+  const groupSize = 16;
+  for (let i = 0; i < files.length; i += groupSize) {
+    if (token !== listToken) return;
+    const group = await Promise.all(files.slice(i, i + groupSize).map(async (r) => {
+      const current = !!state.doc && (await sameFile(r.handle, listFor));
+      const kept = current ? null : await keptFor(r.handle);
+      return { ...r, current, kept, label: displayName(r.name, !!r.browser) };
+    }));
+    rows.push(...group);
+  }
+  const currentListed = rows.some((r) => r.current);
+  // The open script is always in the list, also the sample or a new script without a file.
+  if (state.doc && !currentListed) rows.unshift({ handle: null, name: state.name, label: displayName(), at: 0, current: true });
+  return drawScriptList(token, rows, notice, retry);
+}
+
+async function drawScriptList(token, rows, notice, retry) {
+  if (token !== listToken) return;
+  const focused = document.activeElement;
+  const previous = rowData.get(focused?.parentElement);
+  const renamed = previous?.browser && notice?.type === "renamed" && notice.from === previous.name;
+  let target;
+  if (retry && focused === retry && previous) {
+    target = rows.find((row) => row.browser && row.name === previous.name);
+  } else if (renamed) {
+    // The old name may already belong to another file. Only restore focus to the new name.
+    target = rows.find((row) => row.browser && row.name === notice.to);
+  } else if (previous) {
+    // Try the old name first. A rename can leave the same file under another name.
+    for (const sameName of [true, false]) {
+      for (const row of rows) {
+        if ((row.name === previous.name) !== sameName || !!row.browser !== !!previous.browser) continue;
+        if (row.handle === previous.handle || await sameFile(row.handle, previous.handle)) {
+          target = row;
+          break;
+        }
+        if (token !== listToken || document.activeElement !== focused) break;
+      }
+      if (target || token !== listToken || document.activeElement !== focused) break;
+    }
+  }
+  // Never carry a delete button's state to another file that took the old name.
+  for (const [name, entry] of menuDeletes) {
+    const row = rows.find((r) => r.browser && !r.current && r.name === name);
+    if ((notice?.type === "renamed" && notice.from === name) || !(await sameDelete(row, entry))) {
+      if (token === listToken && menuDeletes.get(name) === entry) menuDeletes.delete(name);
+    }
+  }
+  if (token !== listToken) return;
+  if (listChanged()) return renderScriptList();
+  if (listPress) {
+    listPress.resume = () => drawScriptList(token, rows, notice, retry);
+    return;
+  }
+  const ul = $("#scriptList");
+  const wasOpenButton = previous && focused.parentElement.children[0] === focused;
+  const keepFocus = previous && document.activeElement === focused;
+  drawnList = token;
+  listRows = rows;
+  $("#scriptNotice").textContent = typeof notice === "string" ? notice : "";
+  if ($("#scriptNotice").textContent) ul.scrollTop = 0;
+  ul.replaceChildren(h("li", "scripts__empty"));
+  filterScriptList();
+  const restore = target?.li;
+  if (pendingEnter && $("#scriptMenu").matches(":popover-open")) openFirstMatch();
+  if (!keepFocus || !$("#scriptMenu").matches(":popover-open")) return;
+  if (restore && !restore.hidden) {
+    const [open, remove] = restore.children;
+    (renamed || wasOpenButton || !remove ? open : remove).focus();
+  } else if (focused === retry) {
+    $(fine.matches ? "#scriptSearch" : "#scriptNotice").focus();
+  } else {
+    ul.tabIndex = -1;
+    ul.focus();
+  }
+}
+function scriptRow(r) {
+  const { kept } = r;
+  r.ai = kept && asides.includes(kept) ? Aside.status(kept) : "";
+  const li = h("li", "scripts__row");
+  const open = h("button", "scripts__open", { type: "button" });
+  if (r.current) open.setAttribute("aria-current", "true");
+  const name = h("span", "scripts__name");
+  name.textContent = r.label;
+  open.append(name);
+  if (r.browser) {
+    const tag = h("span", "scripts__tag");
+    tag.textContent = "Browser";
+    open.append(tag);
+  }
+  open.append(rowEnd(li, r));
+  rowData.set(li, r);
+  if (r.current) open.insertAdjacentHTML("beforeend", icon("check"));
+  open.addEventListener("click", () => openMenuRow(r, takeNumber()));
+  li.append(open);
+  if (r.handle && r.browser && !r.current) {
+    // Confirm on this row before moving the script to Deleted scripts.
+    li.append(deleteButton(r));
+  } else if (r.handle && !r.browser) {
+    const x = h("button", "icon-btn scripts__remove", { type: "button", "aria-label": `Remove ${r.label} from the list` });
+    x.innerHTML = icon("x");
+    x.addEventListener("click", async () => {
+      try { await forget(r.handle); } catch { return; }
+      const kept = await keptFor(r.handle); // no row leads to it any more: its dot goes too
+      if (kept) { kept.removed = true; dropKept(kept.handle); }
+    });
+    li.append(x);
+  }
+  return li;
+}
+// Walk backwards so each new match can go just before its next neighbour.
+// Rows already drawn keep their buttons as the search changes.
+function filterScriptList() {
+  if (listChanged()) return renderScriptList();
+  const ul = $("#scriptList");
+  const empty = ul.querySelector(".scripts__empty");
+  if (!empty) return; // still loading
+  const q = $("#scriptSearch").value.trim().toLowerCase();
+  let matched = false;
+  let next = empty;
+  for (let i = listRows.length - 1; i >= 0; i--) {
+    const row = listRows[i];
+    const hide = !row.label.toLowerCase().includes(q);
+    if (!row.li) {
+      if (hide) continue;
+      row.li = scriptRow(row);
+      ul.insertBefore(row.li, next);
+    }
+    if (row.li.hidden !== hide) row.li.hidden = hide;
+    next = row.li;
+    matched ||= !hide;
+  }
+  empty.hidden = matched;
+  if (!matched) empty.textContent = q ? "No match" : "No recent scripts";
+}
 $("#scriptMenu").addEventListener("toggle", (e) => {
-  if (e.newState !== "open") return;
+  pendingEnter = null;
+  listRows = [];
+  $("#scriptNotice").textContent = "";
+  if (e.newState !== "open") {
+    ++listToken;
+    listPress = null;
+    for (const [name, entry] of menuDeletes) if (!entry.pending) menuDeletes.delete(name);
+    $("#scriptList").replaceChildren();
+    return;
+  }
   $("#scriptSearch").value = "";
+  $("#scriptList").replaceChildren();
   renderScriptList();
   if (fine.matches) $("#scriptSearch").focus();
 });
-$("#scriptSearch").addEventListener("input", () => renderScriptList());
+async function openMenuRow(r, mine) {
+  if (menuSlash && !r.current && r.handle) menuSlash.switching = true;
+  $("#scriptMenu").hidePopover();
+  if (r.current || !r.handle) return;
+  if (!(await openRecent(r.handle, mine)) && isNewest(mine) && menuSlash) menuSlash.switching = false;
+}
+function openFirstMatch() {
+  const mine = pendingEnter;
+  pendingEnter = null;
+  const open = $("#scriptList .scripts__row:not([hidden]) .scripts__open");
+  if (!open || mine < askedSeq) return;
+  askedSeq = mine;
+  return openMenuRow(rowData.get(open.parentElement), mine);
+}
+$("#scriptSearch").addEventListener("blur", () => { pendingEnter = null; });
+$("#scriptSearch").addEventListener("input", () => {
+  pendingEnter = null;
+  $("#scriptNotice").textContent = "";
+  for (const [name, entry] of menuDeletes) if (!entry.pending) resetDelete(entry.button, name);
+  filterScriptList();
+});
 $("#scriptSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  $("#scriptList .scripts__open")?.click();
+  // Reserve the turn now. Only a match can take it, and only if nothing newer opened.
+  pendingEnter = ++numbers;
+  if (drawnList === listToken) return openFirstMatch();
 });
 $("#menuOpen").addEventListener("click", async () => {
   if (menuSlash) menuSlash.switching = true;

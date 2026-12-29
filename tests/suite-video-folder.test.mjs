@@ -707,3 +707,31 @@ test("the vendored helper client sends the version it is given, and tells a refu
   status = 409;
   await assert.rejects(client.writeRole("v", "script", "x", { base: "v1" }), { status: 409 });
 });
+
+test("a throwing listener cannot replay the active video after a helper restart", async t => {
+  const polls = [], events = [];
+  let activeReads = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = createHelperClient({
+    fetchImpl: async (url, options) => {
+      if (url.endsWith("/api/active")) {
+        activeReads++;
+        return Response.json({ id: "b" });
+      }
+      polls.push(JSON.parse(options.body).since);
+      if (polls.length === 3) stop();
+      return Response.json({ seq: 0, events: [] });
+    },
+  });
+  const stop = client.subscribe(event => {
+    events.push(event);
+    throw new Error("Listener failed");
+  }, { since: 8 });
+  t.after(stop);
+  await new Promise(setImmediate);
+  t.mock.timers.runAll();
+  await new Promise(setImmediate);
+  assert.deepEqual(polls, [8, 0, 0]);
+  assert.equal(activeReads, 1);
+  assert.deepEqual(events, [{ type: "active-changed", videoId: "b", seq: 0 }]);
+});

@@ -111,10 +111,10 @@ function runLocked(locks, name, fn, wait, { mode, optional = false }) {
 // that still holds exactly those words is the script that moved.
 //
 // Three kinds of lock keep the tabs from losing each other's words:
-// - one for all cleanups, so one cleanup checks, deletes and frees a name before another (or another tab) looks at it;
+// - one for all cleanups, so one cleanup checks, moves and frees a name before another (or another tab) looks at it;
 // - one per script name, held shared by every tab that has that script open or kept aside (`open`) and by every save
-//   into it (`saving`). A script is deleted only under that lock held alone, taken only when it is free at once: one in
-//   use in a tab, or being saved into, is skipped, and a save that comes during a delete waits for it;
+//   into it. Only move a script to Deleted scripts when this lock is free. Skip scripts in use.
+//   A save that starts during the move waits for it;
 // - one per script name for writing, held alone by each save, from its look at the file to the end of its write: two
 //   tabs' saves into one script run one after the other, so the second sees the first's words before it writes. A new
 //   script (`create`) and a script taking another name (`rename`) write under that name's lock too.
@@ -234,9 +234,10 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
       return await hold(chosen, () => verifiedHandle(chosen), { automatic: true }) ? "held" : "failed";
     } catch (e) {
       // A busy writer can finish later. If recovery is unavailable, leave the script visible.
-      return e.name === "NoModificationAllowedError" ? "retry" : "failed";
+      return e.name === "NoModificationAllowedError" || e.name === "LockBusyError" ? "retry" : "failed";
     }
   }
+  // A busy blank has no exported copy. Leave it visible instead of queuing its name.
   const discard = async (name, words, handle) => {
     const result = await unused(name, async () => cleanup(name, await fingerprint(words), handle));
     return result === "held" || result === "gone";

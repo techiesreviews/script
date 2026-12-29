@@ -6,5 +6,5 @@ new sha256 and the techies-suite commit below. `tests/suite-files.test.mjs` fail
 
 | File | techies-suite commit | sha256 |
 | --- | --- | --- |
-| `suite-nav.js` | `6696161` | `87bc0c5c5a7ee22dda373a078459c05e54d20d0491e04bea1ac9b8a99166661e` |
-| `video-folder.js` | `01a70cf` | `bbb5ce1265de3e61a8a1b05f217650d1d6b864f3a4f88e6129ff903b71a3410f` |
+| `suite-nav.js` | `e6007e9` | `3cf510e7f1347796bf85207d6dbbe7642d547506c6c8f8f072255870493e2169` |
+| `video-folder.js` | `e6007e9` | `7bf6d9d3ad1142c5485e339aea362f76e49da2e5a27a5f66c378742fc8bc6183` |

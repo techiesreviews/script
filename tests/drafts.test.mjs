@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as Doc from "../public/doc.js";
 import * as Aside from "../public/aside.js";
+import { menu as recentMenu } from "./recent-menu.mjs";
 import * as Changes from "../public/changes.js";
 import { createLeftCopies, createSaving, sameWords, underFreeName } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf, writtenStore } from "../public/studio-helper.js";
@@ -1025,27 +1026,21 @@ async function replyMenu() {
       return { id: "held" };
     },
   });
-  const h = (_, className) => ({
-    ...element(), className, isConnected: true, setAttribute(k, v) { this[k] = v; },
-    addEventListener(event, fn) { this[event] = fn; }, insertAdjacentHTML() {},
-    focus() { t.box.document.activeElement = this; },
+  const ui = recentMenu();
+  ui.search.value = "";
+  Object.assign(t.box, { copies, document: ui.document, rowData: ui.rowData });
+  Object.assign(ui.context, {
+    Aside, copies, state: t.state, asides: t.box.asides, recentScripts: copies.list,
+    sameFile: t.box.sameFile, keptFor: t.box.keptFor, deleteBrowserScript: t.box.deleteBrowserScript,
   });
-  Object.assign(t.box, {
-    h, copies, recentScripts: copies.list, listToken: 0, listFor: null, document: {}, fine: { matches: true },
-    rowData: new WeakMap(), rowEnd: h, icon: () => "", showDeleted() {}, checkDeletedScripts() {}, recoveryRow: h,
-  });
-  const list = t.box.$("#scriptList");
-  list.children = list.kids;
-  t.box.$("#scriptSearch").value = "";
-  vm.runInContext(source("renderScriptList"), t.box);
   await t.box.holdOpen();
-  await t.box.renderScriptList();
-  const row = () => list.kids.find(li => t.box.rowData.get(li)?.name === kept.name);
-  const button = () => row().kids[1];
+  await ui.context.renderScriptList();
+  const row = () => ui.list.children.find(li => ui.rowData.get(li)?.name === kept.name);
+  const button = () => row().children[1];
   button().focus();
   await button().click();
   assert.ok("confirm" in button().dataset);
-  return { ...tab, held, button, row, notice: t.box.$("#scriptNotice") };
+  return { ...tab, held, button, row, notice: ui.context.$("#scriptNotice") };
 }
 
 test("a reply saved during Delete refreshes the changed row and requires a fresh confirmation", async () => {
@@ -1116,14 +1111,7 @@ test("closing with full storage warns before losing a background reply, then cle
   await kept.writes;
   assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
   assert.deepEqual(w.words(), []);
-  if (!events.warns()) {
-    events.pagehide();
-    t.crash();
-    const next = w.tab();
-    await next.open(next.script("a.md"));
-    assert.equal(next.text(), "# A\n\nFew words here.\n", "closed without warning and lost the reply");
-    return;
-  }
+  assert.equal(events.warns(), true, "the only copy is still in this tab");
   assert.equal(t.text(), "# B\n");
   assert.equal(Doc.serialize(kept.doc), "# A\n\nFew words here.\n");
   w.off = false;
@@ -1132,6 +1120,44 @@ test("closing with full storage warns before losing a background reply, then cle
   assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
   assert.equal(events.warns(), false, "the reply reached its file even though local storage is still full");
 });
+
+test("switching with full storage names the unsaved note and keeps the script open", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  w.full = true;
+  assert.ok(reply("note").result);
+  await kept.writes;
+  await t.open(kept.handle);
+  assert.equal(t.box.isDirty(), false);
+  assert.equal(await t.box.wordsKept("other.md"), false);
+  assert.equal(t.banner(), "Couldn't open other.md: this browser can't keep your agent’s note here");
+  assert.equal(t.state.name, "a.md");
+  assert.equal(t.state.asks[0].answer.text, "Few words");
+  w.full = false;
+  assert.equal(await t.box.wordsKept("other.md"), true);
+  assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+});
+
+for (const kind of ["note", "replace"]) {
+  test("a shared draft key warns only while the background reply still needs a copy: " + kind, async () => {
+    const { w, t, kept, reply } = await deletingTab("busy");
+    const events = tabEvents(t);
+    // Without file ids the open file and the file kept aside can have the same key.
+    t.box.scriptKeys.keyOf = () => "same.md";
+    w.off = true;
+    assert.ok(reply(kind).result);
+    await kept.writes;
+    assert.equal(events.warns(), true);
+    assert.equal(t.saving.drafts.get("same.md"), null, "the reply cannot use the open script’s key");
+    w.off = false;
+    t.box.saveKept(kept);
+    await kept.writes;
+    if (kind === "replace") assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+    assert.equal(events.warns(), kind === "note", "a file can keep the words but cannot hold a note");
+    t.box.scriptKeys.keyOf = (_, name) => name;
+    assert.equal(events.warns(), false);
+    if (kind === "note") assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+  });
+}
 
 test("closing while a reply waits for a save warns immediately and retries the draft", async () => {
   const { w, t, kept, reply } = await deletingTab("busy");
@@ -1494,7 +1520,7 @@ function gate() {
 }
 const soon = (p) => Promise.race([p, settle()]); // what was asked for, or as long as a test waits
 // A tab with every way to open a script. A script "# a" is open with words typed in it, unless `empty`.
-async function tabForOpening(w, empty) {
+async function tabForOpening(w, empty, open = (t, id) => t.open(t.handle(id, null))) {
   const t = tabWithAgent(w), { box } = t;
   let next = null, lookup = null; // the gate of what is asked for now, and of the agent's next look at the recent scripts
   t.forgotten = [];
@@ -1512,9 +1538,9 @@ async function tabForOpening(w, empty) {
   w.reading = async (video, role) => { const g = role === "script" && next?.video === video && next; if (g) { g.video = null; await g.pass(); } };
   // The agent works in script "b", so it is kept aside; "a" is the open one.
   if (!empty) {
-    await t.open(t.handle("b", null));
+    await open(t, "b");
     t.state.asks.push({ id: "q", scope: "selection", action: "shorter", status: "taken", takenAt: new Date(1000).toISOString(), blockId: t.state.doc.blocks[0].id, start: 0, end: 1, quote: "b" });
-    await t.open(t.handle("a", null));
+    await open(t, "a");
     assert.equal(t.box.asides.length, w.files.has("b") ? 1 : 0);
     t.type("# a\n\nTyped here.\n");
   }
@@ -1598,26 +1624,56 @@ for (const [first, one] of Object.entries(WAYS)) {
   });
 }
 
-test("asked for twice, by two ways: a script kept aside for the agent opens once, with its asks", async () => {
+test("asked for twice, by two ways: a script kept aside for the agent opens once, with its asks", { timeout: 5000 }, async () => {
   const again = Object.entries(WAYS).filter(([name]) => /picker|recent|open_script|question/.test(name));
+  assert.equal(again.length, 5);
+  const open = async (t, id) => {
+    assert.equal(await t.box.openHandle(t.handle(id, null)), true);
+    await t.saving.idle();
+  };
   for (const [first, one] of again) for (const [second, two] of again) for (const swap of [false, true]) {
-    const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false), gates = [gate(), gate()], label = `${first}, then ${second}`;
-    await t.open(t.handle("b", null));
+    const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false, open);
+    const label = [first, second, swap ? "second released first" : "first released first"].join(", ");
+    await open(t, "b");
     t.state.asks = [];
     askTaken(t);
-    await t.open(t.handle("a", null));
+    await open(t, "a");
     assert.equal(t.box.asides.length, 1);
-    const kept = t.box.asides[0].handle, read = kept.getFile, waits = [...gates];
-    kept.getFile = async () => { await waits.shift()?.pass(); return read(); };
+    // The usual click helper returns after a delay. Here the Open button's promise
+    // must finish, even if a second click or a newer request overtakes it.
+    t.click = label => t.box.$("#banner").kids.find(b => b.textContent === label).press();
+    const kept = t.box.asides[0].handle, read = kept.getFile;
+    const gates = [gate(), gate()], reads = gates.map(() => Promise.withResolvers());
+    let nextRead = 0;
+    kept.getFile = async () => {
+      const index = nextRead++;
+      reads[index].resolve();
+      await gates[index].pass();
+      return read();
+    };
     const asked = [];
     for (const [i, way] of [one, two].entries()) {
       await way.before?.(t, "b");
-      if (/waiting/.test(t.box.busyChoice()) && !way.before) { asked.push(null); continue; } // the agent is refused meanwhile
+      if (/waiting/.test(t.box.busyChoice()) && !way.before) continue; // the agent is refused meanwhile
       t.on(null);
-      asked.push(way.do(t, "b", gates[i]));
-      await settle();
+      // A slow lookup waits on its request number. Reads wait in arrival order,
+      // so the second request can be the first to read the file.
+      const index = way.claimsLate ? i : nextRead;
+      const reached = way.claimsLate ? gates[i].reached : reads[index].promise;
+      const done = way.do(t, "b", gates[i]);
+      asked.push({ index, done, lookup: way.claimsLate });
+      await Promise.race([reached, done]);
     }
-    for (const g of swap ? [...gates].reverse() : gates) { g.finish(); await settle(); }
+    const firstOut = swap ? 1 : 0, lastOut = 1 - firstOut;
+    gates[firstOut].finish();
+    // A released lookup can still need the read held by the other gate.
+    for (const { index, done, lookup } of asked) {
+      if (index !== firstOut) continue;
+      if (lookup && nextRead === lastOut) await Promise.race([done, reads[lastOut].promise]);
+      else await done;
+    }
+    gates[lastOut].finish();
+    await Promise.all(asked.map(request => request.done));
     assert.equal(t.text(), "# b\n\nSome words here.\n", label);
     assert.deepEqual([t.box.asides.length, t.state.asks.map((a) => a.id).join()], [0, "q"], label);
   }

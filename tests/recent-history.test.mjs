@@ -53,7 +53,7 @@ function fixture(entries = []) {
   };
   // The browser store as app.js makes it (handle-store.js), on the stand-in IndexedDB.
   const { get: idbGet, read: idbRead, put: idbPut, set: idbSet } = createHandleStore({ indexedDB });
-  const context = vm.createContext({ idbGet, idbRead, idbPut, idbSet, asides, isOpening: () => false, dropKept: (h) => dropped.push(h.name), browserScripts: async () => [] });
+  const context = vm.createContext({ idbGet, idbRead, idbPut, idbSet, recentChanged() {}, asides, isOpening: () => false, dropKept: (h) => dropped.push(h.name), browserScripts: async () => [] });
   const recentActions = source.slice(source.indexOf("const remember = (handle"), source.indexOf("\n\n", source.indexOf("const remember = (handle")));
   vm.runInContext(`const RECENT_MAX = 20; let recentQueue = Promise.resolve(), lastHandle = null;\n${functions}\n${recentActions}`, context);
   const run = (code) => vm.runInContext(code, context);
@@ -213,4 +213,40 @@ test("optional history failure never blocks cleanup of the browser copy after Sa
   await f.run("recentQueue");
   await new Promise(setImmediate);
   assert.deepEqual(moved, [["browser.md", "the saved words"]]);
+});
+
+test("only successful history writes notify open menus", async () => {
+  const f = fixture();
+  let changes = 0;
+  f.context.recentChanged = () => { changes++; };
+  f.context.file = handle("draft.md");
+  await f.run("remember(file)");
+  assert.equal(changes, 1);
+  f.fail.write = "abort";
+  await assert.rejects(f.run("forget(file)"), /Recent history could not be kept/);
+  assert.equal(changes, 1);
+  delete f.fail.write;
+  await f.run("forget(file)");
+  assert.equal(changes, 2);
+});
+
+test("a title rename refreshes menus once after history succeeds or fails", async () => {
+  for (const ok of [true, false]) {
+    const f = fixture(), events = [], file = { name: "old.md", move() {} };
+    Object.assign(f.context, {
+      state: { handle: file, name: file.name, inBrowser: true, doc: {} },
+      Doc: { scriptFileName: () => "new.md", titleFileName: () => "new.md" },
+      nameTaken: async () => () => false, LATER_MS: 1,
+      saving: { drafts: { ready: async () => () => {}, move() {} } },
+      moveKeys: async (from, to, move) => move(), holdOpen() {}, renderTop() {},
+      idbSet: async () => { events.push("write"); return ok; },
+      recentChanged: (notice) => events.push({ ...notice }),
+      files: { rename: async () => { events.push("rename"); return true; } },
+    });
+    f.run(functionSource("watchBrowserScripts") + "\n" + functionSource("followTitle"));
+    const change = f.run("const copies = watchBrowserScripts(files); followTitle(state.handle)");
+    if (ok) await change;
+    else await assert.rejects(change, /Recent history could not be kept/);
+    assert.deepEqual(events, ["rename", "write", { type: "renamed", from: "old.md", to: "new.md" }]);
+  }
 });

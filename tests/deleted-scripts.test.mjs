@@ -174,6 +174,51 @@ for (const path of ["unused blank", "export", "later listing"]) {
   });
 }
 
+for (const lock of ["broll", "write"]) {
+  test("automatic cleanup retries an exported copy after a busy " + lock + " lock", async () => {
+    const m = setup(), original = await m.dir.getFileHandle(name);
+    await m.locks.request("script-editor:" + lock + ":" + name, async () => {
+      await m.copies.afterMove(name, "first", original);
+      assert.deepEqual(m.copies.names(), [name]);
+      assert.deepEqual(await m.copies.list(), [], "an unchanged export stays hidden while busy");
+      assert.equal(await m.live.get(name).text(), "first");
+      assert.equal(m.db.get("brollList:" + name), "shots");
+    });
+    assert.deepEqual(await m.copies.list(), []);
+    assert.deepEqual(m.copies.names(), []);
+    assert.equal(m.live.has(name), false);
+    const [item] = await m.deleted.list();
+    const restored = await m.deleted.restore(item.id);
+    assert.equal(await m.live.get(restored).text(), "first");
+    assert.equal(m.db.get("brollList:" + restored), "shots");
+  });
+
+  test("automatic cleanup leaves a blank visible when its " + lock + " lock is busy", async () => {
+    const m = setup();
+    m.live.set(name, file(""));
+    await m.locks.request("script-editor:" + lock + ":" + name, async () => {
+      assert.equal(await m.copies.discard(name, "", await m.dir.getFileHandle(name)), false);
+    });
+    assert.deepEqual(m.copies.names(), [], "the blank has no exported copy");
+    assert.deepEqual((await m.copies.list()).map(r => r.name), [name]);
+    assert.equal(await m.live.get(name).text(), "");
+    assert.equal(m.trash.size, 0);
+  });
+}
+
+test("a deferred export leaves a changed browser script visible", async () => {
+  const m = setup();
+  await m.locks.request("script-editor:broll:" + name, async () => {
+    await m.copies.afterMove(name, "first", await m.dir.getFileHandle(name));
+    assert.deepEqual(m.copies.names(), [name]);
+    m.live.set(name, file("other"));
+  });
+  assert.deepEqual((await m.copies.list()).map(r => r.name), [name]);
+  assert.deepEqual(m.copies.names(), []);
+  assert.equal(await m.live.get(name).text(), "other");
+  assert.equal(m.trash.size, 0);
+});
+
 test("automatic cleanup refuses a different handle with the same name and words", async () => {
   for (const operation of ["discard", "afterMove"]) {
     const m = setup();
@@ -238,11 +283,13 @@ function reload(m) {
     copies, browserSaving: true, idbGet: read, idbRead: read, recovery: async () => m.restart(),
     idbSet: async (key, value) => { m.db.set(key, value); return true; },
     recentQueue: Promise.resolve(), asides: [], lastHandle: null,
+    recentChannel: null, refreshes: [],
+    reloadOpenMenu: () => ctx.refreshes.push(Array.from(m.db.get("recent"), r => r.name)),
     state: {}, store: new Map(), SAMPLE: { name: "demo.md" }, keyed: fn => fn(), idbLinkedNames: async () => [],
     saving: { drafts: { all: () => [] } }, LS: "script-editor:", listKey: n => "brollList:" + n,
     localStorage: { length: 0 },
   });
-  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "updateRecent", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
+  vm.runInContext(["storedRecent", "browserScripts", "recentScripts", "updateRecent", "recentChanged", "nameTaken", "displayName", "scriptList"].map(functionSource).join("\n"), ctx);
   return ctx;
 }
 
@@ -301,6 +348,7 @@ test("an offline restore check still lets other files enter and leave history", 
   assert.deepEqual(Array.from(await page.recentScripts(), r => r.name), [disk.name, m.attempts[0]]);
   await page.updateRecent(rows => rows.filter(r => r.name !== disk.name));
   assert.equal(m.db.get("recent").length, 0);
+  assert.deepEqual(page.refreshes, [[disk.name], []]);
   assert.equal((await reload(m).recentScripts()).length, 0);
 });
 

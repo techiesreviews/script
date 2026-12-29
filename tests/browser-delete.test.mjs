@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { createLeftCopies, tabLocks } from "../public/saving.js";
+import { menu as recentMenu } from "./recent-menu.mjs";
 import { functionSource } from "./helpers.mjs";
 import * as Aside from "../public/aside.js";
 
@@ -40,33 +41,28 @@ async function menu({ arm = true } = {}) {
     return { id: "holding-id", name: choice.name };
   };
   const copies = createLeftCopies({ store: new Map(), dir: async () => dir, locks, hold });
-  const h = (_, className) => ({
-    className, dataset: {}, children: [], isConnected: true,
-    append(item) { this.children.push(item); }, replaceChildren(...nodes) { this.children = nodes; },
-    addEventListener(type, fn) { this[type] = fn; }, setAttribute(key, value) { this[key] = value; }, focus() { ctx.document.activeElement = this; },
-  });
-  const list = h(), asides = [], notice = h(), search = Object.assign(h(), { value: "" });
-  const ctx = vm.createContext({
-    checkDeletedScripts() {}, showDeleted() {}, fine: { matches: true },
+  const ui = recentMenu();
+  const { context: ctx, list, search } = ui;
+  search.value = "";
+  Object.assign(ctx, {
+    fine: { matches: true },
     recoveryRow: (item, action) => {
       assert.equal(item.id, "holding-id");
       return { textContent: action };
     },
-    h, $: (id) => id === "#scriptList" ? list : id === "#scriptNotice" ? notice : search, icon: () => "", rowEnd: h,
-    document: {}, lastHandle: null, state: {}, rowData: new WeakMap(), listToken: 0, listFor: null,
-    copies, recentScripts: copies.list, deleting: [], saving: { idle: async () => {} }, nameShared: async () => false,
-    Aside, asides, keptFor: async () => asides[0], dropKept: () => asides.splice(0),
+    Aside, lastHandle: null, copies: ctx.watchBrowserScripts(copies), recentScripts: copies.list, deleting: [], saving: { idle: async () => {} }, nameShared: async () => false,
+    sameFile: (a, b) => a.isSameEntry(b), keptFor: async () => ctx.asides[0], dropKept: () => ctx.asides.splice(0),
     holdOpen: async () => {}, renderKept() {}, saveKept: () => dropped.push("wrote to another file"),
     forget: async () => dropped.push("history"), dropKeys: () => dropped.push("draft and B-roll"),
   });
-  vm.runInContext(functionSource("displayName") + "\n" + functionSource("deleteBrowserScript") + "\n" + functionSource("renderScriptList"), ctx);
+  vm.runInContext(functionSource("deleteBrowserScript"), ctx);
   await ctx.renderScriptList();
   const button = list.children[0].children[1];
   if (arm) {
     await button.click();
     assert.ok("confirm" in button.dataset);
   }
-  return { ctx, list, button, files, removed, held, dropped, hooks, locks };
+  return { ui, ctx, list, button, files, removed, held, dropped, hooks, locks };
 }
 
 test("an old Delete confirmation cannot remove a replacement during a menu refresh", async () => {
@@ -79,9 +75,75 @@ test("an old Delete confirmation cannot remove a replacement during a menu refre
   await new Promise(setImmediate);
   gate.resolve(await m.ctx.copies.list());
   await Promise.all([refresh, confirm]);
+  assert.deepEqual(m.held, [], "the replacement was moved");
   assert.deepEqual(m.removed, [], "the replacement was removed");
+  assert.ok(!("confirm" in m.list.children[0].children[1].dataset));
   assert.equal(await m.files.get("Beta.md").text(), "other");
   assert.deepEqual(m.dropped, []);
+});
+
+test("a pressed Delete cannot move a same-name replacement while the redraw waits", async () => {
+  const m = await menu();
+  m.button.focus();
+  m.list.pointerdown({ pointerId: 7, isPrimary: true, button: 0 });
+  m.files.set("Beta.md", file("other")); // even the path, size and timestamp match
+  await m.ctx.renderScriptList();
+  assert.equal(m.list.children[0].children[1], m.button);
+  let redraw;
+  m.ctx.setTimeout = (fn) => { redraw = fn; };
+  m.ui.listeners.pointerup({ pointerId: 7 });
+  await m.button.click();
+  assert.equal(m.button.textContent, "List changed");
+  await redraw();
+  const fresh = m.list.children[0].children[1];
+  assert.notEqual(fresh, m.button);
+  assert.ok(!("confirm" in fresh.dataset));
+  assert.equal(await m.files.get("Beta.md").text(), "other");
+  assert.deepEqual([m.removed, m.held, m.dropped], [[], [], []]);
+  await fresh.click();
+  assert.ok("confirm" in fresh.dataset);
+  assert.deepEqual(m.held, []);
+});
+
+test("redrawing a replacement cannot transfer an armed Delete, even with path-based handles", async () => {
+  const m = await menu();
+  m.files.set("Beta.md", file("other"));
+  await m.ctx.renderScriptList();
+  const fresh = m.list.children[0].children[1];
+  assert.ok(!("confirm" in fresh.dataset));
+  await fresh.click();
+  assert.ok("confirm" in fresh.dataset);
+  assert.deepEqual([m.held, m.removed, m.dropped], [[], [], []]);
+  assert.equal(await m.files.get("Beta.md").text(), "other");
+});
+
+test("the unchanged script keeps its confirmation after the menu refreshes", async () => {
+  const m = await menu();
+  m.button.focus();
+  await m.ctx.renderScriptList();
+  const fresh = m.list.children[0].children[1];
+  assert.notEqual(fresh, m.button);
+  assert.equal(m.ctx.document.activeElement, fresh);
+  assert.ok("confirm" in fresh.dataset);
+  await m.button.click();
+  assert.deepEqual(m.held, []);
+  await fresh.click();
+  assert.deepEqual(m.held, ["first"]);
+  assert.equal(m.list.children[0].children[0].textContent, "Undo");
+});
+
+test("leaving the row while the first check runs cancels Delete", async () => {
+  const m = await menu({ arm: false }), gate = Promise.withResolvers();
+  m.hooks.check = gate.promise;
+  m.button.focus();
+  const check = m.button.click();
+  m.button.blur();
+  m.ui.search.focus();
+  gate.resolve();
+  await check;
+  assert.ok(!("confirm" in m.button.dataset));
+  assert.equal(m.ctx.document.activeElement, m.ui.search);
+  assert.deepEqual(m.held, []);
 });
 
 test("Delete checks the selected version again under the lock after pending saves", async () => {
@@ -100,7 +162,7 @@ test("Delete checks the selected version again under the lock after pending save
   await m.button.click();
   assert.equal(checked, true);
   assert.match(m.ctx.$("#scriptNotice").textContent, /Choose the script again/);
-  assert.equal(await m.ctx.rowData.get(m.list.children[0]).file.text(), "other");
+  assert.equal(await m.ui.rowData.get(m.list.children[0]).file.text(), "other");
   assert.deepEqual(m.removed, []);
   assert.equal(await m.files.get("Beta.md").text(), "other");
   assert.deepEqual(m.dropped, []);
@@ -118,14 +180,29 @@ for (const reason of ["renamed", "missing", "different handle", "changed time", 
     if (reason === "changed time") m.files.set("Beta.md", file("first", 2));
     if (reason === "unreadable") m.files.set("Beta.md", { size: 5, lastModified: 1, arrayBuffer: async () => { throw Error("unavailable"); } });
     if (reason === "blocked") m.hooks.blocked = true;
-    const before = [...m.files.keys()];
+    const before = new Map(m.files);
     await m.button.click();
     assert.deepEqual(m.removed, []);
-    assert.deepEqual([...m.files.keys()], before);
+    assert.deepEqual(m.held, []);
+    assert.deepEqual([...m.files.keys()], [...before.keys()]);
+    for (const [name, file] of before) assert.equal(m.files.get(name), file);
     assert.deepEqual(m.dropped, []);
-    assert.match(m.button.textContent, /not deleted|couldn.t|can.t/i);
-    assert.equal(m.button.disabled, false);
-    assert.ok(!("confirm" in m.button.dataset));
+    const row = m.list.children[0], button = row.children[1];
+    if (reason === "different handle" || reason === "changed time") {
+      // The warning belongs to the refreshed list. The old button has left the menu.
+      assert.equal(m.button.isConnected, false);
+      const notice = m.ctx.$("#scriptNotice");
+      assert.equal(notice.hidden, false);
+      assert.match(notice.textContent, /Beta\.md changed.*Choose the script again/);
+      assert.deepEqual(m.ui.names(), ["Beta.md"]);
+      assert.equal(m.ui.rowData.get(row).file, before.get("Beta.md"));
+      assert.equal(button["aria-label"], "Delete Beta.md");
+    } else {
+      assert.match(button.textContent, /not deleted|couldn.t|can.t/i);
+    }
+    assert.equal(button.isConnected, true);
+    assert.equal(button.disabled, false);
+    assert.ok(!("confirm" in button.dataset));
   });
 }
 
@@ -170,7 +247,7 @@ test("a replacement before the first click gets a fresh row and never inherits c
   assert.notEqual(fresh, m.button);
   assert.ok(!("confirm" in fresh.dataset));
   assert.ok(!("confirm" in m.button.dataset));
-  assert.equal(await m.ctx.rowData.get(row).file.text(), "other");
+  assert.equal(await m.ui.rowData.get(row).file.text(), "other");
   await fresh.click();
   assert.ok("confirm" in fresh.dataset, "the new row needs its own confirmation");
   assert.deepEqual(m.removed, []);
