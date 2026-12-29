@@ -15,6 +15,7 @@
   },
   "specs": { "browser": false },
   "unit": {
+    "local": "affected",
     "run": "node --test",
     "files": "tests/*.test.mjs"
   },

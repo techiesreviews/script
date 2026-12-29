@@ -1520,7 +1520,7 @@ function gate() {
 }
 const soon = (p) => Promise.race([p, settle()]); // what was asked for, or as long as a test waits
 // A tab with every way to open a script. A script "# a" is open with words typed in it, unless `empty`.
-async function tabForOpening(w, empty) {
+async function tabForOpening(w, empty, open = (t, id) => t.open(t.handle(id, null))) {
   const t = tabWithAgent(w), { box } = t;
   let next = null, lookup = null; // the gate of what is asked for now, and of the agent's next look at the recent scripts
   t.forgotten = [];
@@ -1538,9 +1538,9 @@ async function tabForOpening(w, empty) {
   w.reading = async (video, role) => { const g = role === "script" && next?.video === video && next; if (g) { g.video = null; await g.pass(); } };
   // The agent works in script "b", so it is kept aside; "a" is the open one.
   if (!empty) {
-    await t.open(t.handle("b", null));
+    await open(t, "b");
     t.state.asks.push({ id: "q", scope: "selection", action: "shorter", status: "taken", takenAt: new Date(1000).toISOString(), blockId: t.state.doc.blocks[0].id, start: 0, end: 1, quote: "b" });
-    await t.open(t.handle("a", null));
+    await open(t, "a");
     assert.equal(t.box.asides.length, w.files.has("b") ? 1 : 0);
     t.type("# a\n\nTyped here.\n");
   }
@@ -1624,26 +1624,56 @@ for (const [first, one] of Object.entries(WAYS)) {
   });
 }
 
-test("asked for twice, by two ways: a script kept aside for the agent opens once, with its asks", async () => {
+test("asked for twice, by two ways: a script kept aside for the agent opens once, with its asks", { timeout: 5000 }, async () => {
   const again = Object.entries(WAYS).filter(([name]) => /picker|recent|open_script|question/.test(name));
+  assert.equal(again.length, 5);
+  const open = async (t, id) => {
+    assert.equal(await t.box.openHandle(t.handle(id, null)), true);
+    await t.saving.idle();
+  };
   for (const [first, one] of again) for (const [second, two] of again) for (const swap of [false, true]) {
-    const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false), gates = [gate(), gate()], label = `${first}, then ${second}`;
-    await t.open(t.handle("b", null));
+    const w = browser({ a: "# a\n", b: "# b\n\nSome words here.\n" }), t = await tabForOpening(w, false, open);
+    const label = [first, second, swap ? "second released first" : "first released first"].join(", ");
+    await open(t, "b");
     t.state.asks = [];
     askTaken(t);
-    await t.open(t.handle("a", null));
+    await open(t, "a");
     assert.equal(t.box.asides.length, 1);
-    const kept = t.box.asides[0].handle, read = kept.getFile, waits = [...gates];
-    kept.getFile = async () => { await waits.shift()?.pass(); return read(); };
+    // The usual click helper returns after a delay. Here the Open button's promise
+    // must finish, even if a second click or a newer request overtakes it.
+    t.click = label => t.box.$("#banner").kids.find(b => b.textContent === label).press();
+    const kept = t.box.asides[0].handle, read = kept.getFile;
+    const gates = [gate(), gate()], reads = gates.map(() => Promise.withResolvers());
+    let nextRead = 0;
+    kept.getFile = async () => {
+      const index = nextRead++;
+      reads[index].resolve();
+      await gates[index].pass();
+      return read();
+    };
     const asked = [];
     for (const [i, way] of [one, two].entries()) {
       await way.before?.(t, "b");
-      if (/waiting/.test(t.box.busyChoice()) && !way.before) { asked.push(null); continue; } // the agent is refused meanwhile
+      if (/waiting/.test(t.box.busyChoice()) && !way.before) continue; // the agent is refused meanwhile
       t.on(null);
-      asked.push(way.do(t, "b", gates[i]));
-      await settle();
+      // A slow lookup waits on its request number. Reads wait in arrival order,
+      // so the second request can be the first to read the file.
+      const index = way.claimsLate ? i : nextRead;
+      const reached = way.claimsLate ? gates[i].reached : reads[index].promise;
+      const done = way.do(t, "b", gates[i]);
+      asked.push({ index, done, lookup: way.claimsLate });
+      await Promise.race([reached, done]);
     }
-    for (const g of swap ? [...gates].reverse() : gates) { g.finish(); await settle(); }
+    const firstOut = swap ? 1 : 0, lastOut = 1 - firstOut;
+    gates[firstOut].finish();
+    // A released lookup can still need the read held by the other gate.
+    for (const { index, done, lookup } of asked) {
+      if (index !== firstOut) continue;
+      if (lookup && nextRead === lastOut) await Promise.race([done, reads[lastOut].promise]);
+      else await done;
+    }
+    gates[lastOut].finish();
+    await Promise.all(asked.map(request => request.done));
     assert.equal(t.text(), "# b\n\nSome words here.\n", label);
     assert.deepEqual([t.box.asides.length, t.state.asks.map((a) => a.id).join()], [0, "q"], label);
   }
