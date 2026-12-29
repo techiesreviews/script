@@ -66,7 +66,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 
 - Saves of the open script run one at a time. A script in the background is written straight to its own file, beside a save of the open one or after it.
 - Saves into a script in the browser run one at a time across tabs, under a lock on its name. Saves into a file on the computer do too, under a lock on the file's plain name, which every tab knows also when a file's id can't be looked up (a Studio file's lock is on its video), taken after the browser's question about permission. Two files of one name wait for each other. Other programs know no such lock: the check for other words before each write guards against them.
-- No lock blocks saving for good: a save that waits 10 seconds for one lock (a script in the browser has two) or a B-roll change that does stops with "Not saved", keeps the words and tries again at the next save. A browser without Web Locks orders its own tab only.
+- No lock blocks saving for good: a save that waits 10 seconds for one lock (a script in the browser has two) or a B-roll change that does stops with "Not saved", keeps the words and tries again at the next save. Files on the computer require an exclusive Web Lock. Studio uses its version check even without Web Locks. Browser storage still orders work within the tab.
 - A file that is gone is never made again by itself.
 - Words typed after a save began are still dirty after it ends.
 - While conflict is true nothing overwrites the file without a choice.
@@ -92,6 +92,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | changed on disk | Save mine | saving | none | `public/saving.js` saveMine |
 | changed on disk | Open that version | saved | own words go to a draft first | `public/app.js` reloadFromDisk |
 | saving | write fails | not saved | none | `public/saving.js` save |
+| saving | the browser can’t lock the file on the computer | not saved | leave the file alone. Keep each tab’s edits in its own draft. | `public/saving.js` withDiskLock, writeLeft and save, `public/app.js` persistDraft |
 | saving | another tab keeps the script's lock for 10 seconds | not saved | none | `public/saving.js` alone; "neither a tab whose write hangs nor one waiting for permission blocks the other for good", "a tab suspended halfway a save or a delete…" |
 | saving | the file is not there | file gone | none | `public/saving.js` failed; "a script whose file is gone keeps its words…" |
 | file gone | Save a copy | saving | a browser script goes into the browser under another name, a file where the person picks | `public/saving.js` saveCopy; "a script whose file is gone keeps its words…" |
@@ -158,8 +159,9 @@ Type: explicit. Risk: high. Tests: `tests/drafts.test.mjs` runs the editor's own
 | words kept | the same, while the script is open again under another handle | words kept, beside the open one's copy | this tab does not hold them already | `public/drafts.js` failed | "a late answer that can't be written keeps the typed words of the same video…", "a late answer kept beside the same video opened again keeps the open asks…" |
 | words kept | another handle of the same script has words to keep | set aside | the words differ | `public/drafts.js` keep | "a background script's answer never replaces what was typed…" |
 | words kept | Restore of another copy | set aside, offered the next time | the words differ | `public/drafts.js` restore | "Restore of another tab's newer words keeps the words this tab left itself…" |
-| on screen only | typed while a new script's file is being made | stays open | the same check, after the file is made; New script's empty file goes, an agent's new script waits in the recent scripts | `public/app.js` replaceScript, openScript | "words typed while the browser makes the file of…" |
+| on screen only | typed while a new script's file is being made | stays open | the same check, after the file is made; New script's empty file moves to Deleted scripts if possible, an agent's new script waits in the recent scripts | `public/app.js` replaceScript, openScript | "words typed while the browser makes the file of…" |
 | offered, but refused by the storage | the same file is read again, and another tab kept newer words | offered, before the newer ones | none | `public/drafts.js` all | "words on offer that the full storage refused stay on offer…" |
+| on screen only | close the tab with an unsaved agent note | asks only or still on screen | retry the draft. The file alone cannot hold the note. Warn if the note is still only in memory. | `public/app.js` saveBeforeHide | "closing still warns for an unsaved note after reopening the script and clears on retry" |
 | on screen only | another script is asked for | stays open | the storage refuses the words, and one more save fails or waits for a choice | `public/app.js` wordsKept | "a script whose words can be neither saved nor kept stays open…", "with the browser's storage full…", "words on offer that the full storage could not take…" |
 | words kept | script read from its file | offered | words differ from the file, not discarded in this tab; newest first | `public/app.js` offerDraft | "a Studio video's unsaved words are offered back…", "a Studio video left with unsaved words…", "words kept by an older version of the editor…" |
 | words kept | Open that version | offered | the words on screen are handed over, also when storage is full | `public/app.js` loadText | "'Open that version' offers your own words of a Studio video" |
@@ -204,7 +206,7 @@ Type: implicit. Risk: medium. Tests: tests/drafts.test.mjs takes every way to op
 - The agent's whole text (set_script) counts as asked for, and so does staying: a click on the open script, on its Studio video, or on New script in a new script still as it came.
 - The agent's open_script gets its number when the agent asks, so its requests keep their order however slow a lookup is. It claims its turn once it is sure that it opens a script, and only when nothing newer has. A wrong name, or one that needs the person's OK, overtakes nothing; Open on that question is asked for at the click. While that question is on screen, a request asked after it showed is refused, and so is an older one found late; one the agent made after it, before it showed, takes its place.
 - What nobody asked for, the Studio's video as the page connects, has number 0: it opens only when nothing was asked for and no script is open.
-- Nobody waits for an overtaken open, and it ends without a word. A new script made from a link or by the agent is kept in the recent scripts; an empty new script takes its file away again.
+- Nobody waits for an overtaken open, and it ends without a word. A new script made from a link or by the agent is kept in the recent scripts; an empty new script moves to Deleted scripts if possible.
 - Reading a script takes at most 10 seconds; then it could not be opened. The editor's own save of a script kept aside is waited for as long as it takes.
 - A script being deleted never opens.
 - New script makes one script at a time: a second click while it is made does nothing.
@@ -258,8 +260,9 @@ Type: implicit. Risk: medium. Tests: tests/aside.test.mjs covers leaving, answer
 | --- | --- | --- | --- | --- |
 | not kept | script left with open asks | working | none | `public/app.js` leaveScript |
 | working | agent answers | done | text still fits and Delete has not started on this browser script | `public/app.js` answerKept |
+| done | hide or close the tab | done | try the draft immediately, even behind a pending save. Ask the browser to warn before closing if the words have no copy or a note could not be kept. Retry on the next hide or close. | `public/app.js` saveBeforeHide, `public/drafts.js` keep. See "closing with full storage" and the note tests in tests/drafts.test.mjs. |
 | working or done | Delete starts | deleting | refuse new replies before changing the words. Wait for accepted replies to reach the file or draft before releasing the name. | `public/app.js` deleteBrowserScript and answerKept |
-| deleting | Delete fails or is refused | working or done | keep the script and its asks. Allow a retry. | `public/app.js` deleteBrowserScript |
+| deleting | Delete fails or is refused | working or done | keep the script and its asks. If a reply could not be saved, explain why Delete stopped. If saving it changed the confirmed file, refresh the row and ask for a new confirmation. | `public/app.js` deleteBrowserScript and renderScriptList. See "a reply saved during Delete" and "Delete says why" in tests/drafts.test.mjs. |
 | deleting | file moved to Deleted scripts | not kept | the backup holds the file and its drafts | `public/app.js` deleteBrowserScript |
 | working or done | opened again, also from the Studio picker | not kept | through openHandle only: its own write ends first, then it opens from memory, or from its file when that holds other words | `public/app.js` openHandle; "a script kept aside still opens when the save made as it was left takes longer…", "a video picked again in the Studio picker opens the one copy…", "a video picked again whose script changed elsewhere…", "a new Studio script left before its first save…" |
 | done | its file is gone when the answer is written | done | one line says so, with "Open it" | `public/app.js` leftGone; "a browser script left while its agent works stays held…" |
@@ -361,7 +364,7 @@ Type: implicit. Risk: medium. Tests: tests/broll-app.test.mjs, broll-move.test.m
 | ready | script renamed | ready | a list write runs wholly before or after it | `public/app.js` moveKeys; "a rename never crosses a write…", "a rename or an unlink that stops at any wait leaves every shot with its script" |
 | ready | a rename, link or unlink waited too long for the lock | ready | nothing changes | `public/app.js` listsHeld; "a rename that can't get the lists' locks in time changes nothing…" |
 | ready | Save as over a file with a list of its own | ready | that list is kept as a script | `public/app.js` moveKeys; "a script saved over a file with a B-roll list of its own keeps that list as a script…" |
-| ready | the script is deleted | none | no new script has the name | `public/app.js` dropKeys; "a deleted script's list goes, but never one of a new script…" |
+| ready | Delete or automatic cleanup | held with the script | the recovery record has the list. Leave the old keys alone if a new script has the name or another script shares it. | `public/deleted-scripts.js` hold, "a replacement and its own metadata survive deletion cleanup and restore" |
 
 ## Scripts saved in the browser
 
@@ -401,7 +404,8 @@ Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks ar
 | --- | --- | --- | --- | --- |
 | free | create | in use | name not taken | `public/saving.js` create |
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
-| closed | unused copy discarded | free | no tab holds it | `public/saving.js` discard |
+| closed or left behind | untouched blank, failed first save or exported copy | held | no tab holds it. Check the original words, then verify the file again under the lock after saving the recovery record. Leave the original in place on failure. | `public/saving.js` discard, afterMove, retry and `public/deleted-scripts.js` hold. See "automatic cleanup" in tests/deleted-scripts.test.mjs. |
+| in use or closed | exported copy busy or unreadable | left behind | reserve the name and remember the fingerprint. The next listing checks again. Changed copies go back on the list. | `public/saving.js` afterMove, listed. See the two-tab tests in tests/saving.test.mjs. |
 | closed | Delete unavailable | closed | the browser cannot lock, move or restore a file safely. Keep the original and explain why. | `public/deleted-scripts.js` hold |
 | closed | confirmed Delete | held | pending saves finish, the recovery record is saved and the row, file, time, size and bytes still match under the lock. Move the file by handle. | `public/saving.js` remove and `public/deleted-scripts.js` hold |
 | held | browser storage unavailable | held | hide both Deleted scripts buttons only when opening the folder and reading local storage both fail. Otherwise allow a retry. | `public/app.js` refreshDeleted |

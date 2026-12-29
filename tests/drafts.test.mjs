@@ -8,7 +8,7 @@ import vm from "node:vm";
 import * as Doc from "../public/doc.js";
 import * as Aside from "../public/aside.js";
 import * as Changes from "../public/changes.js";
-import { createSaving, sameWords, underFreeName } from "../public/saving.js";
+import { createLeftCopies, createSaving, sameWords, underFreeName } from "../public/saving.js";
 import { createStudioHelper, isHelperHandle, sameHelperHandle, helperKeyOf, writtenStore } from "../public/studio-helper.js";
 
 const APP = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -1003,6 +1003,198 @@ async function deletingTab(outcome) {
   };
   return { w, t, kept, hold, remove, reply };
 }
+// Use the menu and the real file checks. Only the final move is a stand-in.
+async function replyMenu() {
+  const tab = await deletingTab("deleted");
+  const { w, t, kept } = tab;
+  const held = [];
+  const handle = name => ({
+    name, kind: "file", isSameEntry: async other => other.name === name,
+    getFile: async () => new File([w.files.get(name)], name, { lastModified: w.now }),
+  });
+  const dir = {
+    async *values() { for (const name of w.files.keys()) yield handle(name); },
+    getFileHandle: async name => handle(name),
+  };
+  const copies = createLeftCopies({
+    store: t.box.store, dir: async () => dir,
+    hold: async (chosen, verify) => {
+      const current = await verify();
+      held.push(await (await current.getFile()).text());
+      w.files.delete(chosen.name);
+      return { id: "held" };
+    },
+  });
+  const h = (_, className) => ({
+    ...element(), className, isConnected: true, setAttribute(k, v) { this[k] = v; },
+    addEventListener(event, fn) { this[event] = fn; }, insertAdjacentHTML() {},
+    focus() { t.box.document.activeElement = this; },
+  });
+  Object.assign(t.box, {
+    h, copies, recentScripts: copies.list, listToken: 0, listFor: null, document: {}, fine: { matches: true },
+    rowData: new WeakMap(), rowEnd: h, icon: () => "", showDeleted() {}, checkDeletedScripts() {}, recoveryRow: h,
+  });
+  const list = t.box.$("#scriptList");
+  list.children = list.kids;
+  t.box.$("#scriptSearch").value = "";
+  vm.runInContext(source("renderScriptList"), t.box);
+  await t.box.holdOpen();
+  await t.box.renderScriptList();
+  const row = () => list.kids.find(li => t.box.rowData.get(li)?.name === kept.name);
+  const button = () => row().kids[1];
+  button().focus();
+  await button().click();
+  assert.ok("confirm" in button().dataset);
+  return { ...tab, held, button, row, notice: t.box.$("#scriptNotice") };
+}
+
+test("a reply saved during Delete refreshes the changed row and requires a fresh confirmation", async () => {
+  const { w, t, kept, reply, held, button, row, notice } = await replyMenu();
+  const earlier = gate(), original = button();
+  kept.writes = earlier.pass();
+  assert.ok(reply().result);
+  const deletion = original.click();
+  await settle();
+  earlier.finish();
+  await deletion;
+  assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+  assert.deepEqual(held, [], "no confirmation for the new words");
+  assert.equal(t.box.asides[0], kept);
+  assert.equal(kept.gone, false);
+  assert.match(notice.textContent, /a\.md changed.*Choose the script again/);
+  assert.notEqual(button(), original);
+  assert.equal(t.box.document.activeElement, button());
+  assert.equal(await t.box.rowData.get(row()).file.text(), w.files.get("a.md"));
+  assert.ok(!("confirm" in button().dataset));
+  await button().click();
+  assert.ok("confirm" in button().dataset);
+  assert.deepEqual(held, []);
+  await button().click();
+  assert.deepEqual(held, ["# A\n\nFew words here.\n"]);
+});
+
+test("Delete says why an unsaved reply stopped it and lets the person retry", async () => {
+  const { w, t, kept, reply, held, button, notice } = await replyMenu();
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  await button().click();
+  assert.deepEqual(held, []);
+  assert.equal(t.box.asides[0], kept);
+  assert.match(notice.textContent, /agent.s reply couldn.t be saved/i);
+  assert.match(button()["aria-label"], /reply couldn.t be saved.*not deleted/i);
+  assert.equal(button().textContent, "Not deleted");
+  w.full = false;
+  await button().click();
+  assert.equal(notice.textContent, "");
+  await button().click();
+  assert.equal(t.saving.drafts.get("a.md").text, "# A\n\nFew words here.\n");
+  assert.deepEqual(held, ["# A\n\nSome words here.\n"]);
+});
+
+// Run the actual close and hide handlers. A prevented close simulates choosing Stay.
+function tabEvents(t) {
+  const events = {};
+  const register = (name, fn) => { events[name] = fn; };
+  Object.assign(t.box, { addEventListener: register, document: { addEventListener: register, visibilityState: "hidden" } });
+  const start = APP.indexOf('addEventListener("beforeunload"');
+  vm.runInContext(APP.slice(start, APP.indexOf("\n// A tab looked at again", start)), t.box);
+  return {
+    ...events,
+    warns() {
+      const event = { preventDefault() { this.prevented = true; } };
+      events.beforeunload(event);
+      return event.prevented === true && event.returnValue === "";
+    },
+  };
+}
+
+test("closing with full storage warns before losing a background reply, then clears after a file save", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  const events = tabEvents(t);
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  await kept.writes;
+  assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
+  assert.deepEqual(w.words(), []);
+  if (!events.warns()) {
+    events.pagehide();
+    t.crash();
+    const next = w.tab();
+    await next.open(next.script("a.md"));
+    assert.equal(next.text(), "# A\n\nFew words here.\n", "closed without warning and lost the reply");
+    return;
+  }
+  assert.equal(t.text(), "# B\n");
+  assert.equal(Doc.serialize(kept.doc), "# A\n\nFew words here.\n");
+  w.off = false;
+  t.box.saveKept(kept);
+  await kept.writes;
+  assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+  assert.equal(events.warns(), false, "the reply reached its file even though local storage is still full");
+});
+
+test("closing while a reply waits for a save warns immediately and retries the draft", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  const events = tabEvents(t), earlier = gate();
+  kept.writes = earlier.pass();
+  w.off = w.full = true;
+  assert.ok(reply().result);
+  const warned = events.warns();
+  earlier.finish();
+  await kept.writes;
+  assert.equal(warned, true);
+  w.full = false;
+  assert.equal(events.warns(), false);
+  t.crash();
+  const next = w.tab();
+  await next.open(next.script("a.md"));
+  await next.click("Restore");
+  assert.equal(next.text(), "# A\n\nFew words here.\n");
+});
+
+for (const event of ["pagehide", "visibilitychange"]) {
+  test(event + " retries an unsaved note in a background script before the tab goes away", async () => {
+    const { w, t, kept, reply } = await deletingTab("busy");
+    const events = tabEvents(t);
+    w.full = true;
+    assert.ok(reply("note").result);
+    await kept.writes;
+    assert.equal(events.warns(), true);
+    w.full = false;
+    events[event]();
+    t.crash();
+    const next = w.tab();
+    await next.open(next.script("a.md"));
+    assert.equal(next.state.asks[0].answer.text, "Few words");
+  });
+}
+
+test("closing with an already saved reply stays quiet when storage fills later", async () => {
+  for (const kind of ["note", "replace"]) {
+    const { w, t, kept, reply } = await deletingTab("busy");
+    w.off = true;
+    assert.ok(reply(kind).result);
+    await kept.writes;
+    w.now++;
+    w.full = true;
+    assert.equal(tabEvents(t).warns(), false, kind);
+  }
+});
+
+test("closing still warns for an unsaved note after reopening the script and clears on retry", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  const events = tabEvents(t);
+  w.full = true;
+  assert.ok(reply("note").result);
+  await kept.writes;
+  await t.open(kept.handle);
+  assert.equal(t.state.name, "a.md");
+  assert.equal(events.warns(), true);
+  w.full = false;
+  assert.equal(events.warns(), false);
+  assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+});
+
 test("Delete refuses to lose a queued note when the draft store is full and the file is unchanged", async () => {
   const { w, kept, t, hold, remove, reply } = await deletingTab("deleted");
   const earlier = gate();
