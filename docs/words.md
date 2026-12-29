@@ -29,6 +29,7 @@ Each line: **the word** — what it means. *Not:* words to avoid for it. `code:`
 - **Deleted scripts** holds browser scripts for at least 30 days while the browser keeps the site's data. **Undo** on the row and **Restore** here both make a copy. **Restored** shows the original name. **Try again** retries a failed restore.
 - **"In use elsewhere"** — what Delete says when another tab has the browser script open: nothing is deleted.
 - **"Choose the script again"** means the editor refreshed the menu because the file changed or could not be checked. **"List changed"** and **"Couldn’t delete file"** mean Delete stopped without removing the script.
+- **"Your agent’s reply couldn’t be saved"** means Delete stopped to keep the reply in this tab. The button says **Not deleted**.
 - **"This browser can’t undo Delete"** means the browser lacks a way to move or restore the script safely. The script stays where it is.
 - **Unsaved changes / Restore** — words that could not be saved come back under this name; Restore puts them back.
 

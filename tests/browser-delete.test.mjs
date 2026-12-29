@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { createLeftCopies, tabLocks } from "../public/saving.js";
 import { menu as recentMenu } from "./recent-menu.mjs";
 import { functionSource } from "./helpers.mjs";
+import * as Aside from "../public/aside.js";
 
 // Exercise the editor's two clicks, the storage lock and removal in a private directory.
 // Like a path-based browser handle, an old handle can still read a new file under its name.
@@ -49,7 +50,7 @@ async function menu({ arm = true } = {}) {
       assert.equal(item.id, "holding-id");
       return { textContent: action };
     },
-    lastHandle: null, copies: ctx.watchBrowserScripts(copies), recentScripts: copies.list, deleting: [], saving: { idle: async () => {} }, nameShared: async () => false,
+    Aside, lastHandle: null, copies: ctx.watchBrowserScripts(copies), recentScripts: copies.list, deleting: [], saving: { idle: async () => {} }, nameShared: async () => false,
     sameFile: (a, b) => a.isSameEntry(b), keptFor: async () => ctx.asides[0], dropKept: () => ctx.asides.splice(0),
     holdOpen: async () => {}, renderKept() {}, saveKept: () => dropped.push("wrote to another file"),
     forget: async () => dropped.push("history"), dropKeys: () => dropped.push("draft and B-roll"),
@@ -156,10 +157,12 @@ test("Delete checks the selected version again under the lock after pending save
     m.files.set("Beta.md", file("other")); // same length, time and path
     return run(lock);
   });
-  const kept = { handle: { name: "Beta.md" }, writes: Promise.resolve() };
+  const kept = { handle: { name: "Beta.md" }, writes: Promise.resolve(), asks: [], unseen: new Set() };
   m.ctx.asides.push(kept);
   await m.button.click();
   assert.equal(checked, true);
+  assert.match(m.ctx.$("#scriptNotice").textContent, /Choose the script again/);
+  assert.equal(await m.ui.rowData.get(m.list.children[0]).file.text(), "other");
   assert.deepEqual(m.removed, []);
   assert.equal(await m.files.get("Beta.md").text(), "other");
   assert.deepEqual(m.dropped, []);

@@ -13,6 +13,7 @@
       "n=0; for f in $(git ls-files --cached --others --exclude-standard '*.js' '*.mjs'); do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; n=$((n+1)); done; echo \"node --check ok: $n files\""
     ]
   },
+  "specs": { "browser": false },
   "unit": {
     "run": "node --test",
     "files": "tests/*.test.mjs"

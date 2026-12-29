@@ -58,13 +58,21 @@ export function tabLocks() {
   };
 }
 
-// Runs fn alone among the tabs, under one lock. Where the lock can't be asked for, fn runs all the same. A lock another
-// tab keeps for longer than `wait` is not waited for any longer: that is an error and fn never runs, so a write that
-// hangs in one tab leaves the others usable ("Not saved", their words kept, and the next save tries again). That error
-// is marked `late`, and the request is taken back, so none piles up behind a tab that hangs.
+// A timeout cancels the request. A late grant must never run the step.
 export const LOCK_WAIT_MS = 10_000;
-// `mode`: "shared" to run beside other holders of a shared lock. The lock is asked for at once, before any wait.
+
+// For work that can run in one tab, keep going if Web Locks are unavailable.
 export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") {
+  return runLocked(locks, name, fn, wait, { mode, optional: true });
+}
+
+// All tabs use the file name, even when one cannot look up the file's id.
+// Keep the lock from the read through the end of the write.
+export function withDiskLock(locks, handle, fn, wait = LOCK_WAIT_MS) {
+  return runLocked(locks, `script-editor:write-file:${handle.name.toLowerCase()}`, fn, wait, { mode: "exclusive" });
+}
+
+function runLocked(locks, name, fn, wait, { mode, optional = false }) {
   return new Promise((resolve, reject) => {
     let step = "waiting";
     const asked = new AbortController();
@@ -73,9 +81,24 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") 
       reject(Object.assign(new Error("Another tab is still saving this. Try again."), { late: true }));
       asked.abort();
     }, wait);
-    const run = async () => { step = "running"; clearTimeout(late); return fn(); };
-    new Promise((done) => done(locks.request(name, { mode, signal: asked.signal }, () => (step === "waiting" ? run() : null))))
-      .then(resolve, (e) => (step === "waiting" ? run().then(resolve, reject) : reject(e)));
+    const run = async (lock) => {
+      if (step !== "waiting") return;
+      step = "running";
+      clearTimeout(late);
+      if (!optional && (lock?.name !== name || lock.mode !== mode)) {
+        throw new Error("The browser couldn’t lock this file. Try saving again.");
+      }
+      return fn();
+    };
+    // A request can throw before returning a promise. Never retry a step that already started.
+    const request = async () => locks.request(name, { mode, signal: asked.signal }, run);
+    request().then(
+      value => !optional && step === "waiting" ? run() : value,
+      error => {
+        if (step === "waiting") return run();
+        throw error;
+      },
+    ).then(resolve, reject);
   });
 }
 
@@ -83,7 +106,7 @@ export function alone(locks, name, fn, wait = LOCK_WAIT_MS, mode = "exclusive") 
 // `locks`: navigator.locks (tabLocks without it). `write(handle, text)`: writes a file, gives its time.
 //
 // A browser copy left behind by a move to a file (another tab has it open, or the browser refused to delete it) is kept
-// off the list by name (in `store`) and deleted on a later listing; until then no script may take its name (app.js
+// off the list by name (in `store`) and moved to Deleted scripts on a later listing; until then no script may take its name (app.js
 // nameTaken). With the name goes the fingerprint of the copy's words as the tab that moved it knew them: only a copy
 // that still holds exactly those words is the script that moved.
 //
@@ -122,7 +145,6 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
       });
     } catch { return true; }
   }
-  const print = async (d, name) => fingerprint(await (await (await d.getFileHandle(name)).getFile()).text());
   const isGone = (e) => e?.name === "NotFoundError";
   // A script's row for the list (null: its file is gone). One whose time can't be read is listed without it.
   const row = async (handle) => {
@@ -172,33 +194,23 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
     await handle.move(name);
     return true;
   });
-  // A script nobody wants (a new script left as it came) is deleted only while no tab has it open or saves into it and
-  // it still holds exactly `words`. True once it is gone.
-  const discard = async (name, words) => !!(await unused(name, async () => {
-    const d = await dir();
-    try {
-      if ((await print(d, name)) !== (await fingerprint(words))) return false;
-      await d.removeEntry(name);
-    } catch (e) { return isGone(e); }
-    return true;
-  }));
-
   // Handles can follow a replacement at the same path. Compare the listed file and its bytes on the
   // first click, then repeat the check under the exclusive lock immediately before removal.
+  const fileChanged = () => Object.assign(new Error("The file changed"), { name: "FileChangedError" });
   async function verifiedHandle({ name, handle, modified, bytes }) {
     const d = await dir();
     const current = await d.getFileHandle(name);
-    if (handle.name !== name || !(await handle.isSameEntry(current))) throw new Error("The file changed");
+    if (handle.name !== name || !(await handle.isSameEntry(current))) throw fileChanged();
     const file = await current.getFile();
-    if (file.lastModified !== modified || file.size !== bytes.length) throw new Error("The file changed");
+    if (file.lastModified !== modified || file.size !== bytes.length) throw fileChanged();
     const now = new Uint8Array(await file.arrayBuffer());
-    if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw new Error("The file changed");
+    if (now.length !== bytes.length || !now.every((value, i) => value === bytes[i])) throw fileChanged();
     return current;
   }
   async function prepareRemoval({ name, handle, file }) {
     if (!file || file.name !== name) throw new Error("Cannot verify this file");
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.length !== file.size) throw new Error("The file changed");
+    if (bytes.length !== file.size) throw fileChanged();
     const chosen = { name, handle, modified: file.lastModified, bytes };
     await verifiedHandle(chosen);
     return chosen;
@@ -207,36 +219,45 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
   const remove = async (chosen) => (await unused(chosen.name, () =>
     hold(chosen, () => verifiedHandle(chosen)))) ?? false;
 
-  // Right after the move. `words`: the copy as the moving tab last wrote or read it; only a copy that still holds
-  // them is the script that moved. It goes at once when no tab uses it. A copy with other words (saved into by another
-  // tab) is not deleted and not hidden: it stays a browser script with those words. A copy in use, one the browser
-  // won't delete or one that can't be read now is kept for later, with the fingerprint of those words.
-  const afterMove = (name, words) => lock(async () => {
-    const d = await dir(), known = await fingerprint(words);
-    const settled = await unused(name, async () => {
-      try {
-        if ((await print(d, name)) !== known) return true;
-        await d.removeEntry(name);
-      } catch (e) { return isGone(e); }
-      return true;
-    });
-    if (settled) { if (names().includes(name)) free([name]); return; }
+  // The caller holds the name alone. Check the original words, then let Delete check the
+  // same snapshot again after it has saved the drafts and B-roll. Never remove by name.
+  async function cleanup(name, known, original) {
+    let handle, file;
+    try {
+      handle = await (await dir()).getFileHandle(name);
+      if (typeof known !== "string" || (original && (original.name !== name || !(await original.isSameEntry(handle))))) return "changed";
+      file = await handle.getFile();
+      if (await fingerprint(await file.text()) !== known) return "changed";
+    } catch (e) { return isGone(e) ? "gone" : "retry"; }
+    try {
+      const chosen = await prepareRemoval({ name, handle, file });
+      return await hold(chosen, () => verifiedHandle(chosen), { automatic: true }) ? "held" : "failed";
+    } catch (e) {
+      // A busy writer can finish later. If recovery is unavailable, leave the script visible.
+      return e.name === "NoModificationAllowedError" ? "retry" : "failed";
+    }
+  }
+  const discard = async (name, words, handle) => {
+    const result = await unused(name, async () => cleanup(name, await fingerprint(words), handle));
+    return result === "held" || result === "gone";
+  };
+
+  // A copy in use or temporarily unreadable waits for the next listing. Keep only a
+  // fingerprint of the words the exporting tab knew. Changed copies stay in the list.
+  const afterMove = (name, words, handle) => lock(async () => {
+    const known = await fingerprint(words);
+    const result = await unused(name, () => cleanup(name, known, handle));
+    if (result && result !== "retry") { if (names().includes(name)) free([name]); return; }
+    // A busy name may already belong to a replacement. Never queue that file for later.
+    if (handle && (handle.name !== name || !(await handle.isSameEntry(await (await dir()).getFileHandle(name))))) return;
     store.set(KEY, [...new Set([...names(), name])]);
     store.set(PRINTS, { ...prints(), [name]: known });
   });
-  // A later listing found the copy: it goes, and its name is free again. The name is read again inside the lock:
-  // another listing (or tab) may have deleted the copy meanwhile, and a new script may hold the name now. A copy in
-  // use, or one that can't be read or deleted now, waits for the next listing. A copy with other words than the moving
-  // tab knew (or kept without a fingerprint) is not deleted: its name is freed, so it shows in the switcher again.
+  // Another listing may already have freed this name for a new script.
   const retry = (name) => lock(async () => {
-    const d = await dir();
     if (!names().includes(name)) return;
     await unused(name, async () => {
-      const known = prints()[name];
-      try {
-        if (typeof known === "string" && (await print(d, name)) === known) await d.removeEntry(name);
-        else await d.getFileHandle(name); // not the script that moved: only its name is freed, if it is still there
-      } catch (e) { if (!isGone(e)) return; }
+      if (await cleanup(name, prints()[name]) === "retry") return;
       free([name]);
     });
   });
@@ -317,7 +338,7 @@ export async function underFreeName(name, free, make) {
  *   heldFile(handle, fn) → fn's result: the same for a file on the computer, under a lock for that file; rejects when another
  *   tab keeps it too long (`alone`; optional) }
  * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified },
- *   discard(name, text) → takes one just made away again (optional) }
+ *   discard(name, text, handle) → takes one just made away again (optional) }
  * - drafts: local storage { get(key), set(key, value), del(key), keys(prefix) }; tab, gone: whose draft is whose
  *   (drafts.js createDrafts)
  * - keys: { of(handle, name) → the key a script's draft goes by (a file's own id, else its name), adopt(handle) → the
@@ -630,7 +651,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
-      if (editor.doc() === doc) try { await on.renamed(from, handle.name, { clear: false, place }); } catch (e) { await browser.discard?.(handle.name, text); throw e; }
+      if (editor.doc() === doc) try { await on.renamed(from, handle.name, { clear: false, place }); } catch (e) { await browser.discard?.(handle.name, text, handle); throw e; }
       on.placed(handle, { browser: true });
     } catch (e) {
       if (editor.doc() === doc) script.saveError = e?.message || "Could not save.";
