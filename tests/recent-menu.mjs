@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import * as Aside from "../public/aside.js";
 import { functionSource } from "./helpers.mjs";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -16,6 +17,13 @@ export function menu() {
     ...attrs,
     className, children: [], dataset: {}, hidden: false, disabled: false, isConnected: true,
     removeAttribute(key) { delete this[key]; },
+    toggleAttribute(key, on) { if (on) this[key] = ""; else this.removeAttribute(key); },
+    replaceWith(child) {
+      const parent = this.parentElement;
+      parent.children[parent.children.indexOf(this)] = child;
+      child.parentElement = parent;
+      this.isConnected = false;
+    },
     append(...items) {
       for (const child of items) child.parentElement = this;
       this.children.push(...items);
@@ -35,7 +43,13 @@ export function menu() {
     },
     addEventListener(type, fn) { this[type] = fn; },
     focus() { document.activeElement = this; }, setAttribute(key, value) { this[key] = value; }, insertAdjacentHTML() {}, hidePopover() {}, matches: () => true,
-    querySelector(selector) { return this.children.find((el) => selector === "." + el.className); },
+    querySelector(selector) {
+      for (const child of this.children) {
+        if (selector === "." + child.className) return child;
+        const match = child.querySelector?.(selector);
+        if (match) return match;
+      }
+    },
   });
   const list = element(), search = element(), popover = element(), notice = element(), opened = [];
   const rows = () => list.children.filter((el) => el.className === "scripts__row");
@@ -57,12 +71,13 @@ export function menu() {
       elsewhere: async () => false,
     },
     document, BroadcastChannel, setTimeout, addEventListener(type, fn) { listeners[type] = fn; },
-    $, $$: rows, h: element, rowEnd: element, state: {}, fine: {}, icon: () => "", menuSlash: null,
+    $, $$: rows, h: element, Aside, clock: String, state: {}, fine: {}, icon: () => "", menuSlash: null,
     recentScripts: async () => { reads++; return ["Alpha", "Beta"].map((name) => ({ name, handle: { name } })); },
     sameFile: async (a, b) => a?.name === b?.name, keptFor: async () => null, openRecent: async (handle) => opened.push(handle.name),
   });
   vm.runInContext(source.slice(source.indexOf("let askedSeq ="), source.indexOf("let making =")), context);
   vm.runInContext(functionSource("displayName"), context);
+  vm.runInContext(functionSource("rowEnd"), context);
   vm.runInContext(menuCode, context);
   return {
     context, rowData: vm.runInContext("rowData", context), names, opened, list, search, document, listeners, broadcast,

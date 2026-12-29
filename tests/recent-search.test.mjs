@@ -76,6 +76,40 @@ test("typing during a slow listing uses the latest query without starting more r
   assert.equal(m.reads(), 1);
 });
 
+test("a filtered browser row shows work that started and finished while out of sight", async () => {
+  const m = menu(), load = m.context.recentScripts;
+  m.context.recentScripts = async () => (await load()).map(row => ({ ...row, browser: true }));
+  m.open();
+  m.type("alpha");
+  await settle();
+  assert.deepEqual(m.names(), ["Alpha"]);
+  const beta = () => m.list.children.find(row => m.rowData.get(row)?.name === "Beta");
+  assert.equal(beta(), undefined, "Beta has not been drawn yet");
+
+  const ask = { id: "ask", scope: "selection", status: "taken" };
+  const kept = { asks: [ask], unseen: new Set() };
+  m.context.asides.push(kept);
+  m.context.keptFor = async handle => handle.name === "Beta" ? kept : null;
+  await m.context.refreshRows();
+  m.type("");
+  const row = beta();
+  const status = () => row.querySelector(".scripts__end").querySelector(".scripts__ai").textContent;
+  assert.equal(status(), "AI working");
+  assert.ok(!("data-unseen" in row));
+
+  m.type("alpha");
+  assert.equal(row.hidden, true);
+  ask.status = "answered";
+  kept.unseen.add(ask.id);
+  await m.context.refreshRows();
+  m.type("");
+  assert.equal(beta(), row);
+  assert.equal(row.hidden, false);
+  assert.equal(status(), "AI done");
+  assert.ok("data-unseen" in row);
+  assert.equal(m.reads(), 1);
+});
+
 test("the current script can change names without changing handles", async () => {
   const m = menu();
   Object.assign(m.context.state, { doc: {}, handle: null, name: "Demo" });

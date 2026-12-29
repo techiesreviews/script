@@ -112,3 +112,36 @@ test("after a refusal the picker keeps its arrow keys and Escape returns focus t
   assert.equal(p.notice.textContent, "");
   assert.equal(p.root.activeElement, p.trigger);
 });
+
+for (const seq of [2, 0]) {
+  test("an older helper restarting at " + seq + " refreshes once and reports one active video", async t => {
+    const menu = new TechiesSuiteElement();
+    menu.getAttribute = () => null;
+    menu._helperActiveId = "a";
+    const ready = [], events = [], polls = [], reads = [];
+    menu.dispatchEvent = ({ type, detail }) => {
+      if (type === "techies:helperready") ready.push(detail);
+      if (type === "techies:helperevent") events.push(detail);
+    };
+    const change = { type: "active-changed", videoId: "b" };
+    const replay = { ...change, seq };
+    const videos = [{ id: "a" }, { id: "b" }];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/events/poll") {
+        polls.push(JSON.parse(options.body).since);
+        if (polls.length === 1) return Response.json({ seq, events: [] });
+        if (seq && polls.length === 2) return Response.json({ seq, events: [replay] });
+        return new Response(null, { status: 503 });
+      }
+      reads.push(path);
+      return Response.json(path === "/api/videos" ? { videos } : { id: "b" });
+    });
+
+    await menu._pollHelper(8, new AbortController().signal);
+    assert.deepEqual(polls, seq ? [8, 0, seq] : [8, 0]);
+    assert.deepEqual(reads.sort(), ["/api/active", "/api/videos"]);
+    assert.deepEqual(ready, [{ videos, activeId: "b", reconnected: true }]);
+    assert.deepEqual(events, [seq ? replay : change]);
+  });
+}
