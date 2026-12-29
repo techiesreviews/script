@@ -458,6 +458,8 @@ export class TechiesSuiteElement extends BaseElement {
     this._helperConnected = false;
     this._helperAbort = null;
     this._helperActiveId = ''; // the active video as the helper last told it, not a pick made here
+    this._pickNumber = 0;
+    this._savedPick = 0;
     this._mounted = false;
     this._onDocPointerDown = (e) => {
       if (!this._open) return;
@@ -691,6 +693,12 @@ export class TechiesSuiteElement extends BaseElement {
         const data = await this._fetchEvents(since, 25000, signal);
         if (!data) break;
         answered = true;
+        if (!data.reset && data.seq < since) {
+          // A helper without reset support may have filtered out its first changes.
+          since = 0;
+          if (!await this._refreshHelperLibrary({ signal, reconnected: data.seq === 0 })) break;
+          continue;
+        }
         if (typeof data.seq === 'number') since = data.seq;
         const events = Array.isArray(data.events) ? data.events : [];
         if (events.some((ev) => ev.type === 'active-changed' || ev.type === 'file-changed')) {
@@ -758,19 +766,44 @@ export class TechiesSuiteElement extends BaseElement {
     this._pop.addEventListener('keydown', (e) => this._handleNavKey(e));
 
     this._videoSelect.addEventListener('change', async () => {
+      const pick = ++this._pickNumber;
       const id = this._videoSelect.value;
       const video = this._videos.find((v) => v.id === id) || null;
       this._activeId = id;
       this._renderApps();
       if (this._helperConnected && this.hasAttribute('enable-helper') && id) {
+        const signal = this._helperAbort?.signal;
         try {
-          await fetch(`${this._helperBaseUrl()}/api/active`, {
+          const response = await fetch(`${this._helperBaseUrl()}/api/active`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id }),
+            signal,
           });
+          if (signal?.aborted) return;
+          if (response.ok && pick > this._savedPick) {
+            this._savedPick = pick;
+            this._helperActiveId = id;
+          }
+          if (pick !== this._pickNumber) return;
+          if (!response.ok) {
+            // The refreshed list includes the active id from the same scan.
+            this.setActiveVideo(this._helperActiveId);
+            try {
+              const list = await fetch(`${this._helperBaseUrl()}/api/videos`, { signal });
+              if (!list.ok) return;
+              const { videos, activeId } = await list.json();
+              if (pick !== this._pickNumber || signal?.aborted) return;
+              this._helperActiveId = activeId || '';
+              this.setVideos(videos, this._helperActiveId);
+            } catch {
+              // Keep the last confirmed choice if the helper went away.
+            }
+            return;
+          }
         } catch {
-          // Helper offline fallback.
+          if (pick !== this._pickNumber || signal?.aborted) return;
+          // Keep the local choice while offline.
         }
       }
       this.dispatchEvent(new CustomEvent('techies:videoselect', {

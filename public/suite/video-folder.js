@@ -445,6 +445,16 @@ export function createHelperClient({
               body: JSON.stringify({ since: cursor, timeoutMs }),
               signal: activeAbort?.signal,
             });
+            if (!data?.reset && data?.seq < cursor) {
+              // Older helpers restart at zero and filter out the first changes.
+              if (data.seq === 0) {
+                const active = await reqJson('/api/active', { signal: activeAbort?.signal });
+                if (!stopped) onEvent?.({ type: 'active-changed', videoId: active.id, seq: 0 });
+              }
+              // Last, so a failed look at the active video is tried again.
+              cursor = 0;
+              continue;
+            }
             if (typeof data?.seq === 'number') cursor = data.seq;
             const events = Array.isArray(data?.events) ? data.events : [];
             for (const ev of events) {
