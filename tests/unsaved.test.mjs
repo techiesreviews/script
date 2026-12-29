@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
+import { functionSource } from "./helpers.mjs";
+import { openReader } from "./unsaved-controls.mjs";
 import { createDrafts } from "../public/drafts.js";
 import { readUnsaved } from "../public/unsaved.js";
 
@@ -336,4 +339,68 @@ test("a draft with an unsupported link, cut-off history or repeated copy decisio
   assert.equal(result.invalid, 3);
   assert.deepEqual(result.items, []);
   assert.equal(f.rows.size, 3);
+});
+
+test("opening the editor list leaves both pending copies intact for a fresh reader", async () => {
+  const s = family();
+  const a = row("main", "a2", "a", draft.text), b = row("other", "b2", "b", "Second\r\n");
+  b.data.asks = [];
+  b.data.flags = { B2: true };
+  b.data.link = { name: "Other shots", list: ["B2"] };
+  s.rows.push(b, a);
+  s.count = s.rows.length;
+  const stored = fixture([[key, s]]);
+  const before = structuredClone(stored.rows);
+
+  // Ask the editor for its regular list without opening the recovery page.
+  // Whatever the menu shows, both copies must remain available.
+  const read = async k => structuredClone(stored.rows.get(k));
+  const write = async (k, value) => { stored.rows.set(k, structuredClone(value)); };
+  const editor = vm.createContext({
+    idbRead: read, idbGet: read, idbPut: write, idbSet: write, browserScripts: async () => [],
+  });
+  const list = ["storedRecent", "recentScripts"].map(functionSource).join("\n");
+  await vm.runInContext(list + "\nrecentScripts()", editor);
+  assert.deepEqual(stored.rows, before);
+
+  for (const [index, expected] of [a.data, b.data].entries()) {
+    const fresh = fixture([...stored.rows]);
+    const page = await openReader(fresh.scan);
+    assert.equal(page.buttons().length, 2);
+    assert.ok(page.preview.hidden);
+    await page.buttons()[index].click();
+    assert.equal(page.words.textContent, expected.text);
+    await page.markdown.click();
+    await page.details.click();
+    assert.deepEqual(page.downloads.map(d => d.filename), ["md", "json"].map(ext => "script-copy-" + (index + 1) + "." + ext));
+    const [words, details] = page.downloads;
+    assert.ok(Buffer.from(await words.blob.arrayBuffer()).equals(Buffer.from(expected.text)));
+    assert.ok(Buffer.from(await details.blob.arrayBuffer()).equals(Buffer.from(JSON.stringify(expected))));
+    assert.deepEqual(fresh.rows, before);
+    assert.equal(fresh.calls.writes, 0);
+    assert.equal(fresh.calls.opens, fresh.calls.closed);
+  }
+});
+
+test("editing only the other copy blocks the old download until a fresh choice", async () => {
+  for (const format of ["markdown", "details"]) {
+    const f = fixture([[key, family()]]);
+    const page = await openReader(f.scan);
+    await page.buttons()[0].click();
+    const s = f.rows.get(key);
+    s.rows.push(row("other", "b2", "b", "Other tab edited"));
+    s.count++;
+    const before = structuredClone(f.rows);
+    await page[format].click();
+    assert.equal(page.downloads.length, 0);
+    assert.ok(page.preview.hidden);
+    await page.refresh.click();
+    assert.equal(page.buttons().length, 2);
+    assert.equal(page.downloads.length, 0);
+    await page.buttons()[1].click();
+    await page.markdown.click();
+    assert.equal(await page.downloads[0].blob.text(), "Other tab edited");
+    assert.deepEqual(f.rows, before);
+    assert.equal(f.calls.writes, 0);
+  }
 });

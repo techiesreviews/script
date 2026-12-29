@@ -1,39 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mountUnsaved } from "../public/unsaved-page.js";
+import { previewHeaders, previewPage } from "../scripts/preview.mjs";
+import { checkReaderAssets, checkReaderLinks } from "./unsaved-assets.mjs";
+import { openReader } from "./unsaved-controls.mjs";
 
 const page = file => readFileSync(new URL("../public/" + file, import.meta.url), "utf8");
 
 test("the opening screen and script menu reach the same isolated reader without taking over the editor", () => {
-  const html = page("index.html");
-  for (const id of ["emptyUnsaved", "menuUnsaved"]) {
-    const link = html.match(new RegExp('<a [^>]*id="' + id + '"[^>]*>'))?.[0];
-    assert.match(link, /href="unsaved.html"/);
-    assert.match(link, /target="_blank" rel="noopener noreferrer"/);
-  }
+  checkReaderLinks(page("index.html"));
   const scripts = [...page("unsaved.html").matchAll(/<script[^>]+src="([^"]+)"/g)];
   assert.deepEqual(scripts.map(m => m[1]), ["unsaved-page.js"]);
   assert.doesNotMatch(page("unsaved-page.js"), /innerHTML|location\.|fetch\(|\.setItem\(|\.removeItem\(/);
 });
 
-function control() {
-  return {
-    children: [], hidden: false, textContent: "", focus() { this.focused = true; },
-    append(...values) { this.children.push(...values); },
-    replaceChildren(...values) { this.children = values; },
-    click() { return this.onclick(); },
-  };
-}
-
 async function setup(items, extra = {}) {
-  const controls = Object.fromEntries([...page("unsaved.html").matchAll(/ id="([^"]+)"/g)].map(m => [m[1], control()]));
-  const doc = { getElementById: id => controls[id], createElement: control };
-  const downloads = [];
   const result = { items, ...extra };
-  await mountUnsaved(doc, async () => result, (blob, filename) => downloads.push({ blob, filename }));
-  const buttons = () => controls.copies.children.map(li => li.children[0]);
-  return { ...controls, buttons, result, downloads };
+  return { ...await openReader(async () => result), result };
 }
 
 const words = "# <img onerror=alert()>\r\n\r\n" + "e\u0301 🐝 ".repeat(6000) + "\n";
@@ -114,4 +97,12 @@ test("incomplete, active and unreadable copies are not reported as an empty list
     assert.ok(p.status.textContent);
     assert.doesNotMatch(p.status.textContent, /No unsaved/i);
   }
+});
+
+test("the preview keeps both recovery links and every reader dependency", () => {
+  const files = {
+    "index.html": previewPage(page("index.html"), "a".repeat(40)),
+    "_headers": previewHeaders(page("_headers")),
+  };
+  checkReaderAssets(file => files[file] ?? page(file));
 });
