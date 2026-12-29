@@ -2667,7 +2667,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   state.doc = kept ? kept.doc : Doc.parse(text);
   saving.open({ handle, name, browser, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
   const freed = holdOpen();
-  if (unused) freed.then(() => copies.discard(unused.name, unused.words, unused.handle)).catch(() => {});
+  if (unused) freed.then(() => copies.discard(unused.name, unused.words, unused.handle)).catch(() => {}); // The blank stays in the browser or in Deleted scripts.
   state.undo = kept ? kept.undo : [];
   state.redo = kept ? kept.redo : [];
   state.lastStep = null;
@@ -3228,7 +3228,7 @@ const saving = createSaving({
       remember(handle, browser).catch(() => {});
       // A script that moved to a file lets go of its browser copy's name first, so the cleanup can take it.
       const freed = holdOpen();
-      if (was) freed.then(() => copies.afterMove(was.name, words, was)).catch(() => {});
+      if (was) freed.then(() => copies.afterMove(was.name, words, was)).catch(() => {}); // The file is already saved. Cleanup only moves the browser copy to Deleted scripts.
     },
   },
 });
