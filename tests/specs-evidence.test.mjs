@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,4 +50,30 @@ test("kit specs: --affected (what kit pr runs) takes an optional --base REF and 
       assert.match(r.stdout, /RESULT: fail specs usage/);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("kit specs: automatic selection refuses links, including a linked tests folder, before running any test", t => {
+  const root = mkdtempSync(join(tmpdir(), "specs-selection-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const run = (...args) => spawnSync(process.execPath, [specs, ...args], { env: { ...env, KIT_ROOT: root }, encoding: "utf8" });
+  const dir = join(root, "tests");
+  const other = join(root, "other");
+  mkdirSync(other);
+  writeFileSync(join(other, "probe.test.mjs"), 'console.log("ran probe");');
+  mkdirSync(dir);
+  symlinkSync(join(other, "probe.test.mjs"), join(dir, "linked.test.mjs"));
+  function refused(args, path) {
+    const r = run(...args);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stdout, /RESULT: fail specs/);
+    assert.ok(r.stdout.includes(path));
+    assert.doesNotMatch(r.stdout, /ran probe/);
+  }
+  refused(["--affected", "--base", "origin/dev"], "linked.test.mjs");
+  refused([], "linked.test.mjs");
+  assert.match(run("other/probe.test.mjs").stdout, /ran probe/, "manual files still run");
+  rmSync(dir, { recursive: true });
+  symlinkSync(other, dir, "dir");
+  refused(["--affected"], "tests");
 });
