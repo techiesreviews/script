@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkReaderAssets } from "./unsaved-assets.mjs";
 import { label, previewHeaders, previewPage, verify } from "../scripts/preview.mjs";
 
 // TOOLS-601: https://preview-script.techies.tools shows the newest tested commit of dev, with its own data.
@@ -78,6 +79,7 @@ test("preview build: the committed files only, at that commit, with the preview'
   writeFileSync(join(dir, "public/left-behind.txt"), "not committed");
   const built = build(commit);
   assert.equal(built.status, 0, built.stderr);
+  checkReaderAssets(name => readFileSync(out(name), "utf8"));
   assert.ok(readFileSync(out("index.html"), "utf8").includes(label(commit)));
   assert.ok(!existsSync(out("left-behind.txt")), "a file outside the commit is not published");
   assert.equal(readFileSync(out("app.js"), "utf8"), read("public/app.js"));
