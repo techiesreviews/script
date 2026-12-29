@@ -77,6 +77,11 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
     if (copy.id !== mine(key) && own?.text != null && own.text !== copy.draft.text) setAside(key);
     take(copy);
   }
+  // A file can hold the script text but cannot hold an agent’s note.
+  function needsCopy(draft, requireDetails = false) {
+    return !!draft && (requireDetails || draft.text != null ||
+      !!draft.asks?.some(a => a.status === "answered" && a.answer?.kind === "note"));
+  }
   // This tab's copy of a script as it is now (null: nothing to keep); false when the storage refused its words. What it
   // took over then goes; a copy whose tab is still open is tried again the next time. `by`: the handle the script is
   // open under. Words another handle of the same script left here are not this one's to replace.
@@ -87,11 +92,10 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
       setAside(key);
     }
     if (!draft) del(key);
-    // An agent's note can live only in the asks, even when the file is up to date.
     else if (set(key, draft) === false) {
       // A refused timestamp update does not put an already stored reply at risk.
       if (own && JSON.stringify(own) === JSON.stringify({ ...draft, at: own.at })) return true;
-      return !requireDetails && draft.text == null && !draft.asks?.some(a => a.status === "answered" && a.answer?.kind === "note");
+      return !needsCopy(draft, requireDetails);
     }
     writers.set(key, by);
     settled.set(key, step());
@@ -184,5 +188,5 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
   }
   // Whether a copy on offer is in storage; one a full storage refused is tried again.
   const stored = (copy) => (copy.stored ||= store.set(copy.id, copy.draft) !== false);
-  return { get, set, del, step, discarded, all, offer, saved, stored, take, restore, keep, discard, wrote, failed, drop, move, ready, movable };
+  return { get, set, del, step, discarded, all, offer, saved, stored, take, restore, needsCopy, keep, discard, wrote, failed, drop, move, ready, movable };
 }

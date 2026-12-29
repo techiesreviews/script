@@ -1111,14 +1111,7 @@ test("closing with full storage warns before losing a background reply, then cle
   await kept.writes;
   assert.equal(w.files.get("a.md"), "# A\n\nSome words here.\n");
   assert.deepEqual(w.words(), []);
-  if (!events.warns()) {
-    events.pagehide();
-    t.crash();
-    const next = w.tab();
-    await next.open(next.script("a.md"));
-    assert.equal(next.text(), "# A\n\nFew words here.\n", "closed without warning and lost the reply");
-    return;
-  }
+  assert.equal(events.warns(), true, "the only copy is still in this tab");
   assert.equal(t.text(), "# B\n");
   assert.equal(Doc.serialize(kept.doc), "# A\n\nFew words here.\n");
   w.off = false;
@@ -1127,6 +1120,44 @@ test("closing with full storage warns before losing a background reply, then cle
   assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
   assert.equal(events.warns(), false, "the reply reached its file even though local storage is still full");
 });
+
+test("switching with full storage names the unsaved note and keeps the script open", async () => {
+  const { w, t, kept, reply } = await deletingTab("busy");
+  w.full = true;
+  assert.ok(reply("note").result);
+  await kept.writes;
+  await t.open(kept.handle);
+  assert.equal(t.box.isDirty(), false);
+  assert.equal(await t.box.wordsKept("other.md"), false);
+  assert.equal(t.banner(), "Couldn't open other.md: this browser can't keep your agent’s note here");
+  assert.equal(t.state.name, "a.md");
+  assert.equal(t.state.asks[0].answer.text, "Few words");
+  w.full = false;
+  assert.equal(await t.box.wordsKept("other.md"), true);
+  assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+});
+
+for (const kind of ["note", "replace"]) {
+  test("a shared draft key warns only while the background reply still needs a copy: " + kind, async () => {
+    const { w, t, kept, reply } = await deletingTab("busy");
+    const events = tabEvents(t);
+    // Without file ids the open file and the file kept aside can have the same key.
+    t.box.scriptKeys.keyOf = () => "same.md";
+    w.off = true;
+    assert.ok(reply(kind).result);
+    await kept.writes;
+    assert.equal(events.warns(), true);
+    assert.equal(t.saving.drafts.get("same.md"), null, "the reply cannot use the open script’s key");
+    w.off = false;
+    t.box.saveKept(kept);
+    await kept.writes;
+    if (kind === "replace") assert.equal(w.files.get("a.md"), "# A\n\nFew words here.\n");
+    assert.equal(events.warns(), kind === "note", "a file can keep the words but cannot hold a note");
+    t.box.scriptKeys.keyOf = (_, name) => name;
+    assert.equal(events.warns(), false);
+    if (kind === "note") assert.equal(t.saving.drafts.get("a.md").asks[0].answer.text, "Few words");
+  });
+}
 
 test("closing while a reply waits for a save warns immediately and retries the draft", async () => {
   const { w, t, kept, reply } = await deletingTab("busy");

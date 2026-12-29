@@ -89,7 +89,7 @@ async function contents(handle) {
 export function createDeletedScripts({ dir, holding, local, idb, locks, taken, now = Date.now, clock, precision = 0 }) {
   // Lock failure is a refusal. Running unlocked would let another tab take the same name.
   const exclusive = (key, fn) => locks.request("script-editor:" + key, { ifAvailable: true }, lock => {
-    if (!lock) throw new Error("In use elsewhere");
+    if (!lock) throw Object.assign(new Error("In use elsewhere"), { name: "LockBusyError" });
     return fn();
   });
   const forItem = (id, fn) => {

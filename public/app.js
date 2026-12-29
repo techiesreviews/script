@@ -2625,7 +2625,10 @@ async function wordsKept(next) {
   await saving.idle();
   if (persistDraft()) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
-  else {
+  else if (!isDirty()) {
+    const text = `Couldn't open ${next}: this browser can't keep your agent’s note here`;
+    addToQuestion(text) || showBanner(text, [["Stay here", hideBanner]]);
+  } else {
     const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;
     addToQuestion(text) || quietLine(text, ["Save as a file", () => saving.saveAs()]);
   }
@@ -2894,9 +2897,11 @@ function saveKept(s) {
 // that key, the copy there is the open script's.
 function persistKept(s, requireDetails = s.browser) {
   if (s.gone) return;
-  const key = keyFor(s.handle, s.name);
-  if (state.doc && key === scriptKey()) return;
-  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails });
+  const key = keyFor(s.handle, s.name), draft = keptDraft(s);
+  // Two files with the same name can share a key when the browser cannot store file ids.
+  // Never replace the open file's draft. Warn if the reply still needs a copy.
+  if (state.doc && key === scriptKey()) return !saving.drafts.needsCopy(draft, requireDetails);
+  return saving.drafts.keep(key, draft, s.handle, { requireDetails });
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
