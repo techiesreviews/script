@@ -157,7 +157,7 @@ for (const [what, scriptKey, shown] of keptUnder) {
     assert.deepEqual(items.map(i => i.name), [shown, shown]);
     assert.deepEqual(await items[0].read(), draft);
     assert.deepEqual(await items[1].read(), { ...draft, text: "Older" });
-    assert.deepEqual(counts, { active: 0, invalid: 0, unsupported: 0, unknown: [] });
+    assert.deepEqual(counts, { active: 0, invalid: 0, unsupported: 0 });
     assert.equal(f.calls.writes, 0);
   });
 }
@@ -201,7 +201,6 @@ test("a record whose key is not text is counted and hides nothing", async () => 
   const result = await f.scan();
   assert.equal(result.items?.length, 1);
   assert.equal(result.unsupported, 2);
-  assert.deepEqual(result.unknown, ["other"]);
 });
 
 test("copies of open tabs are counted, never offered", async () => {
@@ -279,27 +278,20 @@ test("the page knows every kind of thing the editor's own code stores", async ()
   for (const [place, [slot, row, holds]] of Object.entries(STORED)) {
     const value = row?.startsWith("deletedScript:") ? { name, local: [["draft:", JSON.stringify(draft)]] } : slot && !holds ? [] : draft;
     const result = await fixture(row ? [[row, value]] : [], slot ? [[slot, value]] : []).scan();
-    assert.deepEqual(result.unknown, [], place);
+    assert.equal(result.unsupported, 0, place);
     assert.equal(result.items.length, holds ? 1 : 0, place);
     if (holds) assert.deepEqual(await result.items[0].read(), draft, place);
   }
 });
 
-test("a kind of record this version does not know is counted and named, so the page is never called empty", async () => {
-  const f = fixture([["cloudDraft:9", draft], ["pendingScript:v3:x", { version: 3 }]], [["roomDraft:abc:my.md", draft]]);
+test("a kind of record this version does not know is counted, so the page is never called empty", async () => {
+  const f = fixture([["cloudDraft:9", draft], ["pendingScript:v3:x", { version: 3 }], ["my.md", draft]], [["roomDraft:abc:my.md", draft]]);
   const result = await f.scan();
   assert.deepEqual(result.items, []);
-  assert.equal(result.unsupported, 3);
-  assert.deepEqual(result.unknown, ["cloudDraft", "pendingScript", "roomDraft"]);
-  const page = await openReader(f.scan);
-  assert.equal(page.status.textContent, "Unsupported format (3): cloudDraft, pendingScript, roomDraft");
-});
-
-test("an unknown kind is named by its first word only, never by a whole key", async () => {
-  const f = fixture([["cloudDraft:my private title.md", draft], ["my private title.md", draft]], [["Client name", draft], ["x".repeat(40) + ":1", draft]]);
-  const result = await f.scan();
   assert.equal(result.unsupported, 4);
-  assert.deepEqual(result.unknown, ["cloudDraft", "other"]);
+  assert.equal("unknown" in result, false);
+  const page = await openReader(f.scan);
+  assert.equal(page.status.textContent, "Unsupported format (4)");
 });
 
 test("one damaged record leaves every healthy copy readable", async () => {

@@ -83,10 +83,8 @@ function nameOf(key, files, titles) {
 
 async function scan(env, timeout) {
   const { local, db, busy, others } = await readSlots(env, timeout);
-  // A kind is a plain word before the first ":". Anything else could be a title, so it is not shown.
-  const kindOf = k => /^[a-z]{1,24}(?=:)/i.exec(k)?.[0] ?? "other";
-  const items = [], unknown = new Set(others.map(kindOf));
-  let invalid = 0, unsupported = others.length, active = 0, group = 0;
+  const items = [];
+  let invalid = 0, unsupported = others, active = 0, group = 0;
   const json = raw => { try { return JSON.parse(raw); } catch { return undefined; } };
 
   // Names that more than one script had. A copy kept under one can belong to either script, so it says so.
@@ -123,7 +121,6 @@ async function scan(env, timeout) {
     if (key.startsWith("pendingScript:") ? !/^pendingScript:v[12]:/.test(key) || (v?.version !== undefined && ![1, 2].includes(v.version)) :
       v?.version !== undefined) {
       unsupported++;
-      unknown.add(kindOf(slot));
       return;
     }
     try {
@@ -164,7 +161,7 @@ async function scan(env, timeout) {
   const older = items.filter(item => item.older);
   const witness = JSON.stringify([invalid, unsupported, active, older]);
   for (const item of older) item.witness = witness;
-  return { items, active, invalid, unsupported, unknown: [...unknown].sort() };
+  return { items, active, invalid, unsupported };
 }
 
 // Choices live only on this page. Recheck the whole source before preview

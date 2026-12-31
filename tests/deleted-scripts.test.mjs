@@ -771,7 +771,7 @@ test("the Unsaved changes page reads the drafts a real Delete puts away and a re
   m.raw.set("tabDraft:a123456789:" + name, JSON.stringify(kept("Newer")));
   const words = async () => {
     const { items, ...counts } = await fixture([...m.db], [...m.raw].map(([k, v]) => [k, JSON.parse(v)])).scan();
-    assert.deepEqual(counts, { active: 0, invalid: 0, unsupported: 0, unknown: [] });
+    assert.deepEqual(counts, { active: 0, invalid: 0, unsupported: 0 });
     const read = [];
     for (const i of items) read.push([i.name, i.kind, (await i.read()).text]);
     return read;

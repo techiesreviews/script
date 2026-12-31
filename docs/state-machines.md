@@ -183,7 +183,7 @@ The separate Unsaved changes page uses `public/unsaved-store.js`, `public/unsave
 
 | From | Action | To | Check |
 | --- | --- | --- | --- |
-| Any | Open or Refresh | List or read error | Read both stores again. A failed scan cannot produce an empty list. Show the counts of unreadable, unsupported and busy copies separately, and name unsupported kinds. One damaged record never hides the others. |
+| Any | Open or Refresh | List or read error | Read both stores again. A failed scan cannot produce an empty list. Show the counts of unreadable, unsupported and busy copies separately. One damaged record never hides the others. |
 | List | Choose a copy | Preview or refresh needed | Recheck every revision in its group. Check older copies together because edits can erase the link between them. Never choose by name, time or list position. |
 | Preview | Download | Preview or refresh needed | Repeat the check. One download never cancels another. Offer Markdown only for complete text that can be encoded exactly. JSON holds the selected data only. |
 | Preview | All copies | List | Forget the selection and cancel pending downloads. No other version changes. |
