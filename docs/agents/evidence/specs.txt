@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 677830 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 678028 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -381,6 +381,7 @@
 ✔ after every single write of a Delete and a Restore that works at once, each draft is on the Unsaved changes page once
 ✔ after every single write of a Delete and a Restore that works at the second try, each draft is on the Unsaved changes page once
 ✔ after every single write of a Delete and a Restore that works while its own drafts stayed, each draft is on the Unsaved changes page once
+✔ after every single write of a Delete and a Restore that works after an earlier Delete and Restore, each draft is on the Unsaved changes page once
 ✔ round-trips both fixtures exactly
 ✔ round-trips edge cases exactly
 ✔ 3 blank lines are kept in the separator
@@ -606,6 +607,7 @@
 ✔ every hook name either file uses is one the kit runs
 ✔ the view switch is its own column of the top bar
 ✔ the voice and agent labels stay readable for screen readers
+✔ on a touch screen every row of the script menu and Deleted scripts is 44 px high
 ✔ links: found with their words and address; link lines; spoken text without them
 ✔ safe addresses: full https:// or http:// only, no javascript:, data:, spaces or control characters
 ✔ a para that starts with a link stays spoken; a reminder is still a note
@@ -688,7 +690,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 677830 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 678028 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -726,6 +728,7 @@
 ✔ deleted scripts can be reached with and without a script open
 ✔ answer_ask names the recovered script when opening
 ✔ answer_ask names the recovered script when set aside
+✔ a stored time that is no possible date never reads Invalid Date and never stops the list of scripts
 ✔ Restore shows work in progress, then offers a retry on failure
 ✔ Restore passes the private path once but shows the original title
 ✔ Undo shows work in progress, then offers a retry on failure
@@ -1069,6 +1072,7 @@
 ✔ choosing Unsaved changes in the script menu closes the menu and leaves the link to the browser
 ✔ notes without words and unpaired surrogates get no misleading Markdown download
 ✔ incomplete, active and unreadable copies are not reported as an empty list
+✔ a date is shown only when it is one
 ✔ the preview keeps both recovery links and every reader dependency
 ✔ a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner
 ✔ both current copies survive two later edits per side and a cold read beside an unrelated namesake
@@ -1110,6 +1114,11 @@
 ✔ a draft with an unsupported link, cut-off history or repeated copy decision stays untouched
 ✔ opening the editor list leaves both pending copies intact for a fresh reader
 ✔ editing only the other copy blocks the old download until a fresh choice
+✔ two drafts under one storage key in a damaged Deleted scripts record each open and download their own words
+✔ a change to either of two drafts under one storage key blocks an earlier choice of both
+✔ a shot with any name can have a Check flag, and a B-roll link with a file handle is still refused
+✔ one draft that went through Delete and Restore more than once is shown once, and other words stay
+✔ the same words in unrelated scripts stay separate copies
 ✔ video folder: the files carry the video-folder names
 ✔ video folder: the script is saved word for word, and the prompter files are the prompter export, twice the same
 ✔ video folder: B-roll data and pictures are included, and b-roll.md points to each picture file
@@ -1167,9 +1176,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1165
+ℹ tests 1174
 ℹ suites 0
-ℹ pass 1165
+ℹ pass 1174
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

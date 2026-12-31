@@ -1,5 +1,5 @@
 # scripts/smoke-unsaved.mjs: headless Chrome with real clicks and downloads, local Worker (wrangler dev). Made-up scripts.
-# The same check on 860b6f7, before the fixes, gives 13 failures.
+# An earlier version of this check, run on 860b6f7 before the fixes, gave 13 failures.
 ok 1280 px: an open copy has something to press
 ok 1280 px: Deleted scripts has something to press
 ok 1280 px: every copy shows and saves its own words
@@ -18,16 +18,23 @@ ok 1280 px: the text size is set
 ok 320 px: an open copy has something to press
 ok 320 px: Deleted scripts has something to press
 ok 320 px, doubled text: an open copy has something to press
+ok 320 px, doubled text: Deleted scripts has something to press
 ok 320 px, doubled text: every copy shows and saves its own words
 ok 320 px, doubled text: everything to press in an open copy is at least 44 px high
+ok 320 px, doubled text: everything to press in Deleted scripts is at least 44 px high
 ok 320 px, doubled text: everything to press in the list is at least 44 px high
 ok 320 px, doubled text: everything to press in the opening screen is at least 44 px high
+ok 320 px, doubled text: everything to press in the script menu is at least 44 px high
 ok 320 px, doubled text: four copies are listed, one of them for the draft that was restored twice
 ok 320 px, doubled text: nothing in an open copy runs off the side
+ok 320 px, doubled text: nothing in Deleted scripts runs off the side
 ok 320 px, doubled text: nothing in the list runs off the side
 ok 320 px, doubled text: nothing in the opening screen runs off the side
+ok 320 px, doubled text: nothing in the script menu runs off the side
 ok 320 px, doubled text: the list has something to press
 ok 320 px, doubled text: the opening screen has something to press
+ok 320 px, doubled text: the rows of the script menu have one height
+ok 320 px, doubled text: the script menu has something to press
 ok 320 px, doubled text: the text size is set
 ok 320 px: every copy shows and saves its own words
 ok 320 px: everything to press in an open copy is at least 44 px high
