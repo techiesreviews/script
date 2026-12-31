@@ -22,6 +22,11 @@ pre { margin: 0; white-space: pre-wrap; font: inherit; }
 #metadata { font-family: var(--font-mono); }
 summary { padding-block: 0.5rem; cursor: pointer; font-weight: 600; }
 summary:active { color: var(--accent-ink); }
+/* 2.75rem: 44 px, high enough for a thumb. */
+@media (pointer: coarse) {
+  .tb { min-block-size: 2.75rem; }
+  summary { padding-block: 0; line-height: 2.75rem; }
+}
 @media (hover: hover) and (pointer: fine) {
   summary:hover { text-decoration: underline; }
 }
