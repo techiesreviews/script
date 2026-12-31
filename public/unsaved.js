@@ -3,7 +3,7 @@ import { readSlots } from "./unsaved-store.js";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const token = value => typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(value);
-const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 // Whether this is the beginning of a key (all but the script) exactly as Restore writes it: written again, it is the same.
 function byRestore(start) {
   const [, hex, number] = /^tabDraft:restore([0-9a-f]{32})-(\d+):$/.exec(start) ?? [];
@@ -12,7 +12,10 @@ function byRestore(start) {
   return uuid(id) && Number(number) < 2 ** 32 - 1 && restoredKey(id, Number(number), "") === start;
 }
 // The same for every key the editor writes a draft under: without a tab, by a tab (drafts.js) or by Restore.
-const whole = start => /^(?:draft|tabDraft:[a-z][0-9a-z]{9}(?:-[1-9]\d*)?):$/.test(start) || byRestore(start);
+const whole = start => {
+  const found = /^(?:draft|tabDraft:[a-z][0-9a-z]{9}(?:-([1-9]\d*))?):$/.exec(start);
+  return found ? Number.isSafeInteger(Number(found[1] ?? 0)) : byRestore(start);
+};
 const only = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
 const named = s => typeof s === "string" && s.trim() !== "";
 const flags = v => object(v) && Object.values(v).every(b => b === true);
