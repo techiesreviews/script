@@ -510,3 +510,31 @@ test("editing only the other copy blocks the old download until a fresh choice",
     assert.equal(f.calls.writes, 0);
   }
 });
+
+// A record whose list of drafts is damaged can hold one storage key twice.
+const twice = (...texts) => ["deletedScript:" + first, { name, local: texts.map(text => ["draft:", JSON.stringify({ ...draft, text })]) }];
+
+test("two drafts under one storage key in a damaged Deleted scripts record each open and download their own words", async () => {
+  const f = fixture([twice("First", "Second", "Second")]);
+  const page = await openReader(f.scan);
+  assert.equal(page.buttons().length, 2);
+  for (const [index, text] of ["First", "Second"].entries()) {
+    await page.buttons()[index].click();
+    assert.equal(page.words.textContent, text);
+    await page.markdown.click();
+    await page.details.click();
+    const [md, json] = page.downloads.splice(0);
+    assert.equal(await md.blob.text(), text);
+    assert.equal(JSON.parse(await json.blob.text()).text, text);
+    await page.back.click();
+  }
+});
+
+test("a change to either of two drafts under one storage key blocks an earlier choice of both", async () => {
+  for (const texts of [["Second", "First"], ["Second"], ["First"], ["First", "Changed"], ["New", "First", "Second"]]) {
+    const f = fixture([twice("First", "Second")]);
+    const { items } = await f.scan();
+    f.rows.set(...twice(...texts));
+    for (const item of items) assert.equal(await item.read(), null, texts.join());
+  }
+});
