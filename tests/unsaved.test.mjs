@@ -538,3 +538,19 @@ test("a change to either of two drafts under one storage key blocks an earlier c
     for (const item of items) assert.equal(await item.read(), null, texts.join());
   }
 });
+
+test("a shot with any name can have a Check flag, and a B-roll link with a file handle is still refused", async () => {
+  const flags = { handle: true, link: true, list: true, flags: true, version: true, constructor: true };
+  const saved = { ...old(first, rev(2), null), broll: flags }, s = family();
+  for (const r of s.rows) r.data.flags = flags;
+  const f = fixture([[key, s], [v1(first), saved], ["deletedScript:x", { name, local: [["draft:", JSON.stringify({ ...draft, broll: flags })]] }]],
+    [["draft:my.md", { ...draft, broll: flags }]]);
+  const result = await f.scan();
+  assert.equal(result.invalid, 0);
+  const read = [];
+  for (const item of result.items) read.push(await item.read());
+  assert.deepEqual(read.map(d => d.flags ?? d.broll), Array(5).fill(flags));
+  for (const link of [{ name: "Shots", handle: {} }, { none: true, handle: null }]) {
+    assert.equal((await fixture([[v1(first), { ...saved, link }]]).scan()).invalid, 1);
+  }
+});
