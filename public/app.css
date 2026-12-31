@@ -590,6 +590,13 @@ a:is(.menu-action, .tb) { color: inherit; text-decoration: none; }
 /* With enlarged text the date and Restore go below the name, so it always shows which script comes back. */
 .menu--deleted .scripts__recover { flex-wrap: wrap; }
 .menu--deleted .scripts__name { flex-basis: 6rem; }
+.menu--scripts, .menu--deleted { font-size: 0.875rem; } /* 14 px, or larger with the browser's text size */
+/* Enlarged text on a phone: a script's name keeps its room beside its tag, and Deleted scripts takes the menu's place. */
+@media (width < 19.6rem) {
+  .menu--scripts .scripts__open { flex-wrap: wrap; }
+  .menu--scripts .scripts__name { flex-basis: 6rem; }
+  :root:has(.menu--deleted:popover-open) .menu--scripts { visibility: hidden; }
+}
 .scripts__recover { min-inline-size: 0; inline-size: 100%; }
 .scripts__recover:focus-visible, .scripts__open:focus-visible { outline-offset: -2px; }
 .scripts__recover .scripts__action { flex: none; white-space: nowrap; color: var(--accent-ink); font-weight: 600; }

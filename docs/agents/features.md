@@ -29,7 +29,7 @@ Each entry:
 
 ### F-recovery-02 Script menu and Deleted scripts
 - Try: Press the script's name. Choose Deleted scripts, then restore a script with a long name. Do the same on a phone with the text at double size.
-- Good: The menu lists the scripts, then Open a script, New script, Unsaved changes and Deleted scripts, in rows of one height. Every row in Deleted scripts shows which script it restores. On a phone each of these rows is at least 44 px high. With enlarged text, rows take more lines and nothing runs off the side.
+- Good: The menu lists the scripts, then Open a script, New script, Unsaved changes and Deleted scripts, in rows of one height at normal text size. Every row in Deleted scripts shows which script it restores. On a phone each of these rows is at least 44 px high. With enlarged text, rows take more lines, Deleted scripts takes the place of the menu until it closes, and nothing runs off the side.
 - Files: `public/index.html`, `public/app.css`, `public/app.js`, `public/deleted-scripts.js`
 - Phone: yes
 - Spec: `tests/layout.test.mjs`, `tests/recovery-menu.test.mjs`; in a real browser `scripts/smoke-unsaved.mjs`
