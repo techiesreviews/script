@@ -124,7 +124,11 @@ async function round({ width, height, touch, size }) {
     await sizes(".empty__actions", "the opening screen");
     await shot("opening");
     await click(page, "#emptyNew");
-    await until(`document.querySelector("#docSwitch").checkVisibility()`, "a new script");
+    // The top bar's buttons come in one after another and move the name: press it once it has its place.
+    await until(`document.querySelector("#docSwitch").checkVisibility() && document.querySelector("#fileName").textContent && new Promise((done) => {
+      const at = () => JSON.stringify(document.querySelector("#docSwitch").getBoundingClientRect()), was = at();
+      setTimeout(() => done(at() === was), 400);
+    })`, "a new script");
     // With doubled text the top bar's buttons lie over the script's name. That is how the bar was; this check is about the menu.
     if (size > 16) await page.eval(`document.querySelector("#docSwitch").click()`);
     else await click(page, "#docSwitch");
@@ -138,6 +142,8 @@ async function round({ width, height, touch, size }) {
     await until(`document.querySelector("#deletedMenu").matches(":popover-open") && document.querySelector("#deletedList .scripts__recover")`, "Deleted scripts");
     await sleep(250);
     await sizes("#deletedMenu", "Deleted scripts");
+    const [seen, over] = await page.eval(`(() => { const list = document.querySelector("#deletedList"); return [list.querySelector(".scripts__name").getBoundingClientRect().width, list.scrollWidth - list.clientWidth]; })()`);
+    check(seen >= 6 * size && over <= 0, `${at}: Deleted scripts shows which script each row restores`, `${seen} px of the name, ${over} px over`);
     await shot("deleted");
   } finally {
     await send("Target.disposeBrowserContext", { browserContextId });
