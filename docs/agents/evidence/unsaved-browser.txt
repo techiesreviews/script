@@ -147,3 +147,17 @@ ok 390 px: the opening screen has something to press
 ok 390 px: the rows of the script menu have one height
 ok 390 px: the script menu has something to press
 ok 390 px: the text size is set
+ok file, 320 px, text 2 times as large: Allow saving fits on the screen
+ok file, 320 px, text 2 times as large: nothing covers Allow saving
+ok file, 320 px, text 2 times as large: nothing covers the script's name
+ok file, 320 px, text 2 times as large: the agent's change goes in
+ok file, 320 px, text 2 times as large: the bar has scrolled away and the mark below the middle stays
+ok file, 320 px, text 2 times as large: the mark goes once it is above the middle of the screen
+ok file, 320 px, text 2 times as large: the script's name fits on the screen
+ok file, 390 px, text 2 times as large: Allow saving fits on the screen
+ok file, 390 px, text 2 times as large: nothing covers Allow saving
+ok file, 390 px, text 2 times as large: nothing covers the script's name
+ok file, 390 px, text 2 times as large: the agent's change goes in
+ok file, 390 px, text 2 times as large: the bar has scrolled away and the mark below the middle stays
+ok file, 390 px, text 2 times as large: the mark goes once it is above the middle of the screen
+ok file, 390 px, text 2 times as large: the script's name fits on the screen

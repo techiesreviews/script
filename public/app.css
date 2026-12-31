@@ -132,8 +132,13 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
    It then scrolls along with the page, which needs the room. */
 @container app (width < 19.6rem) {
   .top { position: relative; display: flex; flex-wrap: wrap; block-size: auto; padding-block: 0.5rem; }
-  .doc { flex: 1 1 60%; min-inline-size: 0; }
-  .doc__switch { min-inline-size: 5rem; }
+  .doc { flex: 1 1 60%; flex-wrap: wrap; min-inline-size: 0; }
+  .doc__state { flex: 0 1 auto; min-inline-size: 0; }
+  .allow-save { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
+  .allow-save:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: clip; }
+  .top > techies-suite { align-self: start; }
+  .doc__switch { min-inline-size: 5rem; max-inline-size: 100%; }
+  .doc__title { inline-size: 100%; }
   .top__end { flex-wrap: wrap; margin-inline-start: auto; }
   .preview-version { flex-basis: 100%; }
   .app .toc { inset-block-start: 0; }

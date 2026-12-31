@@ -54,10 +54,11 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
 }
 
 // Everything a finger or a mouse can press, that is on screen in this part of the page.
-const measure = (part) => `(() => {
+// Measured against the phone's own width: a page that runs off the side makes innerWidth grow along.
+const measure = (part, width) => `(() => {
   const inside = [...document.querySelectorAll(${JSON.stringify(part)} + " :is(button, a, summary)")].filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length);
   const rows = inside.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim().slice(0, 40) || el.getAttribute("aria-label"), small: el.matches(".icon-btn"), height: r.height, left: r.left, right: r.right, cut: el.scrollWidth > el.clientWidth + 1 }; });
-  return { rows, wide: document.documentElement.scrollWidth - innerWidth, width: innerWidth };
+  return { rows, wide: document.documentElement.scrollWidth - ${width} };
 })()`;
 
 const total = Date.now();
@@ -72,11 +73,11 @@ async function round({ width, height, touch, size }) {
     if (SHOTS) writeFileSync(join(SHOTS, `${name}-${what}.png`), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
   };
   const sizes = async (part, what) => {
-    const { rows, wide, width: seen } = await page.eval(measure(part));
+    const { rows, wide } = await page.eval(measure(part, width));
     const own = rows.filter((r) => !r.small);
     check(own.length > 0, `${at}: ${what} has something to press`);
     if (touch) check(own.every((r) => r.height >= 43.99), `${at}: everything to press in ${what} is at least 44 px high`, JSON.stringify(own.filter((r) => r.height < 43.99)));
-    check(wide <= 0 && rows.every((r) => r.left >= 0 && r.right <= seen + 0.5 && !r.cut), `${at}: nothing in ${what} runs off the side`, JSON.stringify([wide, rows.filter((r) => r.cut || r.right > seen)]));
+    check(wide <= 0 && rows.every((r) => r.left >= 0 && r.right <= width + 0.5 && !r.cut), `${at}: nothing in ${what} runs off the side`, JSON.stringify([wide, rows.filter((r) => r.cut || r.right > width)]));
     return own;
   };
   try {
@@ -133,7 +134,7 @@ async function round({ width, height, touch, size }) {
     if (touch) {
       // Nothing may cover the script's name or another button: the middle of each one is its own.
       const covered = await page.eval(`(() => { const seen = [...document.querySelectorAll(".top :is(button, a)")].filter((el) => el.checkVisibility() && !el.closest("[popover]"));
-        return seen.filter((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !el.contains(hit) || r.left < 0 || r.right > innerWidth + 0.5; }).map((el) => el.id || el.textContent.trim()); })()`);
+        return seen.filter((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !el.contains(hit) || r.left < 0 || r.right > ${width} + 0.5; }).map((el) => el.id || el.textContent.trim()); })()`);
       check(covered.length === 0, `${at}: nothing in the top bar is covered or off the side`, covered.join());
       const name = await page.eval(`(() => { const r = document.querySelector("#docSwitch").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width }; })()`);
       if (size > 16) check(name.width >= 5 * size, `${at}: the top bar has room for the script's name`, name.width);
@@ -159,9 +160,77 @@ async function round({ width, height, touch, size }) {
   }
 }
 
+// Larger text on a phone, with a file on the computer whose name is long and that may not be written yet.
+const FILE_NAME = "a-long-file-name-for-a-made-up-walk-along-the-river-with-two-dogs.md";
+const FILE = "# A made-up walk\n\n" + Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the walk, which goes on along the river.\n\n`).join("");
+async function fileRound({ width, height, size }) {
+  const at = `file, ${width} px, text ${size / 16} times as large`;
+  const { browserContextId } = await send("Target.createBrowserContext");
+  const page = await attach(send, browserContextId);
+  const until = untilOn(page, (label) => check(false, `${at}: timed out: ${label}`));
+  const shot = async (what) => { if (SHOTS) writeFileSync(join(SHOTS, `file-${width}-${size}-${what}.png`), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
+  // Where a finger lands on a button: its middle, when the button itself is there and inside the screen.
+  const tap = async (selector, what) => {
+    const spot = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}), r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return { x, y, box: [r.left, r.top, r.right, r.bottom].map(Math.round), free: r.width > 0 && el.contains(document.elementFromPoint(x, y)), fits: r.left >= 0 && r.right <= ${width} + 0.5 && el.scrollWidth <= el.clientWidth + 1 }; })()`);
+    check(spot.fits, `${at}: ${what} fits on the screen`, spot.box.join());
+    check(spot.free, `${at}: nothing covers ${what}`, spot.box.join());
+    await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: spot.x, y: spot.y }] });
+    await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  try {
+    await page.send("Page.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await page.send("Page.setFontSizes", { fontSizes: { standard: size } });
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.__may = "prompt"; window.__asked = 0;
+      FileSystemHandle.prototype.queryPermission = async () => window.__may;
+      FileSystemHandle.prototype.requestPermission = async () => { window.__asked++; return window.__may; };
+      window.showOpenFilePicker = async () => {
+        const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk", { create: true });
+        const file = await disk.getFileHandle(${JSON.stringify(FILE_NAME)}, { create: true }), writer = await file.createWritable();
+        await writer.write(${JSON.stringify(FILE)}); await writer.close();
+        return [file];
+      };` });
+    await page.send("Page.navigate", { url: `${BASE}/` });
+    await until(`document.querySelector("#emptyOpen")?.checkVisibility() && !!window.__scriptEditor`, "the opening screen");
+    await click(page, "#emptyOpen");
+    await until(`document.querySelector("#docSwitch").checkVisibility()`, "the file");
+
+    // An agent's change ends once the person has scrolled past it, also when the top bar has scrolled away.
+    check(await page.eval(`(() => { const { ask, answer } = window.__scriptEditor, id = ask(9, 0, 6); return answer(id, { kind: "replace", text: "Part 9" }); })()`), `${at}: the agent's change goes in`);
+    await until(`!!document.querySelector("#script .agent-change")`, "the agent's mark");
+    const scroll = async (y) => {
+      await page.eval(`dispatchEvent(new WheelEvent("wheel")); scrollBy({ top: ${y}, behavior: "instant" }); true`);
+      await sleep(350);
+    };
+    const mark = () => page.eval(`(() => { const r = document.querySelector("#script .agent-change")?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, bar: document.querySelector(".top").getBoundingClientRect().bottom } : null; })()`);
+    await scroll((await mark()).top - height * 0.7);
+    check((await mark())?.bar < 0, `${at}: the bar has scrolled away and the mark below the middle stays`, JSON.stringify(await mark()));
+    const now = await mark();
+    if (now) await scroll(now.bottom - height * 0.45);
+    for (let n = 0; n < 40 && await mark(); n++) await sleep(50); // it fades first
+    check(await mark() === null, `${at}: the mark goes once it is above the middle of the screen`, JSON.stringify(await mark()));
+
+    // Now the words differ from the file, which may not be written yet.
+    await page.eval(`scrollTo(0, 0); true`);
+    await until(`document.querySelector("#allowSave").checkVisibility()`, "Allow saving");
+    await sleep(300);
+    await shot("allow");
+    await tap("#docSwitch", "the script's name");
+    await until(`document.querySelector("#scriptMenu").matches(":popover-open")`, "the script menu");
+    await page.eval(`document.querySelector("#scriptMenu").hidePopover(); window.__may = "granted"; window.__asked = 0; true`);
+    await sleep(250);
+    await tap("#allowSave", "Allow saving");
+    await until(`document.querySelector("#allowSave").hidden`, "the file may be written");
+    await until(`(async () => { const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("disk"); return (await (await (await disk.getFileHandle(${JSON.stringify(FILE_NAME)})).getFile()).text()).includes("Part 9"); })()`, "the change in the file");
+  } finally { await send("Target.disposeBrowserContext", { browserContextId }); }
+}
+
 const phone = { height: 844, touch: true };
-await Promise.all([{ width: 390, size: 16, ...phone }, { width: 390, size: 32, ...phone }, { width: 320, size: 16, ...phone },
-  { width: 320, size: 32, ...phone }, { width: 390, size: 20, ...phone }, { width: 390, size: 24, ...phone }, { width: 1280, height: 900, touch: false, size: 16 }].map(round));
+await Promise.all([...[320, 390].map((width) => fileRound({ width, height: 844, size: 32 })), ...[{ width: 390, size: 16, ...phone }, { width: 390, size: 32, ...phone }, { width: 320, size: 16, ...phone },
+  { width: 320, size: 32, ...phone }, { width: 390, size: 20, ...phone }, { width: 390, size: 24, ...phone }, { width: 1280, height: 900, touch: false, size: 16 }].map(round)]);
 console.error(`took ${Math.round((Date.now() - total) / 1000)} s`);
 console.log(`RESULT: ${failures ? "fail" : "ok"} smoke-unsaved, ${failures} failed`);
 process.exit(failures ? 1 : 0);
