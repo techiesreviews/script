@@ -1,5 +1,6 @@
 // The holding directory is a sibling of scripts, never part of its inventory or export.
 // Save the record before the move. Keep the backup after a verified restore until normal expiry.
+import { restoredKey } from "./restored-key.js";
 export const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const record = id => "deletedScript:" + id;
 const pending = name => "pendingRestore:" + name;
@@ -173,7 +174,8 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       if (item.id === id && !item.restoredAs) items.push({ id, name: item.name, date: item.date });
       if (firstOnly && items.length) break;
     }
-    const time = item => Number.isFinite(item.date) ? item.date : 0; // damaged or unknown: last
+    // Damaged or unknown: last. A date ends at 8.64e15 ms.
+    const time = item => typeof item.date === "number" && Math.abs(item.date) <= 8.64e15 ? item.date : 0;
     return items.sort((a, b) => time(b) - time(a));
   }
   const hasDeleted = async () => (await list(true)).length > 0;
@@ -208,7 +210,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
         list ??= JSON.parse(raw);
         continue;
       }
-      const key = "tabDraft:restore" + item.id.replaceAll("-", "") + "-" + restored.size + ":" + name;
+      const key = restoredKey(item.id, restored.size, name);
       if (local.read(key) !== null) throw new Error("Draft changed");
       local.write(key, raw);
       restored.set(key, raw);

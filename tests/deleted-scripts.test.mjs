@@ -821,7 +821,7 @@ for (const how of ["at once", "at the second try", "while its own drafts stayed"
 }
 
 test("a damaged date never stops the list of Deleted scripts, which stays newest first", async () => {
-  const m = setup(), dates = [1n, 100, "x", 300, true, 200], ids = dates.map((_, i) => "b3210000-0000-4000-8000-00000000000" + i);
+  const m = setup(), dates = [1n, 100, 8.64e15 + 1, 300, Infinity, 200], ids = dates.map((_, i) => "b3210000-0000-4000-8000-00000000000" + i);
   for (const [i, id] of ids.entries()) {
     m.trash.set(id, file());
     m.db.set("deletedScript:" + id, { id, name: i + ".md", date: dates[i], local: [] });
