@@ -582,3 +582,17 @@ test("the same words in unrelated scripts stay separate copies", async () => {
     [["draft:other.md", draft], [restoredSlot(again, "third.md"), draft]]);
   assert.equal((await f.scan()).items.length, 3);
 });
+
+test("a damaged Restore key or record id never makes one copy of two unrelated scripts", async () => {
+  const raw = JSON.stringify(draft), hex = first.replaceAll("-", "");
+  const record = (...local) => ["deletedScript:" + again, { name: "other.md", local }];
+  for (const what of ["-bad:", "-:", ":", "-0", "-0:more", "-0x:", "-0-1:"]) {
+    const { items } = await fixture([record(["tabDraft:restore" + hex + what, raw])], [[restoredSlot(first, "one.md"), draft], [restoredSlot(again, "two.md"), draft]]).scan();
+    const names = items.map(i => i.name);
+    assert.ok(names.includes("one.md") && names.includes("two.md"), what + " " + names);
+    for (const item of items) assert.deepEqual(await item.read(), draft, what);
+  }
+  const { items } = await fixture([["deletedScript:" + first, { name: "one.md", local: [["draft:", raw]] }],
+    ["deletedScript:" + hex, { name: "two.md", local: [["draft:", raw]] }]]).scan();
+  assert.deepEqual(items.map(i => i.name), ["one.md", "two.md"]);
+});

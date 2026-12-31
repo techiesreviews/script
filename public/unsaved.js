@@ -3,6 +3,9 @@ import { readSlots } from "./unsaved-store.js";
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const token = value => typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(value);
 const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
+// A draft's place in local storage without its script: one for all tabs, a tab's own, or one a Restore made.
+const OWNER = "(?:[a-z][0-9a-z]{9}(?:-\\w+)?|restore[0-9a-f]{32}-\\d+)";
+const PLACE = new RegExp("^(?:draft|tabDraft:" + OWNER + "):$");
 const only = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
 const named = s => typeof s === "string" && s.trim() !== "";
 const flags = v => object(v) && Object.values(v).every(b => b === true);
@@ -104,7 +107,7 @@ async function scan(env, timeout) {
   // more than once. A Deleted scripts record links where its copies were (an earlier Restore's id is in their key) to
   // its own id, under which a Restore puts them back. Show the same words linked that way once.
   const gone = [], links = new Map(), seen = new Set();
-  const place = (key, raw) => (/^tabDraft:restore([0-9a-f]{32})-/.exec(key)?.[1] ?? key) + "\n" + raw;
+  const place = (key, raw) => (/^tabDraft:restore([0-9a-f]{32})-\d+:/.exec(key)?.[1] ?? key) + "\n" + raw;
   const origin = p => { while (links.has(p)) p = links.get(p); return p; };
   const link = (a, b) => { a = origin(a); b = origin(b); if (a !== b) links.set(a, b); };
   for (const [k, item] of db) {
@@ -118,7 +121,9 @@ async function scan(env, timeout) {
       if (!Array.isArray(pair) || !pair.every(named)) { invalid++; continue; }
       const [prefix, raw] = pair;
       if (prefix === "brollList:") continue;
-      link(place(prefix + name, raw), k.slice("deletedScript:".length).replaceAll("-", "") + "\n" + raw);
+      // Only complete keys say where a copy came from. With a damaged one, both copies stay in the list.
+      const id = k.slice("deletedScript:".length);
+      if (PLACE.test(prefix) && uuid(id)) link(place(prefix + name, raw), id.replaceAll("-", "") + "\n" + raw);
       // Its unsaved words went along. Once it is restored they are in local storage again.
       if (!item.restoredAs) gone.push([k, index, prefix + name, raw, item.name]);
     }
@@ -154,7 +159,7 @@ async function scan(env, timeout) {
     const match = /^(?:draft:|tabDraft:([^:]+):)([^]+)$/.exec(stored);
     if (!match) { invalid++; return; }
     const [, owner, key] = match;
-    if (owner && !/^(?:[a-z][0-9a-z]{9}(?:-\w+)?|restore[0-9a-f]{32}-\d+)$/.test(owner)) { invalid++; return; }
+    if (owner && !PLACE.test("tabDraft:" + owner + ":")) { invalid++; return; }
     if (owner && busy.has(owner.split("-")[0])) { active++; return; }
     const from = origin(place(stored, raw));
     if (seen.has(from)) return;
