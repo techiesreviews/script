@@ -783,7 +783,7 @@ test("the Unsaved changes page reads the drafts a real Delete puts away and a re
   assert.deepEqual(await words(), [[name, "uncertain", "Older"], [name, "uncertain", "Newer"]]);
 });
 
-for (const how of ["at once", "at the second try", "while its own drafts stayed"]) {
+for (const how of ["at once", "at the second try", "while its own drafts stayed", "after an earlier Delete and Restore"]) {
   test("after every single write of a Delete and a Restore that works " + how + ", each draft is on the Unsaved changes page once", async () => {
     const m = setup(), kept = text => JSON.stringify({ text, at: 5, asks: [] });
     m.raw.clear();
@@ -799,6 +799,10 @@ for (const how of ["at once", "at the second try", "while its own drafts stayed"
       map[write] = (...args) => { const result = real(...args); note(); return result; };
     }
     note();
+    if (how === "after an earlier Delete and Restore") {
+      await m.remove();
+      await m.restart().restore((await m.restart().list())[0].id);
+    }
     await m.remove();
     const restore = async () => m.restart().restore((await m.restart().list())[0].id);
     if (how === "at the second try") {

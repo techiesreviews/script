@@ -100,8 +100,13 @@ async function scan(env, timeout) {
   }
   const ids = db.get("fileIds");
   if (Array.isArray(ids)) for (const f of ids) if (named(f?.handle?.name)) files.set(f.id, f.handle.name);
-  // Delete and Restore copy a draft byte for byte, and each try of a Restore does so again. Show such copies once.
-  const gone = [], origins = new Map(), seen = new Set();
+  // Delete and Restore copy a draft byte for byte, each try of a Restore does so again, and a script can go through both
+  // more than once. A Deleted scripts record links where its copies were (an earlier Restore's id is in their key) to
+  // its own id, under which a Restore puts them back. Show the same words linked that way once.
+  const gone = [], links = new Map(), seen = new Set();
+  const place = (key, raw) => (/^tabDraft:restore([0-9a-f]{32})-/.exec(key)?.[1] ?? key) + "\n" + raw;
+  const origin = p => { while (links.has(p)) p = links.get(p); return p; };
+  const link = (a, b) => { a = origin(a); b = origin(b); if (a !== b) links.set(a, b); };
   for (const [k, item] of db) {
     if (!k.startsWith("deletedScript:")) continue;
     if (!named(item?.name)) { invalid++; continue; }
@@ -111,11 +116,11 @@ async function scan(env, timeout) {
     if (!Array.isArray(kept)) { invalid++; continue; }
     for (const [index, pair] of kept.entries()) {
       if (!Array.isArray(pair) || !pair.every(named)) { invalid++; continue; }
-      const [place, raw] = pair;
-      if (place === "brollList:") continue;
-      origins.set(place + name + "\n" + raw, k);
+      const [prefix, raw] = pair;
+      if (prefix === "brollList:") continue;
+      link(place(prefix + name, raw), k.slice("deletedScript:".length).replaceAll("-", "") + "\n" + raw);
       // Its unsaved words went along. Once it is restored they are in local storage again.
-      if (!item.restoredAs) gone.push([k, index, place + name, raw, item.name]);
+      if (!item.restoredAs) gone.push([k, index, prefix + name, raw, item.name]);
     }
   }
 
@@ -145,20 +150,20 @@ async function scan(env, timeout) {
   }
   // One draft from local storage, or one that went along with a deleted script (`deleted`: that script's name).
   // `copy` is its position in that script's list: a damaged list can hold one storage key twice.
-  function draft(slot, place, raw, deleted, copy) {
-    const match = /^(?:draft:|tabDraft:([^:]+):)([^]+)$/.exec(place);
+  function draft(slot, stored, raw, deleted, copy) {
+    const match = /^(?:draft:|tabDraft:([^:]+):)([^]+)$/.exec(stored);
     if (!match) { invalid++; return; }
     const [, owner, key] = match;
     if (owner && !/^(?:[a-z][0-9a-z]{9}(?:-\w+)?|restore[0-9a-f]{32}-\d+)$/.test(owner)) { invalid++; return; }
     if (owner && busy.has(owner.split("-")[0])) { active++; return; }
-    const id = /^restore([0-9a-f]{32})-/.exec(owner)?.[1] ?? origins.get(place + "\n" + raw)?.slice("deletedScript:".length).replaceAll("-", "");
-    if (id && seen.has(id + raw)) return;
-    if (id) seen.add(id + raw);
+    const from = origin(place(stored, raw));
+    if (seen.has(from)) return;
+    seen.add(from);
     add(slot, copy, key, json(raw), true, deleted);
   }
   for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, undefined, key, value, false);
   for (const [slot, raw] of local) if (/^(?:draft|tabDraft):/.test(slot)) draft(slot, slot, raw);
-  for (const [slot, copy, place, raw, name] of gone) draft(slot, place, raw, name, copy);
+  for (const [slot, copy, stored, raw, name] of gone) draft(slot, stored, raw, name, copy);
   // A v1 fork can lose its forkOf marker after another edit. Never infer
   // lineage from a title, time or parent. Invalidate old previews as a set.
   const older = items.filter(item => item.older);
