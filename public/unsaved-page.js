@@ -1,4 +1,5 @@
 import { readUnsaved } from "./unsaved.js";
+import { initTheme } from "./suite/suite-nav.js";
 
 function download(blob, filename) {
   const link = document.createElement("a");
@@ -21,6 +22,12 @@ function notice(result) {
   return messages.join(" · ") || (result.items.length ? "" : "No unsaved changes found.");
 }
 
+// "Launch talk.md", copy 2 → "Launch talk (copy 2).md", without what a file name can't hold.
+function fileName(name, number, format) {
+  const base = name.replace(/\.(?:md|markdown|txt)$/i, "").replace(/[\p{Cc}\\/:*?"<>|]/gu, "-").replace(/^[.\s]+/, "");
+  return ([...base].slice(0, 50).join("").trim() || "script") + " (copy " + number + ")." + format;
+}
+
 const canDownloadWords = text => typeof text === "string" && !/[\ud800-\udfff]/u.test(text);
 
 // A preview is a choice for this page only. A slower read must never replace
@@ -40,7 +47,8 @@ export function mountUnsaved(page, load, save = download) {
   }
 
   async function choose(item, number, button, format) {
-    const mine = ++request;
+    // A download never cancels another one. Back, Refresh and another choice do.
+    const mine = format ? request : ++request;
     const data = await item.read();
     if (mine !== request) return;
     if (!data) {
@@ -57,7 +65,7 @@ export function mountUnsaved(page, load, save = download) {
       try {
         const blob = markdown ? new Blob([text], { type: "text/markdown;charset=utf-8" }) :
           new Blob([JSON.stringify(data)], { type: "application/json" });
-        save(blob, "script-copy-" + number + "." + format);
+        save(blob, fileName(item.name, number, format));
       } catch { status.textContent = "Couldn’t download this copy."; }
       return;
     }
@@ -102,11 +110,12 @@ export function mountUnsaved(page, load, save = download) {
       copies.append(li);
     });
   }
-  el("refresh").onclick = refresh;
+  el("refresh").onclick = () => { el("refresh").focus(); return refresh(); };
   return refresh();
 }
 
 if (typeof document !== "undefined") {
+  initTheme();
   mountUnsaved(document, () => readUnsaved({
     get localStorage() { return window.localStorage; },
     get indexedDB() { return window.indexedDB; },

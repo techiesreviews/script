@@ -39,8 +39,8 @@ test("no default choice, exact words and separate details, both copies still ava
   await p.details.click();
   assert.equal(p.downloads.length, 2);
   const [md, json] = p.downloads;
-  assert.match(md.filename, /^script-copy-2\.md$/);
-  assert.match(json.filename, /^script-copy-2\.json$/);
+  assert.equal(md.filename, "-b-untrusted.md--b- (copy 2).md");
+  assert.equal(json.filename, "-b-untrusted.md--b- (copy 2).json");
   assert.ok(Buffer.from(await md.blob.arrayBuffer()).equals(Buffer.from(words)));
   assert.deepEqual(JSON.parse(await json.blob.text()), payload);
   await p.back.click();
@@ -79,6 +79,59 @@ test("a refresh cancels a late selection or download", async () => {
     assert.equal(p.downloads.length, 0);
     assert.equal(p.buttons().length, 0);
   }
+});
+
+test("two quick downloads both arrive, and Back still cancels one on its way", async () => {
+  for (const cancel of [false, true]) {
+    const chosen = item(payload), p = await setup([chosen]);
+    await p.buttons()[0].click();
+    const gate = Promise.withResolvers();
+    chosen.read = () => gate.promise;
+    const pending = [p.markdown.click(), p.details.click()];
+    if (cancel) p.back.click();
+    gate.resolve(payload);
+    await Promise.all(pending);
+    assert.deepEqual(p.downloads.map(d => d.filename.split(".").at(-1)), cancel ? [] : ["md", "json"]);
+  }
+});
+
+test("a download is named after its script, also when the name cannot be a file name", async () => {
+  for (const [title, file] of [["Launch talk.md", "Launch talk (copy 1).md"], ["notes.v2.markdown", "notes.v2 (copy 1).md"],
+    ["../a:b\\c?.txt", "-a-b-c- (copy 1).md"], [".md", "script (copy 1).md"], ["🐝".repeat(200), "🐝".repeat(50) + " (copy 1).md"]]) {
+    const p = await setup([{ ...item(payload), name: title }]);
+    await p.buttons()[0].click();
+    await p.markdown.click();
+    assert.equal(p.downloads[0].filename, file);
+  }
+});
+
+test("Refresh keeps the focus, and opening the page takes none", async () => {
+  const p = await setup([item(payload)]);
+  assert.ok(!p.refresh.focused);
+  await p.refresh.click();
+  assert.ok(p.refresh.focused);
+});
+
+test("the page takes the light or dark theme chosen in the editor and never writes it", async () => {
+  const cookies = [], root = { dataset: {} };
+  const parts = {};
+  const node = () => ({ replaceChildren() {}, append() {}, focus() {} });
+  globalThis.document = { documentElement: root, dispatchEvent() {}, getElementById: id => parts[id] ??= node(), createElement: node,
+    get cookie() { return "techies_theme=dark"; }, set cookie(v) { cookies.push(v); } };
+  globalThis.window = { addEventListener() {} };
+  try { await import("../public/unsaved-page.js?theme"); } finally { delete globalThis.document; delete globalThis.window; }
+  assert.equal(root.dataset.theme, "dark");
+  assert.deepEqual(cookies, []);
+});
+
+test("choosing Unsaved changes in the script menu closes the menu and leaves the link to the browser", () => {
+  const line = page("app.js").split("\n").find(l => l.startsWith('$("#menuUnsaved")'));
+  assert.ok(line, "the link has no listener");
+  let closed = 0, chosen;
+  const $ = id => id === "#scriptMenu" ? { hidePopover() { closed++; } } : { addEventListener(type, run) { if (id === "#menuUnsaved" && type === "click") chosen = run; } };
+  new Function("$", line)($);
+  chosen({ preventDefault() { assert.fail("the page would not open"); } });
+  assert.equal(closed, 1);
 });
 
 test("notes without words and unpaired surrogates get no misleading Markdown download", async () => {
