@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+// Browser check for the Unsaved changes page and the menus that lead to it: long titles, normal and doubled text size,
+// at 390 and 320 px with touch and at 1280 px without. It presses real buttons and reads the files Chrome saves.
+// The scripts are made up and live in a fresh profile, put in the shapes a damaged record or a stopped Restore leaves.
+// Start the Worker with its assets first (`npx --yes wrangler@4 dev --port <port>`) and a headless Chrome, then:
+//   node scripts/smoke-unsaved.mjs <base URL> <Chrome debugging port> [screenshot folder]
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { attach, click, connectChrome, untilOn } from "./lib/cdp.mjs";
+
+const BASE = (process.argv[2] || "http://127.0.0.1:8787").replace(/\/$/, "");
+const PORT = process.argv[3] || "9222", SHOTS = process.argv[4] || "";
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+let failures = 0;
+const check = (ok, label, extra = "") => {
+  console.log(`${ok ? "ok" : "FAIL"} ${label}${!ok && extra !== "" ? ` (${extra})` : ""}`);
+  if (!ok) failures++;
+};
+const { send } = await connectChrome(PORT);
+
+const LONG = "A made-up walk along the river with many stops, two dogs and one very long title that never seems to end.md";
+const UNBROKEN = `${"Unbrokentitle".repeat(12)}.md`;
+const [ONE, TWO, HELD] = ["a", "b", "c"].map((end) => `b3210000-0000-4000-8000-00000000000${end}`);
+function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
+  const draft = (text, extra) => ({ text, at: 1700000000000, asks: [], ...extra });
+  const put = (key, value) => localStorage.setItem("script-editor:" + key, JSON.stringify(value));
+  const restored = (id, name) => "tabDraft:restore" + id.replaceAll("-", "") + "-0:" + name;
+  const once = JSON.stringify(draft("Shown once"));
+  put("draft:" + UNBROKEN, draft("Unbroken words", { broll: { handle: true }, at: 8.64e15 + 1 }));
+  put(restored(TWO, "walk-b.md"), draft("Shown once"));
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("script-editor", 1);
+    open.onerror = reject;
+    open.onupgradeneeded = () => open.result.createObjectStore("handles");
+    open.onsuccess = () => {
+      const tx = open.result.transaction("handles", "readwrite"), store = tx.objectStore("handles");
+      const record = (id, item) => store.put({ id, date: 1700000000000, ...item }, "deletedScript:" + id);
+      record(ONE, { name: LONG, local: [["draft:", JSON.stringify(draft("First words"))], ["draft:", JSON.stringify(draft("Second words"))]] });
+      record(TWO, { name: "walk.md", history: { name: "walk-a.md" }, local: [[restored(ONE, ""), once]] });
+      record(HELD, { name: LONG, local: [] });
+      tx.onerror = reject;
+      tx.oncomplete = async () => {
+        open.result.close();
+        const root = await navigator.storage.getDirectory(), folder = await root.getDirectoryHandle("deleted-scripts", { create: true });
+        const writer = await (await folder.getFileHandle(HELD, { create: true })).createWritable();
+        await writer.write("# Made up\n");
+        await writer.close();
+        resolve(true);
+      };
+    };
+  });
+}
+
+// Everything a finger or a mouse can press, that is on screen in this part of the page.
+const measure = (part) => `(() => {
+  const inside = [...document.querySelectorAll(${JSON.stringify(part)} + " :is(button, a, summary)")].filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length);
+  const rows = inside.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim().slice(0, 40) || el.getAttribute("aria-label"), small: el.matches(".icon-btn"), height: r.height, left: r.left, right: r.right, cut: el.scrollWidth > el.clientWidth + 1 }; });
+  return { rows, wide: document.documentElement.scrollWidth - innerWidth, width: innerWidth };
+})()`;
+
+const total = Date.now();
+async function round({ width, height, touch, size }) {
+  const at = `${width} px${size > 16 ? ", doubled text" : ""}`, name = `${width}-${size}`;
+  const { browserContextId } = await send("Target.createBrowserContext");
+  const folder = mkdtempSync(join(tmpdir(), "smoke-unsaved-"));
+  await send("Browser.setDownloadBehavior", { behavior: "allow", browserContextId, downloadPath: folder });
+  const page = await attach(send, browserContextId);
+  const until = untilOn(page, (label) => check(false, `${at}: timed out: ${label}`));
+  const shot = async (what) => {
+    if (SHOTS) writeFileSync(join(SHOTS, `${name}-${what}.png`), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  };
+  const sizes = async (part, what) => {
+    const { rows, wide, width: seen } = await page.eval(measure(part));
+    const own = rows.filter((r) => !r.small);
+    check(own.length > 0, `${at}: ${what} has something to press`);
+    if (touch) check(own.every((r) => r.height >= 43.99), `${at}: everything to press in ${what} is at least 44 px high`, JSON.stringify(own.filter((r) => r.height < 43.99)));
+    check(wide <= 0 && rows.every((r) => r.left >= 0 && r.right <= seen + 0.5 && !r.cut), `${at}: nothing in ${what} runs off the side`, JSON.stringify([wide, rows.filter((r) => r.cut || r.right > seen)]));
+    return own;
+  };
+  try {
+    await page.send("Page.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch });
+    if (touch) await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await page.send("Page.setFontSizes", { fontSizes: { standard: size } });
+
+    // The seed must be there before the page's own script reads it.
+    await page.send("Page.navigate", { url: `${BASE}/unsaved.html` });
+    await until(`document.readyState === "complete" && document.querySelector("#status").textContent !== "Reading copies…"`, "the page");
+    await page.eval(`(${seed})(${JSON.stringify({ LONG, UNBROKEN, ONE, TWO, HELD })})`);
+    check(await page.eval(`parseFloat(getComputedStyle(document.documentElement).fontSize)`) === size, `${at}: the text size is set`);
+    await click(page, "#refresh");
+    await until(`document.querySelectorAll("#copies button").length > 0`, "the list");
+    const list = await page.eval(`[...document.querySelectorAll("#copies button")].map((b) => b.textContent)`);
+    check(list.length === 4 && !list.join().includes("Invalid Date"), `${at}: four copies are listed, one of them for the draft that was restored twice`, JSON.stringify(list));
+    await sizes("main", "the list");
+    await shot("list");
+
+    // Open and save each copy. The two under one storage key must each give their own words.
+    const got = [];
+    for (let i = 0; i < list.length; i++) {
+      await click(page, `#copies li:nth-child(${i + 1}) button`);
+      await until(`!document.querySelector("#preview").hidden`, `copy ${i + 1}`);
+      const shown = await page.eval(`document.querySelector("#words").textContent`);
+      if (i === 0) {
+        await click(page, "#more summary");
+        await sizes("main", "an open copy");
+        await shot("copy");
+      }
+      const before = readdirSync(folder).length;
+      await click(page, "#markdown");
+      for (let n = 0; n < 60 && !(readdirSync(folder).length > before && readdirSync(folder).every((f) => f.endsWith(".md"))); n++) await sleep(50);
+      const file = readdirSync(folder).find((f) => f.endsWith(` (copy ${i + 1}).md`));
+      got.push([shown, file ? readFileSync(join(folder, file), "utf8") : "no file"]);
+      await click(page, "#back");
+    }
+    check(got.every(([shown, saved]) => shown === saved) && got.map(([shown]) => shown).sort().join() === "First words,Second words,Shown once,Unbroken words",
+      `${at}: every copy shows and saves its own words`, JSON.stringify(got));
+
+    // The menus that lead here, with a script open.
+    await page.send("Page.navigate", { url: `${BASE}/` });
+    await until(`document.querySelector("#emptyNew")?.checkVisibility() && document.querySelector("#emptyDeleted")?.checkVisibility()`, "the opening screen");
+    await sizes(".empty__actions", "the opening screen");
+    await shot("opening");
+    // With doubled text at 320 px the top bar has no room left for the script's name, so its menu can't be opened there.
+    if (width === 320 && size > 16) return;
+    await click(page, "#emptyNew");
+    await until(`document.querySelector("#docSwitch").checkVisibility()`, "a new script");
+    await click(page, "#docSwitch");
+    await until(`document.querySelector("#scriptMenu").matches(":popover-open") && document.querySelector("#menuDeleted").checkVisibility() && document.querySelector("#scriptList .scripts__open")`, "the script menu");
+    await sleep(250); // its fade
+    const menu = await sizes("#scriptMenu", "the script menu");
+    check(new Set(menu.map((r) => Math.round(r.height))).size === 1, `${at}: the rows of the script menu have one height`, JSON.stringify(menu.map((r) => r.height)));
+    if (!touch) check(menu[0].height === 2.25 * size, `${at}: the script menu keeps its height without touch`, menu[0].height);
+    await shot("menu");
+    await click(page, "#menuDeleted");
+    await until(`document.querySelector("#deletedMenu").matches(":popover-open") && document.querySelector("#deletedList .scripts__recover")`, "Deleted scripts");
+    await sleep(250);
+    await sizes("#deletedMenu", "Deleted scripts");
+    await shot("deleted");
+  } finally {
+    await send("Target.disposeBrowserContext", { browserContextId });
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const phone = { height: 844, touch: true };
+await Promise.all([{ width: 390, size: 16, ...phone }, { width: 390, size: 32, ...phone }, { width: 320, size: 16, ...phone },
+  { width: 320, size: 32, ...phone }, { width: 1280, height: 900, touch: false, size: 16 }].map(round));
+console.error(`took ${Math.round((Date.now() - total) / 1000)} s`);
+console.log(`RESULT: ${failures ? "fail" : "ok"} smoke-unsaved, ${failures} failed`);
+process.exit(failures ? 1 : 0);

@@ -21,8 +21,8 @@ Each entry:
 
 ### F-recovery-01 Unsaved changes page
 - Try: Choose Unsaved changes on the opening screen or in the script menu. Open a copy, download its words, go back with All copies, and press Refresh.
-- Good: A new tab opens in the chosen theme and lists every unsaved text, with its script's name first and where it came from in smaller words below. One short line above the list counts what is open in another tab, unreadable or in an unsupported format, and is absent when there is nothing to count. An open copy shows its words, and Download words is the one orange button. A copy that changed meanwhile is refused, and the page asks to refresh. Nothing on this page changes a script. On a phone, every button, row and Copy details is at least 44 px high, and nothing runs off the side.
+- Good: A new tab opens in the chosen theme and lists every unsaved text, with its script's name first and where it came from in smaller words below. One short line above the list counts what is open in another tab, unreadable or in an unsupported format, and is absent when there is nothing to count. An open copy shows its words, and Download words is the one orange button. A copy that changed meanwhile is refused, and the page asks to refresh. Nothing on this page changes a script. On a phone, every button, row and Copy details is at least 44 px high, and nothing runs off the side. With enlarged text, long titles and button labels take more lines.
 - Files: `public/unsaved.html`, `public/unsaved.css`, `public/unsaved-page.js`, `public/unsaved.js`, `public/unsaved-store.js`
 - Phone: yes
-- Spec: `tests/unsaved-page.test.mjs`
+- Spec: `tests/unsaved-page.test.mjs`; in a real browser `scripts/smoke-unsaved.mjs`
 - Steps: none yet (no kit shots command)
