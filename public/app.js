@@ -155,6 +155,7 @@ const blockOf = (node) => {
 const isDirty = () => !!state.doc && Doc.serialize(state.doc) !== state.savedText;
 const clock = (t) => {
   const d = new Date(t), now = new Date();
+  if (Number.isNaN(d.getTime())) return ""; // a damaged stored time
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 };
@@ -2704,7 +2705,8 @@ function offerDraft(own = null) {
   if (!copy) return false;
   state.pendingDraft = { ...copy.draft, copy };
   setBrollFlags(copy.draft.broll);
-  showBanner(`Unsaved changes from ${clock(copy.draft.at)}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
+  const when = clock(copy.draft.at);
+  showBanner(`Unsaved changes${when && ` from ${when}`}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   return true;
 }
 // The asks and "Check" flags kept for the open script beside words its file holds. This tab goes on with them, so what
@@ -3974,7 +3976,7 @@ function recoveryRow(item, action) {
   when.textContent = item.date ? clock(item.date) : "";
   label.textContent = action;
   button.append(name, when, label);
-  button.setAttribute("aria-label", `${action} ${item.name}` + (item.date ? ", deleted " + when.textContent : ""));
+  button.setAttribute("aria-label", `${action} ${item.name}` + (when.textContent && ", deleted " + when.textContent));
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     button.disabled = true;
@@ -4862,7 +4864,8 @@ function scriptProblem(markdown) {
 async function scriptList() {
   const recent = [];
   for (const r of await recentScripts()) {
-    recent.push({ name: displayName(r.name, !!r.browser), ...(r.at ? { openedAt: new Date(r.at).toISOString() } : {}), open: !!state.doc && (await sameFile(r.handle, state.handle)), ...(r.browser ? { inBrowser: true } : {}) });
+    const at = new Date(r.at || NaN); // a damaged time would stop the whole list
+    recent.push({ name: displayName(r.name, !!r.browser), ...(Number.isNaN(at.getTime()) ? {} : { openedAt: at.toISOString() }), open: !!state.doc && (await sameFile(r.handle, state.handle)), ...(r.browser ? { inBrowser: true } : {}) });
   }
   return { open: state.doc ? displayName() : null, recent };
 }
