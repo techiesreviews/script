@@ -128,6 +128,16 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
   .tb:not(.voice-btn, .agent-btn) .lbl { display: none; }
   .tb:has(.lbl) { padding-inline: 0.5rem; }
 }
+/* Enlarged text on a phone: the bar takes the lines it needs, so nothing covers the script's name (it opens the menu).
+   It then scrolls along with the page, which needs the room. */
+@container app (width < 19.6rem) {
+  .top { position: relative; display: flex; flex-wrap: wrap; block-size: auto; padding-block: 0.5rem; }
+  .doc { flex: 1 1 60%; min-inline-size: 0; }
+  .doc__switch { min-inline-size: 5rem; }
+  .top__end { flex-wrap: wrap; margin-inline-start: auto; }
+  .preview-version { flex-basis: 100%; }
+  .app .toc { inset-block-start: 0; }
+}
 
 /* Script | Storyboard */
 .view-switch { grid-column: 3; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line-strong); border-radius: calc(var(--radius) + 2px); }

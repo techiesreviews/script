@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Browser check for the Unsaved changes page and the menus that lead to it: long titles, normal and doubled text size,
-// at 390 and 320 px with touch and at 1280 px without. It presses real buttons and reads the files Chrome saves.
+// Browser check for the Unsaved changes page and the menus that lead to it: long titles, normal and larger text (up to double),
+// at 390 and 320 px with real taps and at 1280 px without. It presses real buttons and reads the files Chrome saves.
 // The scripts are made up and live in a fresh profile, put in the shapes a damaged record or a stopped Restore leaves.
 // Start the Worker with its assets first (`npx --yes wrangler@4 dev --port <port>`) and a headless Chrome, then:
 //   node scripts/smoke-unsaved.mjs <base URL> <Chrome debugging port> [screenshot folder]
@@ -62,7 +62,7 @@ const measure = (part) => `(() => {
 
 const total = Date.now();
 async function round({ width, height, touch, size }) {
-  const at = `${width} px${size > 16 ? ", doubled text" : ""}`, name = `${width}-${size}`;
+  const at = `${width} px${size > 16 ? `, text ${size / 16} times as large` : ""}`, name = `${width}-${size}`;
   const { browserContextId } = await send("Target.createBrowserContext");
   const folder = mkdtempSync(join(tmpdir(), "smoke-unsaved-"));
   await send("Browser.setDownloadBehavior", { behavior: "allow", browserContextId, downloadPath: folder });
@@ -129,9 +129,17 @@ async function round({ width, height, touch, size }) {
       const at = () => JSON.stringify(document.querySelector("#docSwitch").getBoundingClientRect()), was = at();
       setTimeout(() => done(at() === was), 400);
     })`, "a new script");
-    // With doubled text the top bar's buttons lie over the script's name. That is how the bar was; this check is about the menu.
-    if (size > 16) await page.eval(`document.querySelector("#docSwitch").click()`);
-    else await click(page, "#docSwitch");
+    await shot("bar");
+    if (touch) {
+      // Nothing may cover the script's name or another button: the middle of each one is its own.
+      const covered = await page.eval(`(() => { const seen = [...document.querySelectorAll(".top :is(button, a)")].filter((el) => el.checkVisibility() && !el.closest("[popover]"));
+        return seen.filter((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !el.contains(hit) || r.left < 0 || r.right > innerWidth + 0.5; }).map((el) => el.id || el.textContent.trim()); })()`);
+      check(covered.length === 0, `${at}: nothing in the top bar is covered or off the side`, covered.join());
+      const name = await page.eval(`(() => { const r = document.querySelector("#docSwitch").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width }; })()`);
+      if (size > 16) check(name.width >= 5 * size, `${at}: the top bar has room for the script's name`, name.width);
+      await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: name.x, y: name.y }] });
+      await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else await click(page, "#docSwitch");
     await until(`document.querySelector("#scriptMenu").matches(":popover-open") && document.querySelector("#menuDeleted").checkVisibility() && document.querySelector("#scriptList .scripts__open")`, "the script menu");
     await sleep(250); // its fade
     const menu = await sizes("#scriptMenu", "the script menu");
@@ -153,7 +161,7 @@ async function round({ width, height, touch, size }) {
 
 const phone = { height: 844, touch: true };
 await Promise.all([{ width: 390, size: 16, ...phone }, { width: 390, size: 32, ...phone }, { width: 320, size: 16, ...phone },
-  { width: 320, size: 32, ...phone }, { width: 1280, height: 900, touch: false, size: 16 }].map(round));
+  { width: 320, size: 32, ...phone }, { width: 390, size: 20, ...phone }, { width: 390, size: 24, ...phone }, { width: 1280, height: 900, touch: false, size: 16 }].map(round));
 console.error(`took ${Math.round((Date.now() - total) / 1000)} s`);
 console.log(`RESULT: ${failures ? "fail" : "ok"} smoke-unsaved, ${failures} failed`);
 process.exit(failures ? 1 : 0);
