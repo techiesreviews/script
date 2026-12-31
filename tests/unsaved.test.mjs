@@ -25,6 +25,9 @@ const old = (id, r, parent) => ({ version: 1, name, id, rev: r, parent, text: "S
 const v1 = id => "pendingScript:v1:" + id;
 const draft = { text: "# Script\r\n\r\n🐝 e\u0301\n", asks: [note], at: 1, broll: { B1: true } };
 const tab = "a123456789";
+// A Deleted scripts record as Delete writes it. Tests that join or hide copies start from a whole one.
+const deletedRecord = (id, title, local, extra) => ["deletedScript:" + id,
+  { id, name: title, date: 1, history: { name: title, browser: true, at: 1 }, local, link: undefined, list: undefined, ...extra }];
 
 test("a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner", async () => {
   const a = old(first, rev(2), rev(3)), b = { ...old(rev(4), rev(4), rev(3)), forkOf: first };
@@ -128,10 +131,11 @@ test("corrupt and unknown slots are counted beside intact ones, never promoted, 
     [["draft:" + name, draft], ["tabDraft:" + tab + ":bad.md", { text: "partial" }]]);
   f.local.set("script-editor:draft:broken.md", "{");
   const { invalid, unsupported, items } = await f.scan();
-  assert.equal(invalid, 3);
+  assert.equal(invalid, 2);
   assert.equal(unsupported, 1);
-  assert.equal(items.length, 3);
-  assert.deepEqual(await items.at(-1).read(), draft);
+  assert.equal(items.length, 4);
+  assert.deepEqual(await items[2].read(), draft);
+  assert.deepEqual(await items[3].read(), { text: "partial" }); // its words can be read, so they are shown
   assert.equal(f.calls.writes, 0);
 });
 
@@ -164,15 +168,15 @@ for (const [what, scriptKey, shown] of keptUnder) {
 }
 
 test("copies made by a restore and copies kept with a deleted script are readable until the restore is complete", async () => {
-  const record = { id: first, name: "My talk.md", history: { name: "talk.md" }, link: { handle: {} },
+  const record = { id: first, name: "talk.md", date: 1, history: { name: "talk.md", browser: true }, link: { handle: {} },
     local: [["draft:", JSON.stringify(draft)], ["tabDraft:" + tab + ":", JSON.stringify({ ...draft, text: "Second" })], ["brollList:", "\"shots\""]] };
   const slot = "tabDraft:restore" + first.replaceAll("-", "") + "-0:talk-restored-" + restoredId + ".md";
   const f = fixture([["deletedScript:" + first, record]], [[slot, draft]]);
   let { items } = await f.scan();
-  assert.deepEqual(items.map(i => [i.name, i.kind]), [["talk.md", "uncertain"], ["My talk.md", "deleted"]]);
+  assert.deepEqual(items.map(i => [i.name, i.kind]), [["talk.md", "uncertain"], ["talk.md", "deleted"]]);
   assert.deepEqual(await items[1].read(), { ...draft, text: "Second" }); // the first is the same draft as the restored one
   const [, before] = items;
-  f.rows.get("deletedScript:" + first).restoredAs = "talk-restored-" + restoredId + ".md";
+  Object.assign(f.rows.get("deletedScript:" + first), { restoring: false, restoredAs: "talk-restored-" + restoredId + ".md" });
   assert.equal(await before.read(), null);
   ({ items } = await f.scan());
   assert.equal(items.length, 1);
@@ -181,11 +185,19 @@ test("copies made by a restore and copies kept with a deleted script are readabl
 
 test("a deleted script still on its way out shows each of its copies once, and an open tab keeps its own", async () => {
   const raw = JSON.stringify(draft);
-  const f = fixture([["deletedScript:x", { name, local: [["draft:", raw], ["tabDraft:" + tab + ":", raw]] }]], [["draft:" + name, draft]]);
+  const f = fixture([deletedRecord(first, name, [["draft:", raw], ["tabDraft:" + tab + ":", raw]])], [["draft:" + name, draft], ["tabDraft:" + tab + ":" + name, draft]]);
   f.env.locks.query = async () => ({ held: [{ name: "script-editor:file-in-use:tab:" + tab }], pending: [] });
-  const result = await f.scan();
+  let result = await f.scan();
   assert.equal(result.items.length, 1);
-  assert.equal(result.active, 1);
+  assert.equal(result.active, 1, "one open draft is counted once");
+  // The tab went on with other words, or took its copy away: nothing but the record holds these.
+  for (const change of [() => f.local.set("script-editor:tabDraft:" + tab + ":" + name, JSON.stringify({ ...draft, text: "Later" })),
+    () => f.local.delete("script-editor:tabDraft:" + tab + ":" + name)]) {
+    change();
+    result = await f.scan();
+    assert.deepEqual(result.items.map(i => i.kind), ["shared", "deleted"]);
+    assert.deepEqual(await result.items[1].read(), draft);
+  }
 });
 
 test("a deleted script's draft and a later draft under the same name are both shown when their words differ", async () => {
@@ -519,8 +531,9 @@ const twice = (...texts) => ["deletedScript:" + first, { name, local: texts.map(
 test("two drafts under one storage key in a damaged Deleted scripts record each open and download their own words", async () => {
   const f = fixture([twice("First", "Second", "Second")]);
   const page = await openReader(f.scan);
-  assert.equal(page.buttons().length, 2);
-  for (const [index, text] of ["First", "Second"].entries()) {
+  // A list that holds one key twice is damaged, so not even its two equal copies become one.
+  assert.equal(page.buttons().length, 3);
+  for (const [index, text] of ["First", "Second", "Second"].entries()) {
     await page.buttons()[index].click();
     assert.equal(page.words.textContent, text);
     await page.markdown.click();
@@ -561,15 +574,16 @@ const again = "b3210000-0000-4000-8000-00000000000b";
 const restoredSlot = (id, talk) => restoredKey(id, 0, talk);
 test("one draft that went through Delete and Restore more than once is shown once, and other words stay", async () => {
   const raw = JSON.stringify(draft), [a, b] = ["a", "b"].map(end => "talk-restored-" + restoredId.slice(0, -1) + end + ".md");
-  const one = (extra) => ["deletedScript:" + first, { name: "talk.md", local: [["draft:", raw]], ...extra }];
-  const two = ["deletedScript:" + again, { name: "talk.md", history: { name: a }, local: [[restoredSlot(first, ""), raw]] }];
+  const one = (extra) => deletedRecord(first, "talk.md", [["draft:", raw]], extra);
+  const two = deletedRecord(again, "talk.md", [[restoredSlot(first, ""), raw]], { history: { name: a, browser: true } });
+  const same = deletedRecord(again, "talk.md", [["draft:", raw]]);
   for (const [what, records, slots] of [
-    ["the second Restore stopped", [one({ restoredAs: a }), two], [restoredSlot(again, b)]],
+    ["the second Restore stopped", [one({ restoring: false, restoredAs: a }), two], [restoredSlot(again, b)]],
     ["the first record is gone", [two], [restoredSlot(again, b)]],
     ["both Restores stopped before their last step", [one(), two], [restoredSlot(again, b)]],
     ["the second Delete stopped too", [one(), two], [restoredSlot(first, a), restoredSlot(again, b)]],
-    ["a first Delete stopped, a second one was restored", [one(), ["deletedScript:" + again, one()[1]]], ["draft:talk.md", restoredSlot(again, b)]],
-    ["the same, with the records the other way round", [one(), ["deletedScript:" + again, one()[1]]], ["draft:talk.md", restoredSlot(first, b)]],
+    ["a first Delete stopped, a second one was restored", [one(), same], ["draft:talk.md", restoredSlot(again, b)]],
+    ["the same, with the records the other way round", [one(), same], ["draft:talk.md", restoredSlot(first, b)]],
   ]) {
     assert.equal((await fixture(records, slots.map(slot => [slot, draft])).scan()).items.length, 1, what);
     const { items } = await fixture(records, slots.map((slot, i) => [slot, i ? draft : { ...draft, text: "Later" }])).scan();
@@ -639,4 +653,90 @@ test("a record whose id lost its dashes keeps its copies apart from the real one
   const { items } = await fixture([["deletedScript:" + first, { name: "one.md", local: [["draft:", raw]] }],
     ["deletedScript:" + first.replaceAll("-", ""), { name: "two.md", local: [["draft:", raw]] }]]).scan();
   assert.deepEqual(items.map(i => i.name), ["one.md", "two.md"]);
+});
+
+const titled = end => "talk-restored-" + restoredId.slice(0, -1) + end + ".md";
+// Every value a field can be damaged to, and the field gone.
+const wrong = [undefined, null, true, false, 0, -1, 1.5, NaN, Infinity, 1n, "", " ", "x", "other.md", [], {}, [[]], new Date(0), first, again];
+// Each path in a record, down to every part of its history and of each draft's entry.
+function* paths(v, at = []) {
+  if (at.length) yield at;
+  if (v !== null && typeof v === "object") for (const k of Object.keys(v)) yield* paths(v[k], [...at, k]);
+}
+function* damages(value) {
+  for (const path of paths(value)) for (const bad of [...wrong, "gone"]) {
+    const copy = structuredClone(value), last = path.at(-1);
+    let parent = copy;
+    for (const k of path.slice(0, -1)) parent = parent[k];
+    if (Object.is(parent[last], bad)) continue;
+    if (bad === "gone") delete parent[last]; else parent[last] = structuredClone(bad);
+    yield [path.join(".") + " = " + String(typeof bad === "object" ? JSON.stringify(bad) : bad), copy, path];
+  }
+  for (const extra of ["version", "restoredas", "other"]) yield ["extra " + extra, { ...structuredClone(value), [extra]: true }, [extra]];
+}
+
+test("no damage to any one field of a Deleted scripts record makes a draft disappear", async () => {
+  // Three scripts with the very same words, so that any wrong join hides one of them.
+  const raw = JSON.stringify(draft), more = JSON.stringify({ ...draft, text: "More" });
+  const others = [["draft:other.md", draft], [restoredSlot(first, titled("c")), draft], ["draft:x", draft]];
+  const base = { id: again, name: "talk.md", date: 1, since: 2, history: { name: "talk.md", browser: true, at: 1 },
+    link: { name: "Shots" }, list: ["B1"], restoring: true, local: [["draft:", raw], ["tabDraft:" + tab + ":", more]] };
+  const texts = async f => {
+    const got = [];
+    for (const item of (await f.scan()).items) got.push([item.name, (await item.read())?.text]);
+    return got;
+  };
+  let count = 0;
+  for (const [what, record, path] of damages(base)) {
+    // The words themselves are gone when their own entry is.
+    const lost = path[0] === "local" && (path.length === 1 || path.length === 2 || path[2] === "1");
+    const got = await texts(fixture([["deletedScript:" + again, record]], others));
+    for (const [slot] of others) {
+      const shown = slot.startsWith("draft:") ? slot.slice(6) : "talk.md";
+      assert.ok(got.some(([n, t]) => n === shown && t === draft.text), what + ": " + slot);
+    }
+    if (!lost) {
+      assert.equal(got.filter(([, t]) => t === draft.text).length, 4, what + ": the record's own copy");
+      assert.ok(got.some(([, t]) => t === "More"), what + ": its second draft");
+    } else if (path[1] === "0") assert.ok(got.some(([, t]) => t === "More"), what + ": the entry beside it");
+    count++;
+  }
+  assert.ok(count > 250, count);
+});
+
+test("only a whole record that says where its script went back to stands in for its drafts", async () => {
+  const raw = JSON.stringify(draft);
+  const done = { id: again, name: "talk.md", date: 1, since: 2, history: { name: "talk.md", browser: true, at: 1 },
+    link: { name: "Shots" }, list: ["B1"], restoring: false, restoredAs: titled("a"), local: [["draft:", raw]] };
+  const shown = async record => (await fixture([["deletedScript:" + again, record]]).scan()).items.length;
+  assert.equal(await shown(done), 0);
+  // These say nothing about the draft or about the Restore, so a value of another kind there raises no doubt.
+  const free = /^(?:link|list|history\.at)(?:\.|$)|^(?:since) = (?:undefined|gone)|^date = null|^history = undefined|^history = gone/;
+  for (const [what, record, path] of damages(done)) {
+    if (path[0] === "local" && (path.length < 3 || path[2] === "1")) continue; // no words left
+    if (free.test(what) || free.test(path.join("."))) continue;
+    assert.equal(await shown(record), 1, what);
+  }
+  for (const restoredAs of ["talk.md", "other-restored-" + restoredId + ".md", titled("a") + ".txt", titled("a").toUpperCase(), titled("a").replace("4000", "1000"), " " + titled("a")]) {
+    assert.equal(await shown({ ...done, restoredAs }), 1, restoredAs);
+  }
+});
+
+test("a draft with a damaged key or damaged details still shows its words", async () => {
+  for (const [slot, value] of [
+    ["tabDraft:" + tab + ":a.md", { text: "Words" }], ["draft:a.md", { ...draft, text: "Words", at: "x" }],
+    ["draft:a.md", { ...draft, text: "Words", asks: "x" }], ["draft:a.md", { ...draft, text: "Words", asks: [null, { answer: 1 }] }],
+    ["draft:a.md", { ...draft, text: "Words", broll: 1, other: true }], ["draft:a.md", { ...draft, text: "Words", version: 9 }],
+    ["tabDraft:" + tab + "-bad:a.md", { ...draft, text: "Words" }], ["tabDraft:?:a.md", { ...draft, text: "Words" }],
+    ["tabDraft:a.md", { ...draft, text: "Words" }], ["draft:", { ...draft, text: "Words" }],
+  ]) {
+    const f = fixture([], [[slot, value]]);
+    // The first part of a damaged key can look like an open tab.
+    if (!slot.startsWith("tabDraft:" + tab + ":")) f.env.locks.query = async () => ({ held: [{ name: "script-editor:file-in-use:tab:" + tab }], pending: [] });
+    const page = await openReader(f.scan);
+    assert.equal(page.buttons().length, 1, slot);
+    assert.doesNotMatch(page.buttons()[0].children[1].textContent, /Invalid/);
+    await page.buttons()[0].click();
+    assert.equal(page.words.textContent, "Words", slot);
+  }
 });

@@ -1,6 +1,6 @@
 // The holding directory is a sibling of scripts, never part of its inventory or export.
 // Save the record before the move. Keep the backup after a verified restore until normal expiry.
-import { restoredKey } from "./restored-key.js";
+import { restoredFrom, restoredKey, restoredName } from "./restored-key.js";
 export const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const record = id => "deletedScript:" + id;
 const pending = name => "pendingRestore:" + name;
@@ -10,24 +10,7 @@ const validId = id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
 
 // Never reserve the old path, even when it looks free. A competing empty file there
 // would be indistinguishable from our own reservation. Use fresh randomness on every try.
-function restoredName(original) {
-  const dot = original.lastIndexOf(".");
-  const extension = dot > 0 ? original.slice(dot) : ".md";
-  const title = (dot > 0 ? original.slice(0, dot) : original).replace(/-restored-[a-f0-9]{32}$/i, "");
-  const suffix = "-restored-" + crypto.randomUUID().replaceAll("-", "");
-  // Keep the editor's 100-unit base and fit the whole filename in 255 UTF-8 bytes.
-  const encoder = new TextEncoder();
-  let room = 255 - encoder.encode(suffix + extension).length;
-  let stem = "";
-  for (const letter of title || "Script") {
-    const size = encoder.encode(letter).length;
-    if (size > room || stem.length + letter.length + suffix.length > 100) break;
-    stem += letter;
-    room -= size;
-  }
-  if (!stem) throw new Error("Script extension too long");
-  return stem.trimEnd() + suffix + extension;
-}
+const freshName = original => restoredName(original, crypto.randomUUID().replaceAll("-", ""));
 
 // Never expire on the device clock alone. A stale response, an offline tab or a large clock
 // discrepancy postpones cleanup. No script information leaves the browser.
@@ -156,8 +139,12 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
 
   // If the browser kept the file but lost the index, still offer its words. An unknown
   // date cannot start expiry. A failed read propagates so a retry can recover the details.
+  // The same for a damaged record: the file is held under this id, and only a name Restore gives says it is back.
   async function details(id) {
-    return await idb.read(record(id)) ?? { id, name: "Recovered-" + id + ".md", date: null, local: [] };
+    const lost = { id, name: "Recovered-" + id + ".md", date: null, local: [] }, item = await idb.read(record(id));
+    if (item === null || typeof item !== "object") return lost;
+    const name = typeof item.name === "string" && item.name.trim() ? item.name : lost.name;
+    return { ...item, id, name, restoredAs: item.restoring === false && restoredFrom(item.restoredAs, name) ? item.restoredAs : undefined };
   }
 
   async function* heldIds() {
@@ -171,7 +158,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     const items = [];
     for await (const id of heldIds()) {
       const item = await details(id);
-      if (item.id === id && !item.restoredAs) items.push({ id, name: item.name, date: item.date });
+      if (!item.restoredAs) items.push({ id, name: item.name, date: item.date });
       if (firstOnly && items.length) break;
     }
     // Damaged or unknown: last, below every date. A date lies within 8.64e15 ms of 1970.
@@ -279,7 +266,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     return forItem(id, async () => {
       const folder = await holding(false), dest = await dir();
       const item = await details(id);
-      if (!folder || item?.id !== id || item.restoredAs) throw new Error("No longer in Deleted scripts");
+      if (!folder || item.restoredAs) throw new Error("No longer in Deleted scripts");
       const handle = await folder.getFileHandle(id);
       await idb.put(record(id), { ...item, restoring: true });
       const source = await exclusiveWriter(handle);
@@ -288,7 +275,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       catch (error) { await cancelWriter(source); throw error; }
       await source.abort();
       for (let i = 0; i < 8; i++) {
-        const name = restoredName(item.name);
+        const name = freshName(item.name);
         if (name.toLowerCase() === item.name.toLowerCase() || await exists(dest, name) || await taken(name)) continue;
         const placed = await exclusive("script:" + name, () => forName(name, () => copyToFreeName(dest, name, bytes, item)));
         if (placed) return name;

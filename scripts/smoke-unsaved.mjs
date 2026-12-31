@@ -29,7 +29,8 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
   const restored = (id, name) => "tabDraft:restore" + id.replaceAll("-", "") + "-0:" + name;
   const once = JSON.stringify(draft("Shown once"));
   put("draft:" + UNBROKEN, draft("Unbroken words", { broll: { handle: true }, at: 8.64e15 + 1 }));
-  put(restored(TWO, "walk-b.md"), draft("Shown once"));
+  const back = (id) => "walk-restored-" + id.replaceAll("-", "") + ".md";
+  put(restored(TWO, back(HELD)), draft("Shown once"));
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("script-editor", 1);
     open.onerror = reject;
@@ -38,7 +39,7 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
       const tx = open.result.transaction("handles", "readwrite"), store = tx.objectStore("handles");
       const record = (id, item) => store.put({ id, date: 1700000000000, ...item }, "deletedScript:" + id);
       record(ONE, { name: LONG, local: [["draft:", JSON.stringify(draft("First words"))], ["draft:", JSON.stringify(draft("Second words"))]] });
-      record(TWO, { name: "walk.md", history: { name: "walk-a.md" }, local: [[restored(ONE, ""), once]] });
+      record(TWO, { name: "walk.md", history: { name: back(ONE), browser: true, at: 1 }, local: [[restored(ONE, ""), once]] });
       record(HELD, { name: LONG, local: [] });
       tx.onerror = reject;
       tx.oncomplete = async () => {
@@ -47,6 +48,9 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
         const writer = await (await folder.getFileHandle(HELD, { create: true })).createWritable();
         await writer.write("# Made up\n");
         await writer.close();
+        const other = await (await (await root.getDirectoryHandle("scripts", { create: true })).getFileHandle("another.md", { create: true })).createWritable();
+        await other.write("# Another\n");
+        await other.close();
         resolve(true);
       };
     };
@@ -57,7 +61,7 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
 // Measured against the phone's own width: a page that runs off the side makes innerWidth grow along.
 const measure = (part, width) => `(() => {
   const inside = [...document.querySelectorAll(${JSON.stringify(part)} + " :is(button, a, summary)")].filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length);
-  const rows = inside.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim().slice(0, 40) || el.getAttribute("aria-label"), small: el.matches(".icon-btn"), height: r.height, left: r.left, right: r.right, cut: el.scrollWidth > el.clientWidth + 1 }; });
+  const rows = inside.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim().slice(0, 40) || el.getAttribute("aria-label"), height: r.height, width: r.width, left: r.left, right: r.right, cut: !!el.textContent.trim() && el.scrollWidth > el.clientWidth + 1 }; });
   return { rows, wide: document.documentElement.scrollWidth - ${width} };
 })()`;
 
@@ -74,9 +78,10 @@ async function round({ width, height, touch, size }) {
   };
   const sizes = async (part, what) => {
     const { rows, wide } = await page.eval(measure(part, width));
-    const own = rows.filter((r) => !r.small);
+    const own = rows;
     check(own.length > 0, `${at}: ${what} has something to press`);
     if (touch) check(own.every((r) => r.height >= 43.99), `${at}: everything to press in ${what} is at least 44 px high`, JSON.stringify(own.filter((r) => r.height < 43.99)));
+    if (touch) check(own.every((r) => r.width >= 43.99), `${at}: everything to press in ${what} is at least 44 px wide`, JSON.stringify(own.filter((r) => r.width < 43.99)));
     check(wide <= 0 && rows.every((r) => r.left >= 0 && r.right <= width + 0.5 && !r.cut), `${at}: nothing in ${what} runs off the side`, JSON.stringify([wide, rows.filter((r) => r.cut || r.right > width)]));
     return own;
   };
@@ -152,6 +157,7 @@ async function round({ width, height, touch, size }) {
     // With larger text a script's row takes a second line for its Browser tag, so its name stays readable.
     const heights = await page.eval(`[...document.querySelectorAll("#scriptMenu ${size > 16 ? ".menu-action" : ":is(.menu-action, .scripts__open)"}")].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect().height)`);
     check(heights.length > 2 && new Set(heights.map((h) => Math.round(h))).size === 1, `${at}: the rows of the script menu have one height`, JSON.stringify(heights));
+    check(menu.some((r) => r.text === "Delete another.md"), `${at}: the menu has a script with its ×`, JSON.stringify(menu.map((r) => r.text)));
     await grows("#scriptMenu :is(.menu-action, .scripts__open)", "the script menu");
     const name = await page.eval(`document.querySelector("#scriptList .scripts__name").getBoundingClientRect().width`);
     check(name >= 6 * size, `${at}: the script menu shows the script's name`, name);

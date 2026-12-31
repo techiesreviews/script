@@ -828,3 +828,20 @@ test("a damaged date never stops the list of Deleted scripts, which stays newest
   }
   assert.deepEqual((await m.deleted.list()).map(item => item.name), ["1.md", "5.md", "3.md", "0.md", "2.md", "4.md"]);
 });
+
+test("a held script stays in Deleted scripts and can be restored when its record is damaged", async () => {
+  const id = "b3210000-0000-4000-8000-000000000001", raw = JSON.stringify({ text: "Kept", at: 1, asks: [] });
+  for (const damage of [{ restoredAs: true }, { restoredAs: "beta.md" }, { restoring: false, restoredAs: "other-restored-" + "b321000000004000800000000000000a.md" },
+    { id: "b3210000-0000-4000-8000-000000000002" }, { id: undefined }, { name: undefined }, { name: 1 }]) {
+    const m = setup();
+    m.trash.set(id, file("held"));
+    m.db.set("deletedScript:" + id, { id, name, date: 1, local: [["draft:", raw]], ...damage });
+    const [item] = await m.deleted.list();
+    assert.equal(item?.id, id, JSON.stringify(damage));
+    assert.equal(typeof item.name, "string");
+    const back = await m.deleted.restore(id);
+    assert.equal(await m.live.get(back).text(), "held");
+    assert.deepEqual(restoredDrafts(m, back), [raw]);
+    assert.deepEqual(await m.deleted.list(), [], "gone from the list once it is back");
+  }
+});
