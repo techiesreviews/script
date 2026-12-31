@@ -1122,6 +1122,7 @@
 ✔ one draft that went through Delete and Restore more than once is shown once, and other words stay
 ✔ the same words in unrelated scripts stay separate copies
 ✔ no damaged key in a Deleted scripts record makes one copy of two unrelated scripts
+✔ a key that only looks whole, or a list that is damaged, joins nothing: every copy stays readable
 ✔ a record whose id lost its dashes keeps its copies apart from the real one's
 ✔ video folder: the files carry the video-folder names
 ✔ video folder: the script is saved word for word, and the prompter files are the prompter export, twice the same
@@ -1180,9 +1181,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1178
+ℹ tests 1179
 ℹ suites 0
-ℹ pass 1178
+ℹ pass 1179
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
