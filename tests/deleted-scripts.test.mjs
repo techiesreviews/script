@@ -832,7 +832,7 @@ test("a damaged date never stops the list of Deleted scripts, which stays newest
 test("a held script stays in Deleted scripts and can be restored when its record is damaged", async () => {
   const id = "b3210000-0000-4000-8000-000000000001", raw = JSON.stringify({ text: "Kept", at: 1, asks: [] });
   for (const damage of [{ restoredAs: true }, { restoredAs: "beta.md" }, { restoring: false, restoredAs: "other-restored-" + "b321000000004000800000000000000a.md" },
-    { id: "b3210000-0000-4000-8000-000000000002" }, { id: undefined }, { name: undefined }, { name: 1 }]) {
+    { id: undefined }, { name: undefined }, { name: 1 }]) {
     const m = setup();
     m.trash.set(id, file("held"));
     m.db.set("deletedScript:" + id, { id, name, date: 1, local: [["draft:", raw]], ...damage });
@@ -843,5 +843,30 @@ test("a held script stays in Deleted scripts and can be restored when its record
     assert.equal(await m.live.get(back).text(), "held");
     assert.deepEqual(restoredDrafts(m, back), [raw]);
     assert.deepEqual(await m.deleted.list(), [], "gone from the list once it is back");
+  }
+});
+
+test("a held script whose record names another id comes back on its own, and that record keeps its details", async () => {
+  const id = "b3210000-0000-4000-8000-000000000001", raw = JSON.stringify({ text: "Of another script", at: 1, asks: [] });
+  for (const other of ["b3210000-0000-4000-8000-000000000002", null, 1]) {
+    const m = setup(), details = { id: other, name: "other.md", date: 1, history: { name: "other.md", browser: true, at: 5 },
+      local: [["draft:", raw], ["brollList:", "[\"B1\"]"]], link: { name: "Shots" }, list: ["B1"] };
+    m.trash.set(id, file("held"));
+    m.db.set("deletedScript:" + id, structuredClone(details));
+    assert.deepEqual(await m.deleted.list(), [{ id, name: "Recovered-" + id + ".md", date: null }]);
+    m.hooks.historyQuota = true;
+    await assert.rejects(m.deleted.restore(id));
+    m.hooks.historyQuota = false;
+    const back = await m.restart().restore(id);
+    assert.match(back, /^Recovered-/);
+    assert.equal(await m.live.get(back).text(), "held");
+    assert.deepEqual(restoredDrafts(m, back), []);
+    assert.equal(m.db.get("broll:" + back) ?? null, null);
+    assert.equal(m.db.get("brollList:" + back) ?? null, null);
+    assert.equal(m.db.get("recent").find(r => r.name === back).at === 5, false);
+    assert.deepEqual(m.db.get("deletedScript:" + id), { ...details, restoring: false, restoredAs: back });
+    assert.deepEqual(await m.restart().list(), [], "gone from the list once it is back");
+    const { items } = await fixture([["deletedScript:" + id, m.db.get("deletedScript:" + id)]]).scan();
+    assert.deepEqual(items.map(i => i.name), ["other.md"], "its draft can still be read");
   }
 });
