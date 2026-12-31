@@ -3,6 +3,7 @@
 RESULT: ok smoke-unsaved, 0 failed
 ok 1280 px: Deleted scripts has something to press
 ok 1280 px: Deleted scripts shows which script each row restores
+ok 1280 px: Esc on Deleted scripts brings the menu back
 ok 1280 px: an open copy has something to press
 ok 1280 px: every copy shows and saves its own words
 ok 1280 px: four copies are listed, one of them for the draft that was restored twice
@@ -12,20 +13,32 @@ ok 1280 px: nothing in the list runs off the side
 ok 1280 px: nothing in the opening screen runs off the side
 ok 1280 px: nothing in the script menu runs off the side
 ok 1280 px: the list has something to press
+ok 1280 px: the menu has a script with its ×
 ok 1280 px: the opening screen has something to press
 ok 1280 px: the rows of the script menu have one height
 ok 1280 px: the script menu has something to press
 ok 1280 px: the script menu keeps its height without touch
+ok 1280 px: the script menu shows the script's name
+ok 1280 px: the text of Deleted scripts grows with the browser's text size
+ok 1280 px: the text of the list grows with the browser's text size
+ok 1280 px: the text of the script menu grows with the browser's text size
 ok 1280 px: the text size is set
+ok 320 px, text 2 times as large: Deleted scripts does not lie over the open menu
 ok 320 px, text 2 times as large: Deleted scripts has something to press
 ok 320 px, text 2 times as large: Deleted scripts shows which script each row restores
+ok 320 px, text 2 times as large: Esc on Deleted scripts brings the menu back
 ok 320 px, text 2 times as large: an open copy has something to press
 ok 320 px, text 2 times as large: every copy shows and saves its own words
 ok 320 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px high
+ok 320 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px wide
 ok 320 px, text 2 times as large: everything to press in an open copy is at least 44 px high
+ok 320 px, text 2 times as large: everything to press in an open copy is at least 44 px wide
 ok 320 px, text 2 times as large: everything to press in the list is at least 44 px high
+ok 320 px, text 2 times as large: everything to press in the list is at least 44 px wide
 ok 320 px, text 2 times as large: everything to press in the opening screen is at least 44 px high
+ok 320 px, text 2 times as large: everything to press in the opening screen is at least 44 px wide
 ok 320 px, text 2 times as large: everything to press in the script menu is at least 44 px high
+ok 320 px, text 2 times as large: everything to press in the script menu is at least 44 px wide
 ok 320 px, text 2 times as large: four copies are listed, one of them for the draft that was restored twice
 ok 320 px, text 2 times as large: nothing in Deleted scripts runs off the side
 ok 320 px, text 2 times as large: nothing in an open copy runs off the side
@@ -34,20 +47,31 @@ ok 320 px, text 2 times as large: nothing in the opening screen runs off the sid
 ok 320 px, text 2 times as large: nothing in the script menu runs off the side
 ok 320 px, text 2 times as large: nothing in the top bar is covered or off the side
 ok 320 px, text 2 times as large: the list has something to press
+ok 320 px, text 2 times as large: the menu has a script with its ×
 ok 320 px, text 2 times as large: the opening screen has something to press
 ok 320 px, text 2 times as large: the rows of the script menu have one height
 ok 320 px, text 2 times as large: the script menu has something to press
+ok 320 px, text 2 times as large: the script menu shows the script's name
+ok 320 px, text 2 times as large: the text of Deleted scripts grows with the browser's text size
+ok 320 px, text 2 times as large: the text of the list grows with the browser's text size
+ok 320 px, text 2 times as large: the text of the script menu grows with the browser's text size
 ok 320 px, text 2 times as large: the text size is set
 ok 320 px, text 2 times as large: the top bar has room for the script's name
 ok 320 px: Deleted scripts has something to press
 ok 320 px: Deleted scripts shows which script each row restores
+ok 320 px: Esc on Deleted scripts brings the menu back
 ok 320 px: an open copy has something to press
 ok 320 px: every copy shows and saves its own words
 ok 320 px: everything to press in Deleted scripts is at least 44 px high
+ok 320 px: everything to press in Deleted scripts is at least 44 px wide
 ok 320 px: everything to press in an open copy is at least 44 px high
+ok 320 px: everything to press in an open copy is at least 44 px wide
 ok 320 px: everything to press in the list is at least 44 px high
+ok 320 px: everything to press in the list is at least 44 px wide
 ok 320 px: everything to press in the opening screen is at least 44 px high
+ok 320 px: everything to press in the opening screen is at least 44 px wide
 ok 320 px: everything to press in the script menu is at least 44 px high
+ok 320 px: everything to press in the script menu is at least 44 px wide
 ok 320 px: four copies are listed, one of them for the draft that was restored twice
 ok 320 px: nothing in Deleted scripts runs off the side
 ok 320 px: nothing in an open copy runs off the side
@@ -56,19 +80,30 @@ ok 320 px: nothing in the opening screen runs off the side
 ok 320 px: nothing in the script menu runs off the side
 ok 320 px: nothing in the top bar is covered or off the side
 ok 320 px: the list has something to press
+ok 320 px: the menu has a script with its ×
 ok 320 px: the opening screen has something to press
 ok 320 px: the rows of the script menu have one height
 ok 320 px: the script menu has something to press
+ok 320 px: the script menu shows the script's name
+ok 320 px: the text of Deleted scripts grows with the browser's text size
+ok 320 px: the text of the list grows with the browser's text size
+ok 320 px: the text of the script menu grows with the browser's text size
 ok 320 px: the text size is set
 ok 390 px, text 1.25 times as large: Deleted scripts has something to press
 ok 390 px, text 1.25 times as large: Deleted scripts shows which script each row restores
+ok 390 px, text 1.25 times as large: Esc on Deleted scripts brings the menu back
 ok 390 px, text 1.25 times as large: an open copy has something to press
 ok 390 px, text 1.25 times as large: every copy shows and saves its own words
 ok 390 px, text 1.25 times as large: everything to press in Deleted scripts is at least 44 px high
+ok 390 px, text 1.25 times as large: everything to press in Deleted scripts is at least 44 px wide
 ok 390 px, text 1.25 times as large: everything to press in an open copy is at least 44 px high
+ok 390 px, text 1.25 times as large: everything to press in an open copy is at least 44 px wide
 ok 390 px, text 1.25 times as large: everything to press in the list is at least 44 px high
+ok 390 px, text 1.25 times as large: everything to press in the list is at least 44 px wide
 ok 390 px, text 1.25 times as large: everything to press in the opening screen is at least 44 px high
+ok 390 px, text 1.25 times as large: everything to press in the opening screen is at least 44 px wide
 ok 390 px, text 1.25 times as large: everything to press in the script menu is at least 44 px high
+ok 390 px, text 1.25 times as large: everything to press in the script menu is at least 44 px wide
 ok 390 px, text 1.25 times as large: four copies are listed, one of them for the draft that was restored twice
 ok 390 px, text 1.25 times as large: nothing in Deleted scripts runs off the side
 ok 390 px, text 1.25 times as large: nothing in an open copy runs off the side
@@ -77,20 +112,31 @@ ok 390 px, text 1.25 times as large: nothing in the opening screen runs off the 
 ok 390 px, text 1.25 times as large: nothing in the script menu runs off the side
 ok 390 px, text 1.25 times as large: nothing in the top bar is covered or off the side
 ok 390 px, text 1.25 times as large: the list has something to press
+ok 390 px, text 1.25 times as large: the menu has a script with its ×
 ok 390 px, text 1.25 times as large: the opening screen has something to press
 ok 390 px, text 1.25 times as large: the rows of the script menu have one height
 ok 390 px, text 1.25 times as large: the script menu has something to press
+ok 390 px, text 1.25 times as large: the script menu shows the script's name
+ok 390 px, text 1.25 times as large: the text of Deleted scripts grows with the browser's text size
+ok 390 px, text 1.25 times as large: the text of the list grows with the browser's text size
+ok 390 px, text 1.25 times as large: the text of the script menu grows with the browser's text size
 ok 390 px, text 1.25 times as large: the text size is set
 ok 390 px, text 1.25 times as large: the top bar has room for the script's name
 ok 390 px, text 1.5 times as large: Deleted scripts has something to press
 ok 390 px, text 1.5 times as large: Deleted scripts shows which script each row restores
+ok 390 px, text 1.5 times as large: Esc on Deleted scripts brings the menu back
 ok 390 px, text 1.5 times as large: an open copy has something to press
 ok 390 px, text 1.5 times as large: every copy shows and saves its own words
 ok 390 px, text 1.5 times as large: everything to press in Deleted scripts is at least 44 px high
+ok 390 px, text 1.5 times as large: everything to press in Deleted scripts is at least 44 px wide
 ok 390 px, text 1.5 times as large: everything to press in an open copy is at least 44 px high
+ok 390 px, text 1.5 times as large: everything to press in an open copy is at least 44 px wide
 ok 390 px, text 1.5 times as large: everything to press in the list is at least 44 px high
+ok 390 px, text 1.5 times as large: everything to press in the list is at least 44 px wide
 ok 390 px, text 1.5 times as large: everything to press in the opening screen is at least 44 px high
+ok 390 px, text 1.5 times as large: everything to press in the opening screen is at least 44 px wide
 ok 390 px, text 1.5 times as large: everything to press in the script menu is at least 44 px high
+ok 390 px, text 1.5 times as large: everything to press in the script menu is at least 44 px wide
 ok 390 px, text 1.5 times as large: four copies are listed, one of them for the draft that was restored twice
 ok 390 px, text 1.5 times as large: nothing in Deleted scripts runs off the side
 ok 390 px, text 1.5 times as large: nothing in an open copy runs off the side
@@ -99,20 +145,32 @@ ok 390 px, text 1.5 times as large: nothing in the opening screen runs off the s
 ok 390 px, text 1.5 times as large: nothing in the script menu runs off the side
 ok 390 px, text 1.5 times as large: nothing in the top bar is covered or off the side
 ok 390 px, text 1.5 times as large: the list has something to press
+ok 390 px, text 1.5 times as large: the menu has a script with its ×
 ok 390 px, text 1.5 times as large: the opening screen has something to press
 ok 390 px, text 1.5 times as large: the rows of the script menu have one height
 ok 390 px, text 1.5 times as large: the script menu has something to press
+ok 390 px, text 1.5 times as large: the script menu shows the script's name
+ok 390 px, text 1.5 times as large: the text of Deleted scripts grows with the browser's text size
+ok 390 px, text 1.5 times as large: the text of the list grows with the browser's text size
+ok 390 px, text 1.5 times as large: the text of the script menu grows with the browser's text size
 ok 390 px, text 1.5 times as large: the text size is set
 ok 390 px, text 1.5 times as large: the top bar has room for the script's name
+ok 390 px, text 2 times as large: Deleted scripts does not lie over the open menu
 ok 390 px, text 2 times as large: Deleted scripts has something to press
 ok 390 px, text 2 times as large: Deleted scripts shows which script each row restores
+ok 390 px, text 2 times as large: Esc on Deleted scripts brings the menu back
 ok 390 px, text 2 times as large: an open copy has something to press
 ok 390 px, text 2 times as large: every copy shows and saves its own words
 ok 390 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px high
+ok 390 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px wide
 ok 390 px, text 2 times as large: everything to press in an open copy is at least 44 px high
+ok 390 px, text 2 times as large: everything to press in an open copy is at least 44 px wide
 ok 390 px, text 2 times as large: everything to press in the list is at least 44 px high
+ok 390 px, text 2 times as large: everything to press in the list is at least 44 px wide
 ok 390 px, text 2 times as large: everything to press in the opening screen is at least 44 px high
+ok 390 px, text 2 times as large: everything to press in the opening screen is at least 44 px wide
 ok 390 px, text 2 times as large: everything to press in the script menu is at least 44 px high
+ok 390 px, text 2 times as large: everything to press in the script menu is at least 44 px wide
 ok 390 px, text 2 times as large: four copies are listed, one of them for the draft that was restored twice
 ok 390 px, text 2 times as large: nothing in Deleted scripts runs off the side
 ok 390 px, text 2 times as large: nothing in an open copy runs off the side
@@ -121,20 +179,31 @@ ok 390 px, text 2 times as large: nothing in the opening screen runs off the sid
 ok 390 px, text 2 times as large: nothing in the script menu runs off the side
 ok 390 px, text 2 times as large: nothing in the top bar is covered or off the side
 ok 390 px, text 2 times as large: the list has something to press
+ok 390 px, text 2 times as large: the menu has a script with its ×
 ok 390 px, text 2 times as large: the opening screen has something to press
 ok 390 px, text 2 times as large: the rows of the script menu have one height
 ok 390 px, text 2 times as large: the script menu has something to press
+ok 390 px, text 2 times as large: the script menu shows the script's name
+ok 390 px, text 2 times as large: the text of Deleted scripts grows with the browser's text size
+ok 390 px, text 2 times as large: the text of the list grows with the browser's text size
+ok 390 px, text 2 times as large: the text of the script menu grows with the browser's text size
 ok 390 px, text 2 times as large: the text size is set
 ok 390 px, text 2 times as large: the top bar has room for the script's name
 ok 390 px: Deleted scripts has something to press
 ok 390 px: Deleted scripts shows which script each row restores
+ok 390 px: Esc on Deleted scripts brings the menu back
 ok 390 px: an open copy has something to press
 ok 390 px: every copy shows and saves its own words
 ok 390 px: everything to press in Deleted scripts is at least 44 px high
+ok 390 px: everything to press in Deleted scripts is at least 44 px wide
 ok 390 px: everything to press in an open copy is at least 44 px high
+ok 390 px: everything to press in an open copy is at least 44 px wide
 ok 390 px: everything to press in the list is at least 44 px high
+ok 390 px: everything to press in the list is at least 44 px wide
 ok 390 px: everything to press in the opening screen is at least 44 px high
+ok 390 px: everything to press in the opening screen is at least 44 px wide
 ok 390 px: everything to press in the script menu is at least 44 px high
+ok 390 px: everything to press in the script menu is at least 44 px wide
 ok 390 px: four copies are listed, one of them for the draft that was restored twice
 ok 390 px: nothing in Deleted scripts runs off the side
 ok 390 px: nothing in an open copy runs off the side
@@ -143,9 +212,14 @@ ok 390 px: nothing in the opening screen runs off the side
 ok 390 px: nothing in the script menu runs off the side
 ok 390 px: nothing in the top bar is covered or off the side
 ok 390 px: the list has something to press
+ok 390 px: the menu has a script with its ×
 ok 390 px: the opening screen has something to press
 ok 390 px: the rows of the script menu have one height
 ok 390 px: the script menu has something to press
+ok 390 px: the script menu shows the script's name
+ok 390 px: the text of Deleted scripts grows with the browser's text size
+ok 390 px: the text of the list grows with the browser's text size
+ok 390 px: the text of the script menu grows with the browser's text size
 ok 390 px: the text size is set
 ok file, 320 px, text 2 times as large: Allow saving fits on the screen
 ok file, 320 px, text 2 times as large: nothing covers Allow saving
