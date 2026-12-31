@@ -2,6 +2,7 @@
 # An earlier version of this check, run on 860b6f7 before the fixes, gave 13 failures.
 ok 1280 px: an open copy has something to press
 ok 1280 px: Deleted scripts has something to press
+ok 1280 px: Deleted scripts shows which script each row restores
 ok 1280 px: every copy shows and saves its own words
 ok 1280 px: four copies are listed, one of them for the draft that was restored twice
 ok 1280 px: nothing in an open copy runs off the side
@@ -17,8 +18,10 @@ ok 1280 px: the script menu keeps its height without touch
 ok 1280 px: the text size is set
 ok 320 px: an open copy has something to press
 ok 320 px: Deleted scripts has something to press
+ok 320 px: Deleted scripts shows which script each row restores
 ok 320 px, doubled text: an open copy has something to press
 ok 320 px, doubled text: Deleted scripts has something to press
+ok 320 px, doubled text: Deleted scripts shows which script each row restores
 ok 320 px, doubled text: every copy shows and saves its own words
 ok 320 px, doubled text: everything to press in an open copy is at least 44 px high
 ok 320 px, doubled text: everything to press in Deleted scripts is at least 44 px high
@@ -55,8 +58,10 @@ ok 320 px: the script menu has something to press
 ok 320 px: the text size is set
 ok 390 px: an open copy has something to press
 ok 390 px: Deleted scripts has something to press
+ok 390 px: Deleted scripts shows which script each row restores
 ok 390 px, doubled text: an open copy has something to press
 ok 390 px, doubled text: Deleted scripts has something to press
+ok 390 px, doubled text: Deleted scripts shows which script each row restores
 ok 390 px, doubled text: every copy shows and saves its own words
 ok 390 px, doubled text: everything to press in an open copy is at least 44 px high
 ok 390 px, doubled text: everything to press in Deleted scripts is at least 44 px high
