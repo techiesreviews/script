@@ -782,3 +782,36 @@ test("the Unsaved changes page reads the drafts a real Delete puts away and a re
   await m.restart().restore((await m.restart().list())[0].id);
   assert.deepEqual(await words(), [[name, "uncertain", "Older"], [name, "uncertain", "Newer"]]);
 });
+
+for (const how of ["at once", "at the second try", "while its own drafts stayed"]) {
+  test("after every single write of a Delete and a Restore that works " + how + ", each draft is on the Unsaved changes page once", async () => {
+    const m = setup(), kept = text => JSON.stringify({ text, at: 5, asks: [] });
+    m.raw.clear();
+    m.raw.set("draft:" + name, kept("Older"));
+    m.raw.set("tabDraft:a123456789:" + name, kept("Newer"));
+    // A B-roll link to another file makes Delete keep what it cannot compare.
+    if (how === "while its own drafts stayed") m.db.set("broll:" + name, { handle: { isSameEntry: async () => false } });
+    const states = [];
+    const note = () => states.push([[...m.db].filter(([k]) => /^(?:deletedScript|pendingRestore):/.test(k))
+      .map(([k, v]) => [k, v?.name ? { ...v, link: null } : v]), [...m.raw]]);
+    for (const map of [m.db, m.raw]) for (const write of ["set", "delete"]) {
+      const real = map[write].bind(map);
+      map[write] = (...args) => { const result = real(...args); note(); return result; };
+    }
+    note();
+    await m.remove();
+    const restore = async () => m.restart().restore((await m.restart().list())[0].id);
+    if (how === "at the second try") {
+      m.hooks.historyQuota = true;
+      await assert.rejects(restore());
+      m.hooks.historyQuota = false;
+    }
+    await restore();
+    assert.ok(states.length > 8);
+    for (const [records, slots] of states) {
+      const { items } = await fixture(records, slots.map(([k, v]) => [k, JSON.parse(v)])).scan(), words = [];
+      for (const i of items) words.push((await i.read()).text);
+      assert.deepEqual(words.sort(), ["Newer", "Older"], JSON.stringify([records, slots.map(([k]) => k)]));
+    }
+  });
+}

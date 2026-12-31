@@ -378,6 +378,9 @@
 ✔ a draft from the original tab arriving during restore keeps its own slot
 ✔ restoring a legacy B-roll list uses the guarded database write
 ✔ the Unsaved changes page reads the drafts a real Delete puts away and a real Restore brings back
+✔ after every single write of a Delete and a Restore that works at once, each draft is on the Unsaved changes page once
+✔ after every single write of a Delete and a Restore that works at the second try, each draft is on the Unsaved changes page once
+✔ after every single write of a Delete and a Restore that works while its own drafts stayed, each draft is on the Unsaved changes page once
 ✔ round-trips both fixtures exactly
 ✔ round-trips edge cases exactly
 ✔ 3 blank lines are kept in the separator
@@ -1083,9 +1086,12 @@
 ✔ unsaved words are listed and readable: a kind of key this page has never seen
 ✔ copies made by a restore and copies kept with a deleted script are readable until the restore is complete
 ✔ a deleted script still on its way out shows each of its copies once, and an open tab keeps its own
+✔ a deleted script's draft and a later draft under the same name are both shown when their words differ
+✔ a record whose key is not text is counted and hides nothing
 ✔ copies of open tabs are counted, never offered
 ✔ the page knows every kind of thing the editor's own code stores
 ✔ a kind of record this version does not know is counted and named, so the page is never called empty
+✔ an unknown kind is named by its first word only, never by a whole key
 ✔ one damaged record leaves every healthy copy readable
 ✔ no partial results on blocked
 ✔ no partial results on upgrade
@@ -1162,9 +1168,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1160
+ℹ tests 1166
 ℹ suites 0
-ℹ pass 1160
+ℹ pass 1166
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

@@ -64,8 +64,8 @@ function records(indexedDB, timeout, others) {
             if (done) return;
             try {
               // No B-roll links or recent scripts by name. The files' ids only give a copy its file's name.
-              const found = keys.result.filter(k => RECORDS[0].test(k));
-              others.push(...keys.result.map(String).filter(k => unknown(RECORDS, k)));
+              const found = keys.result.filter(k => typeof k === "string" && RECORDS[0].test(k));
+              others.push(...keys.result.map(k => typeof k === "string" ? k : "").filter(k => unknown(RECORDS, k)));
               expected = found.length;
               for (const key of found) {
                 const get = store.get(key);
