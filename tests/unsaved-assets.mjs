@@ -26,7 +26,8 @@ export function checkReaderAssets(read) {
   const modules = {
     "unsaved-page.js": ["unsaved.js", "suite/suite-nav.js"],
     "suite/suite-nav.js": [],
-    "unsaved.js": ["unsaved-store.js"],
+    "unsaved.js": ["restored-key.js", "unsaved-store.js"],
+    "restored-key.js": [],
     "unsaved-store.js": [],
   };
   for (const [file, dependencies] of Object.entries(modules)) {
