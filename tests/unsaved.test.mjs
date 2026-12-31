@@ -554,3 +554,31 @@ test("a shot with any name can have a Check flag, and a B-roll link with a file 
     assert.equal((await fixture([[v1(first), { ...saved, link }]]).scan()).invalid, 1);
   }
 });
+
+const again = "b3210000-0000-4000-8000-00000000000b";
+const restoredSlot = (id, talk) => "tabDraft:restore" + id.replaceAll("-", "") + "-0:" + talk;
+test("one draft that went through Delete and Restore more than once is shown once, and other words stay", async () => {
+  const raw = JSON.stringify(draft), [a, b] = ["a", "b"].map(end => "talk-restored-" + restoredId.slice(0, -1) + end + ".md");
+  const one = (extra) => ["deletedScript:" + first, { name: "talk.md", local: [["draft:", raw]], ...extra }];
+  const two = ["deletedScript:" + again, { name: "talk.md", history: { name: a }, local: [[restoredSlot(first, ""), raw]] }];
+  for (const [what, records, slots] of [
+    ["the second Restore stopped", [one({ restoredAs: a }), two], [restoredSlot(again, b)]],
+    ["the first record is gone", [two], [restoredSlot(again, b)]],
+    ["both Restores stopped before their last step", [one(), two], [restoredSlot(again, b)]],
+    ["the second Delete stopped too", [one(), two], [restoredSlot(first, a), restoredSlot(again, b)]],
+    ["a first Delete stopped, a second one was restored", [one(), ["deletedScript:" + again, one()[1]]], ["draft:talk.md", restoredSlot(again, b)]],
+    ["the same, with the records the other way round", [one(), ["deletedScript:" + again, one()[1]]], ["draft:talk.md", restoredSlot(first, b)]],
+  ]) {
+    assert.equal((await fixture(records, slots.map(slot => [slot, draft])).scan()).items.length, 1, what);
+    const { items } = await fixture(records, slots.map((slot, i) => [slot, i ? draft : { ...draft, text: "Later" }])).scan();
+    const words = [];
+    for (const item of items) words.push((await item.read()).text);
+    assert.deepEqual(words.sort(), [draft.text, "Later"], what);
+  }
+});
+
+test("the same words in unrelated scripts stay separate copies", async () => {
+  const f = fixture([["deletedScript:" + first, { name: "talk.md", local: [["draft:", JSON.stringify(draft)]] }]],
+    [["draft:other.md", draft], [restoredSlot(again, "third.md"), draft]]);
+  assert.equal((await f.scan()).items.length, 3);
+});
