@@ -386,6 +386,64 @@
 ✔ a damaged date never stops the list of Deleted scripts, which stays newest first
 ✔ a held script stays in Deleted scripts and can be restored when its record is damaged
 ✔ a held script whose record names another id comes back on its own, and that record keeps its details
+✔ Restore brings back what can be read, no damage
+✔ Restore brings back what can be read, id: missing
+✔ Restore brings back what can be read, name: missing
+✔ Restore brings back what can be read, name: null
+✔ Restore brings back what can be read, name: a number
+✔ Restore brings back what can be read, name: an object
+✔ Restore brings back what can be read, name: empty
+✔ Restore brings back what can be read, name: with a slash
+✔ Restore brings back what can be read, name: with half a character
+✔ Restore brings back what can be read, name: only dots
+✔ Restore brings back what can be read, name: with an ending too long for a file
+✔ Restore brings back what can be read, date: missing
+✔ Restore brings back what can be read, date: text
+✔ Restore brings back what can be read, date: outside what a date can hold
+✔ Restore brings back what can be read, history: missing
+✔ Restore brings back what can be read, history: null
+✔ Restore brings back what can be read, history: text
+✔ Restore brings back what can be read, history: a list
+✔ Restore brings back what can be read, history: a damaged time
+✔ Restore brings back what can be read, history: a time and date that are both damaged
+✔ Restore brings back what can be read, drafts: missing
+✔ Restore brings back what can be read, drafts: null
+✔ Restore brings back what can be read, drafts: text
+✔ Restore brings back what can be read, drafts: a number
+✔ Restore brings back what can be read, drafts: an object
+✔ Restore brings back what can be read, drafts: an entry that is text
+✔ Restore brings back what can be read, drafts: an entry that is null
+✔ Restore brings back what can be read, drafts: an entry that is an object
+✔ Restore brings back what can be read, drafts: an empty entry
+✔ Restore brings back what can be read, drafts: an entry without its words
+✔ Restore brings back what can be read, drafts: an entry whose words are no text
+✔ Restore brings back what can be read, drafts: an entry whose key is no text
+✔ Restore brings back what can be read, drafts: a hole
+✔ Restore brings back what can be read, drafts: one key twice
+✔ Restore brings back what can be read, list: missing
+✔ Restore brings back what can be read, list: a number
+✔ Restore brings back what can be read, list: an object
+✔ Restore brings back what can be read, list: missing, with an older one
+✔ Restore brings back what can be read, list: a number, with an older one
+✔ Restore brings back what can be read, older list: not JSON
+✔ Restore brings back what can be read, older list: no text in it
+✔ Restore brings back what can be read, older list: its words are no text
+✔ Restore brings back what can be read, older list: damaged beside a good one
+✔ Restore brings back what can be read, link: missing, with a list
+✔ Restore brings back what can be read, link: missing, without a list
+✔ Restore brings back what can be read, link: taken off
+✔ Restore brings back what can be read, link: text
+✔ Restore brings back what can be read, link: a number, without a list
+✔ Restore brings back what can be read, link: empty
+✔ Restore brings back what can be read, link: a name that is no text
+✔ Restore brings back what can be read, link: a handle that is no file
+✔ Restore brings back what can be read, link: a file without its name
+✔ Restore brings back what can be read, link: its own words only
+✔ Restore brings back what can be read, link: taken off, damaged
+✔ Restore brings back what can be read, a field called disputed
+✔ Restore brings back what can be read, a field called stored
+✔ Restore brings back the words when the record is no record at all, and keeps what was there
+✔ damaged drafts of a restored script stay on the Unsaved changes page
 ✔ round-trips both fixtures exactly
 ✔ round-trips edge cases exactly
 ✔ 3 blank lines are kept in the separator
@@ -1134,6 +1192,9 @@
 ✔ a draft with details nested too deep to compare shows its words and hides no other copy
 ✔ a restored copy joins only the very draft that is kept at its place in the record
 ✔ a Deleted scripts record without its list of drafts is counted, so the page is never called empty
+✔ a damaged restoredTitle only costs a copy its full name
+✔ a damaged fileIds list only costs a copy its file's name
+✔ a restored record without its list of drafts is counted and shows nothing
 ✔ video folder: the files carry the video-folder names
 ✔ video folder: the script is saved word for word, and the prompter files are the prompter export, twice the same
 ✔ video folder: B-roll data and pictures are included, and b-roll.md points to each picture file
@@ -1191,9 +1252,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1189
+ℹ tests 1250
 ℹ suites 0
-ℹ pass 1189
+ℹ pass 1250
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

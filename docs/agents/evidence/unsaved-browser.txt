@@ -5,6 +5,8 @@ ok 1280 px: Deleted scripts has something to press
 ok 1280 px: Deleted scripts shows which script each row restores
 ok 1280 px: Esc on Deleted scripts brings the menu back
 ok 1280 px: Reopen keeps its words whole
+ok 1280 px: Restore brings back the words of a script whose details are damaged
+ok 1280 px: Restore works at the first try
 ok 1280 px: an open copy has something to press
 ok 1280 px: an open copy shows words, no code
 ok 1280 px: every copy shows and saves its own words
@@ -30,6 +32,8 @@ ok 320 px, text 2 times as large: Deleted scripts has something to press
 ok 320 px, text 2 times as large: Deleted scripts shows which script each row restores
 ok 320 px, text 2 times as large: Esc on Deleted scripts brings the menu back
 ok 320 px, text 2 times as large: Reopen keeps its words whole
+ok 320 px, text 2 times as large: Restore brings back the words of a script whose details are damaged
+ok 320 px, text 2 times as large: Restore works at the first try
 ok 320 px, text 2 times as large: an open copy has something to press
 ok 320 px, text 2 times as large: an open copy shows words, no code
 ok 320 px, text 2 times as large: every copy shows and saves its own words
@@ -65,6 +69,8 @@ ok 320 px: Deleted scripts has something to press
 ok 320 px: Deleted scripts shows which script each row restores
 ok 320 px: Esc on Deleted scripts brings the menu back
 ok 320 px: Reopen keeps its words whole
+ok 320 px: Restore brings back the words of a script whose details are damaged
+ok 320 px: Restore works at the first try
 ok 320 px: an open copy has something to press
 ok 320 px: an open copy shows words, no code
 ok 320 px: every copy shows and saves its own words
@@ -99,6 +105,8 @@ ok 390 px, text 1.25 times as large: Deleted scripts has something to press
 ok 390 px, text 1.25 times as large: Deleted scripts shows which script each row restores
 ok 390 px, text 1.25 times as large: Esc on Deleted scripts brings the menu back
 ok 390 px, text 1.25 times as large: Reopen keeps its words whole
+ok 390 px, text 1.25 times as large: Restore brings back the words of a script whose details are damaged
+ok 390 px, text 1.25 times as large: Restore works at the first try
 ok 390 px, text 1.25 times as large: an open copy has something to press
 ok 390 px, text 1.25 times as large: an open copy shows words, no code
 ok 390 px, text 1.25 times as large: every copy shows and saves its own words
@@ -134,6 +142,8 @@ ok 390 px, text 1.5 times as large: Deleted scripts has something to press
 ok 390 px, text 1.5 times as large: Deleted scripts shows which script each row restores
 ok 390 px, text 1.5 times as large: Esc on Deleted scripts brings the menu back
 ok 390 px, text 1.5 times as large: Reopen keeps its words whole
+ok 390 px, text 1.5 times as large: Restore brings back the words of a script whose details are damaged
+ok 390 px, text 1.5 times as large: Restore works at the first try
 ok 390 px, text 1.5 times as large: an open copy has something to press
 ok 390 px, text 1.5 times as large: an open copy shows words, no code
 ok 390 px, text 1.5 times as large: every copy shows and saves its own words
@@ -170,6 +180,8 @@ ok 390 px, text 2 times as large: Deleted scripts has something to press
 ok 390 px, text 2 times as large: Deleted scripts shows which script each row restores
 ok 390 px, text 2 times as large: Esc on Deleted scripts brings the menu back
 ok 390 px, text 2 times as large: Reopen keeps its words whole
+ok 390 px, text 2 times as large: Restore brings back the words of a script whose details are damaged
+ok 390 px, text 2 times as large: Restore works at the first try
 ok 390 px, text 2 times as large: an open copy has something to press
 ok 390 px, text 2 times as large: an open copy shows words, no code
 ok 390 px, text 2 times as large: every copy shows and saves its own words
@@ -205,6 +217,8 @@ ok 390 px: Deleted scripts has something to press
 ok 390 px: Deleted scripts shows which script each row restores
 ok 390 px: Esc on Deleted scripts brings the menu back
 ok 390 px: Reopen keeps its words whole
+ok 390 px: Restore brings back the words of a script whose details are damaged
+ok 390 px: Restore works at the first try
 ok 390 px: an open copy has something to press
 ok 390 px: an open copy shows words, no code
 ok 390 px: every copy shows and saves its own words
