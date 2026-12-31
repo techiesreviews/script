@@ -8,6 +8,7 @@ main {
 main > * { grid-column: 2; }
 header, .downloads { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; }
 header { justify-content: space-between; }
+.downloads .tb { white-space: normal; } /* enlarged text on a phone takes two lines */
 h1 { font-size: 1.35rem; }
 h2 { font-size: 1.15rem; }
 #status, #notes, #metadata { color: var(--muted); }
