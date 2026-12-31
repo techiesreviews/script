@@ -1079,6 +1079,7 @@
 ✔ incomplete, active and unreadable copies are not reported as an empty list
 ✔ a date is shown only when it is one
 ✔ the preview keeps both recovery links and every reader dependency
+✔ an open copy shows its words and notes, never code
 ✔ a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner
 ✔ both current copies survive two later edits per side and a cold read beside an unrelated namesake
 ✔ changes on either side invalidate the preview, including unchanged revision ids
@@ -1190,9 +1191,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1188
+ℹ tests 1189
 ℹ suites 0
-ℹ pass 1188
+ℹ pass 1189
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

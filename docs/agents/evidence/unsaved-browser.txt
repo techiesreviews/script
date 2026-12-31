@@ -4,7 +4,9 @@ RESULT: ok smoke-unsaved, 0 failed
 ok 1280 px: Deleted scripts has something to press
 ok 1280 px: Deleted scripts shows which script each row restores
 ok 1280 px: Esc on Deleted scripts brings the menu back
+ok 1280 px: Reopen keeps its words whole
 ok 1280 px: an open copy has something to press
+ok 1280 px: an open copy shows words, no code
 ok 1280 px: every copy shows and saves its own words
 ok 1280 px: four copies are listed, one of them for the draft that was restored twice
 ok 1280 px: nothing in Deleted scripts runs off the side
@@ -27,7 +29,9 @@ ok 320 px, text 2 times as large: Deleted scripts does not lie over the open men
 ok 320 px, text 2 times as large: Deleted scripts has something to press
 ok 320 px, text 2 times as large: Deleted scripts shows which script each row restores
 ok 320 px, text 2 times as large: Esc on Deleted scripts brings the menu back
+ok 320 px, text 2 times as large: Reopen keeps its words whole
 ok 320 px, text 2 times as large: an open copy has something to press
+ok 320 px, text 2 times as large: an open copy shows words, no code
 ok 320 px, text 2 times as large: every copy shows and saves its own words
 ok 320 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px high
 ok 320 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px wide
@@ -60,7 +64,9 @@ ok 320 px, text 2 times as large: the top bar has room for the script's name
 ok 320 px: Deleted scripts has something to press
 ok 320 px: Deleted scripts shows which script each row restores
 ok 320 px: Esc on Deleted scripts brings the menu back
+ok 320 px: Reopen keeps its words whole
 ok 320 px: an open copy has something to press
+ok 320 px: an open copy shows words, no code
 ok 320 px: every copy shows and saves its own words
 ok 320 px: everything to press in Deleted scripts is at least 44 px high
 ok 320 px: everything to press in Deleted scripts is at least 44 px wide
@@ -92,7 +98,9 @@ ok 320 px: the text size is set
 ok 390 px, text 1.25 times as large: Deleted scripts has something to press
 ok 390 px, text 1.25 times as large: Deleted scripts shows which script each row restores
 ok 390 px, text 1.25 times as large: Esc on Deleted scripts brings the menu back
+ok 390 px, text 1.25 times as large: Reopen keeps its words whole
 ok 390 px, text 1.25 times as large: an open copy has something to press
+ok 390 px, text 1.25 times as large: an open copy shows words, no code
 ok 390 px, text 1.25 times as large: every copy shows and saves its own words
 ok 390 px, text 1.25 times as large: everything to press in Deleted scripts is at least 44 px high
 ok 390 px, text 1.25 times as large: everything to press in Deleted scripts is at least 44 px wide
@@ -125,7 +133,9 @@ ok 390 px, text 1.25 times as large: the top bar has room for the script's name
 ok 390 px, text 1.5 times as large: Deleted scripts has something to press
 ok 390 px, text 1.5 times as large: Deleted scripts shows which script each row restores
 ok 390 px, text 1.5 times as large: Esc on Deleted scripts brings the menu back
+ok 390 px, text 1.5 times as large: Reopen keeps its words whole
 ok 390 px, text 1.5 times as large: an open copy has something to press
+ok 390 px, text 1.5 times as large: an open copy shows words, no code
 ok 390 px, text 1.5 times as large: every copy shows and saves its own words
 ok 390 px, text 1.5 times as large: everything to press in Deleted scripts is at least 44 px high
 ok 390 px, text 1.5 times as large: everything to press in Deleted scripts is at least 44 px wide
@@ -159,7 +169,9 @@ ok 390 px, text 2 times as large: Deleted scripts does not lie over the open men
 ok 390 px, text 2 times as large: Deleted scripts has something to press
 ok 390 px, text 2 times as large: Deleted scripts shows which script each row restores
 ok 390 px, text 2 times as large: Esc on Deleted scripts brings the menu back
+ok 390 px, text 2 times as large: Reopen keeps its words whole
 ok 390 px, text 2 times as large: an open copy has something to press
+ok 390 px, text 2 times as large: an open copy shows words, no code
 ok 390 px, text 2 times as large: every copy shows and saves its own words
 ok 390 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px high
 ok 390 px, text 2 times as large: everything to press in Deleted scripts is at least 44 px wide
@@ -192,7 +204,9 @@ ok 390 px, text 2 times as large: the top bar has room for the script's name
 ok 390 px: Deleted scripts has something to press
 ok 390 px: Deleted scripts shows which script each row restores
 ok 390 px: Esc on Deleted scripts brings the menu back
+ok 390 px: Reopen keeps its words whole
 ok 390 px: an open copy has something to press
+ok 390 px: an open copy shows words, no code
 ok 390 px: every copy shows and saves its own words
 ok 390 px: everything to press in Deleted scripts is at least 44 px high
 ok 390 px: everything to press in Deleted scripts is at least 44 px wide
