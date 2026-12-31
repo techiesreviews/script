@@ -42,11 +42,13 @@ const asks = v => Array.isArray(v) && v.every(a => object(a) && named(a.id) &&
 // value or an array entry. Never open a linked file to fill in missing data.
 // A file handle is no plain object. What is left of one in a link is refused
 // there: anywhere else "handle" can be a name, such as a shot's.
-function plain(v) {
+// Nothing the editor writes comes near 100 levels. Thousands would stop every later step that compares copies.
+function plain(v, levels = 100) {
+  if (!levels) return false;
   if (v === null || typeof v === "boolean" || typeof v === "string" || Number.isFinite(v)) return true;
-  if (Array.isArray(v)) return Object.keys(v).length === v.length && v.every(plain);
+  if (Array.isArray(v)) return Object.keys(v).length === v.length && v.every(x => plain(x, levels - 1));
   return object(v) && Object.getPrototypeOf(v) === Object.prototype &&
-    Object.keys(v).every(key => plain(v[key]));
+    Object.keys(v).every(key => plain(v[key], levels - 1));
 }
 
 function validData(d) {
@@ -105,7 +107,11 @@ function legacy(key, v, local) {
 }
 
 // Whether a person can still read something in a draft, whatever else in it is damaged.
-const readable = v => object(v) && (named(v.text) || (Array.isArray(v.asks) && v.asks.some(a => a?.answer?.kind === "note" && named(a.answer.text))));
+const notes = v => (Array.isArray(v.asks) ? v.asks : []).filter(a => a?.answer?.kind === "note" && named(a.answer.text));
+const readable = v => object(v) && (named(v.text) || notes(v).length > 0);
+// Only those words and notes, for a draft whose other details can't be compared.
+const wordsOf = v => ({ text: typeof v.text === "string" ? v.text : null, at: Number.isFinite(v.at) ? v.at : undefined,
+  asks: notes(v).map(a => ({ answer: { kind: "note", text: a.answer.text } })) });
 
 // A script's own key (script-keys.js) as a name a person knows. A file goes by an id: its name is on the list of ids.
 function nameOf(key, files, titles) {
@@ -136,7 +142,7 @@ async function scan(env, timeout) {
   // more than once. A whole Deleted scripts record tells which key each of its drafts came from and which keys Restore
   // gives it. The same words under keys joined that way are one draft, shown once. In any doubt nothing is joined: a
   // copy shown twice does no harm, a hidden one does.
-  const gone = [], records = new Map(), links = new Map(), seen = new Set(), opened = new Set();
+  const gone = [], stored = new Map(), links = new Map(), seen = new Set(), opened = new Set();
   const origin = p => { while (links.has(p)) p = links.get(p); return p; };
   const link = (a, b) => { a = origin(a); b = origin(b); if (a !== b) links.set(a, b); };
   const at = (key, raw) => JSON.stringify([key, raw]), entry = (id, number, raw) => JSON.stringify([id, number, raw]);
@@ -146,17 +152,16 @@ async function scan(env, timeout) {
     if (!object(item)) { invalid++; continue; }
     const id = k.slice("deletedScript:".length), sure = wholeRecord(id, item);
     const own = named(item.history?.name) ? item.history.name : undefined, name = named(item.name) ? item.name : own ?? "Script without a name";
-    if (!named(item.name)) invalid++;
+    if (!named(item.name) || !Array.isArray(item.local)) invalid++;
     shared.add(own ?? name);
-    if (item.local !== undefined && !Array.isArray(item.local)) invalid++;
     if (!Array.isArray(item.local)) continue;
-    if (sure) records.set(id, item);
     let number = 0; // as Restore counts them
     for (const [index, pair] of item.local.entries()) {
       const [prefix, raw] = Array.isArray(pair) ? pair : [];
       if (typeof raw !== "string") { invalid++; continue; }
       if (prefix === "brollList:" && !readable(json(raw))) continue;
       const node = sure && prefix !== "brollList:" ? entry(id, number++, raw) : JSON.stringify([k, index, "in doubt", raw]);
+      if (sure && prefix !== "brollList:") stored.set(node, item.name);
       // Without its recent row the record does not say what the script's own key was.
       if (sure && own) { link(node, at(prefix + own, raw)); keys.push([prefix + own, raw]); }
       // Its unsaved words went along. Once it is restored they are in local storage again.
@@ -165,8 +170,8 @@ async function scan(env, timeout) {
   }
   for (const [key, raw] of keys) {
     const [, start, name] = /^(tabDraft:restore[^:]*:)([^]+)$/.exec(key) ?? [], from = start && byRestore(start);
-    const item = from && records.get(from.id);
-    if (item && restoredFrom(name, item.name)) link(at(key, raw), entry(from.id, from.number, raw));
+    const node = from && entry(from.id, from.number, raw); // the draft kept at that place, with these very words
+    if (stored.has(node) && restoredFrom(name, stored.get(node))) link(at(key, raw), node);
   }
 
   function add(slot, copy, key, v, local, deleted) {
@@ -197,10 +202,10 @@ async function scan(env, timeout) {
   // `copy` is its position in that script's list: a damaged list can hold one storage key twice.
   // One with damaged details still shows its words, as they are.
   function draft(slot, copy, key, raw, deleted) {
-    const v = json(raw);
-    if (legacy(key, v, true) || !readable(v)) return add(slot, copy, key, v, true, deleted);
-    if (v.version !== undefined) unsupported++;
-    items.push({ slot, copy, older: true, kind: deleted ? "deleted" : shared.has(key) ? "shared" : "uncertain", name: deleted ?? nameOf(key, files, titles), data: v });
+    const v = json(raw), comparable = plain(v);
+    if ((comparable && legacy(key, v, true)) || !readable(v)) return add(slot, copy, key, v, true, deleted);
+    if (v.version !== undefined) unsupported++; else if (!comparable) invalid++;
+    items.push({ slot, copy, raw: comparable ? undefined : raw, older: true, kind: deleted ? "deleted" : shared.has(key) ? "shared" : "uncertain", name: deleted ?? nameOf(key, files, titles), data: comparable ? v : wordsOf(v) });
   }
   for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, undefined, key, value, false);
   const waiting = [];

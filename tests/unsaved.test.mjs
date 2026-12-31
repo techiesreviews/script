@@ -740,3 +740,50 @@ test("a draft with a damaged key or damaged details still shows its words", asyn
     assert.equal(page.words.textContent, "Words", slot);
   }
 });
+
+test("a draft with details nested too deep to compare shows its words and hides no other copy", async () => {
+  const deep = "[".repeat(15000) + "]".repeat(15000), words = JSON.stringify("Words"), notes = JSON.stringify([note]);
+  for (const [what, raw, text, noted] of [
+    ["an extra field", `{"text":${words},"at":1,"asks":[],"other":${deep}}`, "Words", ""],
+    ["the B-roll flags", `{"text":${words},"at":1,"asks":${notes},"broll":${deep}}`, "Words", "Check this"],
+    ["one of its asks", `{"text":${words},"at":1,"asks":[{"id":"n","change":${deep},"answer":{"kind":"note","text":"Check this"}}]}`, "Words", "Check this"],
+    ["the words", `{"text":${deep},"at":1,"asks":${notes}}`, "No words in this copy.", "Check this"],
+    ["the time", `{"text":${words},"at":${deep},"asks":[]}`, "Words", ""],
+  ]) for (const deleted of [false, true]) {
+    const f = fixture([[key, family()], ...(deleted ? [deletedRecord(first, "a.md", [["draft:", raw]])] : [])], [["draft:my.md", draft]]);
+    if (!deleted) f.local.set("script-editor:draft:a.md", raw);
+    const page = await openReader(f.scan), at = page.buttons().findIndex(b => b.children[0].textContent === "a.md");
+    assert.equal(page.buttons().length, 4, what);
+    assert.equal(page.status.textContent, "Unreadable copies (1)", what);
+    await page.buttons()[at].click();
+    assert.equal(page.words.textContent, text, what);
+    assert.equal(page.notes.textContent, noted, what);
+    await page.details.onclick();
+    assert.equal(page.downloads.length, 1, what);
+    // A change in the part that is not shown still asks for a fresh look.
+    const [item] = (await f.scan()).items.filter(i => i.name === "a.md"), later = raw.replace("[[]]", "[]");
+    if (deleted) f.rows.get("deletedScript:" + first).local[0][1] = later; else f.local.set("script-editor:draft:a.md", later);
+    assert.equal(await item.read(), null, what);
+  }
+});
+
+test("a restored copy joins only the very draft that is kept at its place in the record", async () => {
+  const raw = JSON.stringify(draft), other = JSON.stringify({ ...draft, text: "Other" });
+  const count = async (local, number) => (await fixture([deletedRecord(first, "talk.md", local, { restoring: true })],
+    ["a", "b"].map(end => [restoredKey(first, number, titled(end)), draft])).scan()).items.length;
+  assert.equal(await count([["draft:", raw]], 0), 1);
+  assert.equal(await count([], 99), 2, "an empty list");
+  assert.equal(await count([["draft:", raw]], 1), 3, "a place past the end");
+  assert.equal(await count([["draft:", other]], 0), 3, "other words at that place");
+  assert.equal(await count([["brollList:", raw]], 0), 3, "a B-roll list takes no place");
+});
+
+test("a Deleted scripts record without its list of drafts is counted, so the page is never called empty", async () => {
+  for (const damage of ["gone", undefined, null, "", {}]) {
+    const [slot, record] = deletedRecord(first, "talk.md", damage);
+    if (damage === "gone") delete record.local;
+    const page = await openReader(fixture([[slot, record]]).scan);
+    assert.equal(page.status.textContent, "Unreadable copies (1)", String(damage));
+  }
+  assert.equal((await openReader(fixture([deletedRecord(first, "talk.md", [])]).scan)).status.textContent, "No unsaved changes found.");
+});

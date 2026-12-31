@@ -143,8 +143,11 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
   async function details(id) {
     const lost = { id, name: "Recovered-" + id + ".md", date: null, local: [] }, item = await idb.read(record(id));
     if (item === null || typeof item !== "object") return lost;
-    const name = typeof item.name === "string" && item.name.trim() ? item.name : lost.name;
-    return { ...item, id, name, restoredAs: item.restoring === false && restoredFrom(item.restoredAs, name) ? item.restoredAs : undefined };
+    // A record that names another id can be another script's. The words come back without any of its details.
+    const disputed = item.id !== undefined && item.id !== id;
+    const name = !disputed && typeof item.name === "string" && item.name.trim() ? item.name : lost.name;
+    const restoredAs = item.restoring === false && restoredFrom(item.restoredAs, name) ? item.restoredAs : undefined;
+    return disputed ? { ...lost, restoredAs, disputed: item } : { ...item, id, name, restoredAs };
   }
 
   async function* heldIds() {
@@ -257,7 +260,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       await restoreDetails(item, name);
       // No delete by name on either side. An interruption before this durable marker
       // leaves the original visible in Deleted scripts, even if the copy also exists.
-      await idb.put(record(item.id), { ...item, restoring: false, restoredAs: name });
+      await idb.put(record(item.id), { ...(item.disputed ?? item), restoring: false, restoredAs: name });
       return true;
     } finally { await cancelWriter(guard); }
   }
@@ -268,7 +271,8 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       const item = await details(id);
       if (!folder || item.restoredAs) throw new Error("No longer in Deleted scripts");
       const handle = await folder.getFileHandle(id);
-      await idb.put(record(id), { ...item, restoring: true });
+      // Disputed details stay in the record as they are, where the Unsaved changes page can still show them.
+      await idb.put(record(id), { ...(item.disputed ?? item), restoring: true });
       const source = await exclusiveWriter(handle);
       let bytes;
       try { bytes = await contents(handle); }
