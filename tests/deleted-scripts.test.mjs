@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createLeftCopies, tabLocks } from "../public/saving.js";
 import { createDeletedScripts, RETENTION, trustedTime } from "../public/deleted-scripts.js";
 import { createDrafts } from "../public/drafts.js";
+import { fixture } from "./unsaved-controls.mjs";
 
 const name = "beta.md", time = 1700000000000;
 const restoredPattern = /^beta-restored-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\.md$/;
@@ -761,4 +762,23 @@ test("restoring a legacy B-roll list uses the guarded database write", async () 
   const restored = await m.restart().restore(item.id);
   assert.equal(m.db.get("brollList:" + restored), "old shots");
   assert.ok(!m.raw.has("brollList:" + restored));
+});
+
+test("the Unsaved changes page reads the drafts a real Delete puts away and a real Restore brings back", async () => {
+  const m = setup(), kept = text => ({ text, at: 5, asks: [] });
+  m.raw.clear();
+  m.raw.set("draft:" + name, JSON.stringify(kept("Older")));
+  m.raw.set("tabDraft:a123456789:" + name, JSON.stringify(kept("Newer")));
+  const words = async () => {
+    const { items, ...counts } = await fixture([...m.db], [...m.raw].map(([k, v]) => [k, JSON.parse(v)])).scan();
+    assert.deepEqual(counts, { active: 0, invalid: 0, unsupported: 0, unknown: [] });
+    const read = [];
+    for (const i of items) read.push([i.name, i.kind, (await i.read()).text]);
+    return read;
+  };
+  await m.remove();
+  assert.equal(m.raw.size, 0);
+  assert.deepEqual(await words(), [[name, "deleted", "Older"], [name, "deleted", "Newer"]]);
+  await m.restart().restore((await m.restart().list())[0].id);
+  assert.deepEqual(await words(), [[name, "uncertain", "Older"], [name, "uncertain", "Newer"]]);
 });

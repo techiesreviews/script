@@ -5,8 +5,6 @@ const token = value => typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(valu
 const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 const only = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
 const named = s => typeof s === "string" && s.trim() !== "";
-const excluded = s => /^(?:file:|helper:|demo-good-script\.md$)|-restored-[0-9a-f]{32}(?:\.[^.]*)?$/i.test(s);
-const closed = v => v?.discarded || v?.deleted || v?.restoredAs || v?.recovered || v?.restoring;
 const flags = v => object(v) && Object.values(v).every(b => b === true);
 const asks = v => Array.isArray(v) && v.every(a => object(a) && named(a.id) &&
   (a.answer == null || (object(a.answer) && (a.answer.kind !== "note" || typeof a.answer.text === "string"))));
@@ -21,7 +19,7 @@ function plain(v) {
 }
 
 function validData(d) {
-  return only(d, ["name", "text", "asks", "flags", "link"]) && named(d.name) && !excluded(d.name) &&
+  return only(d, ["name", "text", "asks", "flags", "link"]) && named(d.name) &&
     typeof d.text === "string" && asks(d.asks) && flags(d.flags) && (d.link === null ||
       (only(d.link, ["name", "list"]) && named(d.link.name) && Array.isArray(d.link.list) && d.link.list.every(named)));
 }
@@ -71,36 +69,59 @@ function legacy(key, v, local) {
     (v.parent === null || (uuid(v.parent) && v.parent !== v.rev)) &&
     (v.forkOf === undefined || (uuid(v.forkOf) && v.forkOf !== v.id)) &&
     (b == null || flags(b) || bundle) &&
-    named(v.name) && !excluded(v.name) && typeof v.text === "string" &&
+    named(v.name) && typeof v.text === "string" &&
     (v.link == null || (object(v.link) && (v.link.none === true || named(v.link.name))));
 }
 
+// A script's own key (script-keys.js) as a name a person knows. A file goes by an id: its name is on the list of ids.
+function nameOf(key, files, titles) {
+  if (key.startsWith("file:")) return files.get(key.slice(5)) ?? "File on this computer";
+  const video = /^helper:(.+):script$/.exec(key);
+  if (video) return "Studio script " + video[1];
+  return titles.get(key) ?? key.replace(/-restored-[0-9a-f]{32}(?=\.[^.]+$)/i, "");
+}
+
 async function scan(env, timeout) {
-  const { local, db, busy } = await readSlots(env, timeout);
-  const hidden = new Set();
+  const { local, db, busy, others } = await readSlots(env, timeout);
+  const items = [], unknown = new Set(others.map(k => k.split(":")[0]));
+  let invalid = 0, unsupported = others.length, active = 0, group = 0;
+  const json = raw => { try { return JSON.parse(raw); } catch { return undefined; } };
+
+  // Names that more than one script had. A copy kept under one can belong to either script, so it says so.
+  const shared = new Set(), titles = new Map(), files = new Map();
   if (local.has("movedCopies")) {
-    const moved = JSON.parse(local.get("movedCopies"));
-    if (!Array.isArray(moved) || !moved.every(named)) throw Error();
-    for (const n of moved) hidden.add(n);
+    const moved = json(local.get("movedCopies"));
+    if (Array.isArray(moved) && moved.every(named)) for (const n of moved) shared.add(n); else invalid++;
   }
+  for (const [slot, raw] of local) {
+    if (slot.startsWith("restoredTitle:") && named(json(raw))) titles.set(slot.slice("restoredTitle:".length), json(raw));
+  }
+  const ids = db.get("fileIds");
+  if (Array.isArray(ids)) for (const f of ids) if (named(f?.handle?.name)) files.set(f.id, f.handle.name);
+  const gone = [];
   for (const [k, item] of db) {
-    if (k.startsWith("pendingRestore:") && item != null) hidden.add(k.slice("pendingRestore:".length));
     if (!k.startsWith("deletedScript:")) continue;
-    if (!named(item?.name)) throw Error();
-    for (const n of [item.name, item.history?.name, item.restoredAs]) if (named(n)) hidden.add(n);
+    if (!named(item?.name)) { invalid++; continue; }
+    const name = named(item.history?.name) ? item.history.name : item.name;
+    shared.add(name);
+    // Its unsaved words went along. Once it is restored they are in local storage again.
+    if (item.restoredAs) continue;
+    const kept = item.local ?? [];
+    if (!Array.isArray(kept)) { invalid++; continue; }
+    for (const pair of kept) {
+      if (!Array.isArray(pair) || !pair.every(named)) { invalid++; continue; }
+      const [place, raw] = pair;
+      if (place !== "brollList:" && local.get(place + name) !== raw) gone.push([k, place + name, raw, item.name]);
+    }
   }
 
-  const items = [];
-  let invalid = 0, unsupported = 0, active = 0, withheld = 0, group = 0;
-  function add(slot, key, v, local) {
-    if (closed(v)) return;
-    if (hidden.has(key)) { withheld++; return; }
-    if (key.startsWith("pendingScript:")) {
-      if (!/^pendingScript:v[12]:/.test(key) || (v?.version !== undefined && ![1, 2].includes(v.version))) {
-        unsupported++;
-        return;
-      }
-    } else if (v?.version !== undefined) { unsupported++; return; }
+  function add(slot, copy, key, v, local, deleted) {
+    if (key.startsWith("pendingScript:") ? !/^pendingScript:v[12]:/.test(key) || (v?.version !== undefined && ![1, 2].includes(v.version)) :
+      v?.version !== undefined) {
+      unsupported++;
+      unknown.add(slot.split(":")[0]);
+      return;
+    }
     try {
       if (!plain(v)) { invalid++; return; }
       if (!local && v?.version === 2) {
@@ -113,27 +134,30 @@ async function scan(env, timeout) {
         }
       } else {
         if (!legacy(key, v, local)) { invalid++; return; }
-        items.push({ slot, kind: "uncertain", name: v.name ?? key, data: v });
+        const known = key.startsWith("helper:") || (key.startsWith("file:") && files.has(key.slice(5)));
+        items.push({ slot, copy, older: true, kind: deleted ? "deleted" : shared.has(key) ? "shared" : known ? "file" : "uncertain",
+          name: deleted ?? v.name ?? nameOf(key, files, titles), data: v });
       }
     } catch { invalid++; }
   }
-  for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, key, value, false);
-  for (const [slot, raw] of local) {
-    if (slot === "movedCopies") continue;
-    const match = /^(?:draft:|tabDraft:([^:]+):)(.+)$/.exec(slot);
-    if (!match) { invalid++; continue; }
+  // One draft from local storage, or one that went along with a deleted script (`deleted`: that script's name).
+  function draft(slot, place, raw, deleted) {
+    const match = /^(?:draft:|tabDraft:([^:]+):)([^]+)$/.exec(place);
+    if (!match) { invalid++; return; }
     const [, owner, key] = match;
-    if (excluded(key) || /^restore[0-9a-f]{32}-\d+$/.test(owner)) continue;
-    if (owner && !/^[a-z][0-9a-z]{9}(-[1-9]\d*)?$/.test(owner)) { invalid++; continue; }
-    if (owner && busy.has(owner.split("-")[0])) { active++; continue; }
-    try { add(slot, key, JSON.parse(raw), true); } catch { invalid++; }
+    if (owner && !/^(?:[a-z][0-9a-z]{9}(?:-\w+)?|restore[0-9a-f]{32}-\d+)$/.test(owner)) { invalid++; return; }
+    if (owner && busy.has(owner.split("-")[0])) { active++; return; }
+    add(slot, deleted && place, key, json(raw), true, deleted);
   }
+  for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, undefined, key, value, false);
+  for (const [slot, raw] of local) if (/^(?:draft|tabDraft):/.test(slot)) draft(slot, slot, raw);
+  for (const [slot, place, raw, name] of gone) draft(slot, place, raw, name);
   // A v1 fork can lose its forkOf marker after another edit. Never infer
   // lineage from a title, time or parent. Invalidate old previews as a set.
-  const older = items.filter(item => item.kind === "uncertain");
-  const witness = JSON.stringify([invalid, unsupported, active, withheld, older]);
+  const older = items.filter(item => item.older);
+  const witness = JSON.stringify([invalid, unsupported, active, older]);
   for (const item of older) item.witness = witness;
-  return { items, active, invalid, unsupported, withheld };
+  return { items, active, invalid, unsupported, unknown: [...unknown].sort() };
 }
 
 // Choices live only on this page. Recheck the whole source before preview

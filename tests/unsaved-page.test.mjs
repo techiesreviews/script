@@ -92,7 +92,7 @@ test("notes without words and unpaired surrogates get no misleading Markdown dow
 });
 
 test("incomplete, active and unreadable copies are not reported as an empty list", async () => {
-  for (const warning of [{ unavailable: true }, { invalid: 2 }, { unsupported: 1 }, { active: 3 }, { withheld: 1 }]) {
+  for (const warning of [{ unavailable: true }, { invalid: 2 }, { unsupported: 1, unknown: ["draft"] }, { active: 3 }]) {
     const p = await setup([], warning);
     assert.ok(p.status.textContent);
     assert.doesNotMatch(p.status.textContent, /No unsaved/i);
