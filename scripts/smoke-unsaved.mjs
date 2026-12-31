@@ -115,8 +115,8 @@ async function round({ width, height, touch, size }) {
       await until(`!document.querySelector("#preview").hidden`, `copy ${i + 1}`);
       const shown = await page.eval(`document.querySelector("#words").textContent`);
       if (i === 0) {
-        await click(page, "#more summary");
         await sizes("main", "an open copy");
+        check(!/[{}[\]]/.test(await page.eval(`document.querySelector("main").innerText`)), `${at}: an open copy shows words, no code`);
         await shot("copy");
       }
       const before = readdirSync(folder).length;
@@ -133,6 +133,9 @@ async function round({ width, height, touch, size }) {
     await page.send("Page.navigate", { url: `${BASE}/` });
     await until(`document.querySelector("#emptyNew")?.checkVisibility() && document.querySelector("#emptyDeleted")?.checkVisibility()`, "the opening screen");
     await sizes(".empty__actions", "the opening screen");
+    const split = await page.eval(`(() => { const text = document.querySelector("#reopenLabel").firstChild, range = document.createRange();
+      return [...text.data.matchAll(/\\S+/g)].filter((m) => { range.setStart(text, m.index); range.setEnd(text, m.index + m[0].length); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1; }).map((m) => m[0]); })()`);
+    check(split.length === 0, `${at}: Reopen keeps its words whole`, split.join());
     await shot("opening");
     await click(page, "#emptyNew");
     // The top bar's buttons come in one after another and move the name: press it once it has its place.

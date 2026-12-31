@@ -192,6 +192,11 @@ a:is(.menu-action, .tb) { color: inherit; text-decoration: none; }
 .empty__actions { display: flex; flex-direction: column; gap: 0.6rem; inline-size: min(20rem, 100%); }
 .empty__actions .tb { justify-content: flex-start; text-align: start; white-space: normal; }
 .empty__actions .tb svg { color: inherit; opacity: 0.75; }
+/* Enlarged text on a phone: room for whole words, such as a script's name. */
+@media (width < 19.6rem) {
+  .empty { padding-inline: 0.75rem; }
+  .empty__actions .tb { padding-inline: 0.6rem; }
+}
 #emptyReopen span { overflow: clip; text-overflow: ellipsis; }
 
 /* ---------- Layout ---------- */
