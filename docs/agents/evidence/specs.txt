@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 678028 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 678161 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -382,6 +382,7 @@
 ✔ after every single write of a Delete and a Restore that works at the second try, each draft is on the Unsaved changes page once
 ✔ after every single write of a Delete and a Restore that works while its own drafts stayed, each draft is on the Unsaved changes page once
 ✔ after every single write of a Delete and a Restore that works after an earlier Delete and Restore, each draft is on the Unsaved changes page once
+✔ a damaged date never stops the list of Deleted scripts, which stays newest first
 ✔ round-trips both fixtures exactly
 ✔ round-trips edge cases exactly
 ✔ 3 blank lines are kept in the separator
@@ -690,7 +691,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 678028 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 678161 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -728,7 +729,7 @@
 ✔ deleted scripts can be reached with and without a script open
 ✔ answer_ask names the recovered script when opening
 ✔ answer_ask names the recovered script when set aside
-✔ a stored time that is no possible date never reads Invalid Date and never stops the list of scripts
+✔ a stored time that is no possible date is left out and never stops the list of scripts
 ✔ Restore shows work in progress, then offers a retry on failure
 ✔ Restore passes the private path once but shows the original title
 ✔ Undo shows work in progress, then offers a retry on failure
@@ -1119,6 +1120,7 @@
 ✔ a shot with any name can have a Check flag, and a B-roll link with a file handle is still refused
 ✔ one draft that went through Delete and Restore more than once is shown once, and other words stay
 ✔ the same words in unrelated scripts stay separate copies
+✔ a damaged Restore key or record id never makes one copy of two unrelated scripts
 ✔ video folder: the files carry the video-folder names
 ✔ video folder: the script is saved word for word, and the prompter files are the prompter export, twice the same
 ✔ video folder: B-roll data and pictures are included, and b-roll.md points to each picture file
@@ -1176,9 +1178,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1174
+ℹ tests 1176
 ℹ suites 0
-ℹ pass 1174
+ℹ pass 1176
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
