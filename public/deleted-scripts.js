@@ -174,8 +174,8 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       if (item.id === id && !item.restoredAs) items.push({ id, name: item.name, date: item.date });
       if (firstOnly && items.length) break;
     }
-    // Damaged or unknown: last. A date ends at 8.64e15 ms.
-    const time = item => typeof item.date === "number" && Math.abs(item.date) <= 8.64e15 ? item.date : 0;
+    // Damaged or unknown: last, below every date. A date lies within 8.64e15 ms of 1970.
+    const time = item => typeof item.date === "number" && Math.abs(item.date) <= 8.64e15 ? item.date : -9e15;
     return items.sort((a, b) => time(b) - time(a));
   }
   const hasDeleted = async () => (await list(true)).length > 0;

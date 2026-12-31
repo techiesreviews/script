@@ -608,6 +608,27 @@ test("no damaged key in a Deleted scripts record makes one copy of two unrelated
   }
 });
 
+test("a key that only looks whole, or a list that is damaged, joins nothing: every copy stays readable", async () => {
+  const raw = JSON.stringify(draft), hex = first.replaceAll("-", ""), names = s => s.items.map(i => i.name).sort().join();
+  const readable = async (f, expected, what) => {
+    const found = await f.scan();
+    assert.equal(names(found), expected, what);
+    for (const item of found.items) assert.deepEqual(await item.read(), draft, what);
+  };
+  // The prefix takes the first letters of the script's name, which then reads as another script's key.
+  for (const start of ["draft:", "tabDraft:abcdefghij:", "tabDraft:abcdefghij-1:", restoredKey(first, 0, "")]) {
+    await readable(fixture([["deletedScript:" + again, { name: "ther.md", local: [[start + "o", raw]] }]],
+      [[start + "other.md", draft], [restoredKey(again, 0, "back.md"), draft]]), "back.md,other.md,ther.md", start);
+  }
+  // Numbers and ids Restore can't write: a list has at most 4294967295 drafts, and an id is a random one.
+  for (const start of [restoredKey(first, 4294967295, ""), restoredKey(first, Number.MAX_SAFE_INTEGER, ""), "tabDraft:restore" + hex.replace("4000", "1000") + "-0:"]) {
+    await readable(fixture([], [[start + "one.md", draft], [start + "two.md", draft]]), "one.md,two.md", start);
+  }
+  // After a damaged entry the numbers Restore would give are not known.
+  await readable(fixture([["deletedScript:" + again, { name: "talk.md", local: [["", "lost"], ["draft:", raw]] }]],
+    [[restoredKey(again, 0, "back.md"), draft]]), "back.md,talk.md", "damaged list");
+});
+
 test("a record whose id lost its dashes keeps its copies apart from the real one's", async () => {
   const raw = JSON.stringify(draft);
   const { items } = await fixture([["deletedScript:" + first, { name: "one.md", local: [["draft:", raw]] }],

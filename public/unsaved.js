@@ -3,12 +3,16 @@ import { readSlots } from "./unsaved-store.js";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const token = value => typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(value);
-const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
+const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 // Whether this is the beginning of a key (all but the script) exactly as Restore writes it: written again, it is the same.
 function byRestore(start) {
-  const [, id, number] = /^tabDraft:restore([0-9a-f]{32})-(\d+):$/.exec(start) ?? [];
-  return id !== undefined && Number.isSafeInteger(Number(number)) && restoredKey(id, Number(number), "") === start;
+  const [, hex, number] = /^tabDraft:restore([0-9a-f]{32})-(\d+):$/.exec(start) ?? [];
+  const id = hex?.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+  // The number is a place in a list, and 2 ** 32 - 2 is the last one a list has.
+  return uuid(id) && Number(number) < 2 ** 32 - 1 && restoredKey(id, Number(number), "") === start;
 }
+// The same for every key the editor writes a draft under: without a tab, by a tab (drafts.js) or by Restore.
+const whole = start => /^(?:draft|tabDraft:[a-z][0-9a-z]{9}(?:-[1-9]\d*)?):$/.test(start) || byRestore(start);
 const only = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
 const named = s => typeof s === "string" && s.trim() !== "";
 const flags = v => object(v) && Object.values(v).every(b => b === true);
@@ -108,7 +112,8 @@ async function scan(env, timeout) {
   if (Array.isArray(ids)) for (const f of ids) if (named(f?.handle?.name)) files.set(f.id, f.handle.name);
   // Delete and Restore copy a draft byte for byte, each try of a Restore does so again, and a script can go through both
   // more than once. Each draft in a Deleted scripts record has the key it came from and the one Restore gives it. The
-  // same words under two keys joined that way are one draft, shown once. Any other key joins nothing.
+  // same words under two keys joined that way are one draft, shown once. In any doubt nothing is joined: a copy shown
+  // twice does no harm, a hidden one does.
   const gone = [], links = new Map(), seen = new Set();
   // `start`: the key without its script. Each try of one Restore uses the same start, with another script's name.
   const place = (start, name, raw) => JSON.stringify(byRestore(start) ? [start, raw] : [start + name, "", raw]);
@@ -122,15 +127,16 @@ async function scan(env, timeout) {
     const kept = item.local ?? [];
     if (!Array.isArray(kept)) { invalid++; continue; }
     const id = k.slice("deletedScript:".length);
-    let number = 0; // as Restore counts them
+    let number = 0, counted = uuid(id); // as Restore counts them, until an entry it could not have read
     for (const [index, pair] of kept.entries()) {
-      if (!Array.isArray(pair) || !pair.every(named)) { invalid++; continue; }
+      if (!Array.isArray(pair) || !pair.every(named)) { invalid++; counted = false; continue; }
       const [prefix, raw] = pair;
       if (prefix === "brollList:") continue;
-      if (uuid(id)) link(place(prefix, name, raw), place(restoredKey(id, number, ""), "", raw));
+      const from = whole(prefix) ? place(prefix, name, raw) : JSON.stringify([k, index, "damaged", raw]);
+      if (counted && whole(prefix)) link(from, place(restoredKey(id, number, ""), "", raw));
       number++;
       // Its unsaved words went along. Once it is restored they are in local storage again.
-      if (!item.restoredAs) gone.push([k, index, prefix + name, raw, item.name, place(prefix, name, raw)]);
+      if (!item.restoredAs) gone.push([k, index, prefix + name, raw, item.name, from]);
     }
   }
 
