@@ -84,21 +84,23 @@ for (const opening of [true, false]) {
   });
 }
 
-test("a stored time that is no possible date never reads Invalid Date and never stops the list of scripts", async () => {
+test("a stored time that is no possible date is left out and never stops the list of scripts", async () => {
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const clock = /^const clock = [^]*?\n};/m.exec(app)[0], bad = 8.64e15 + 1;
-  const { ctx, item } = setup(), says = [];
-  Object.assign(ctx, { state: { savedText: "" }, scriptKey() {}, setBrollFlags() {}, restoreDraft() {}, discardDraft() {}, showBanner: text => says.push(text),
-    saving: { drafts: { offer: () => ({ draft: { at: ctx.at } }) } }, sameFile: async () => false, displayName: name => name,
-    recentScripts: async () => [{ name: "a.md", at: bad }, { name: "b.md", at: 1700000000000 }, { name: "c.md" }] });
-  vm.runInContext(clock.replace("const clock", "clock") + "\n" + ["offerDraft", "scriptList"].map(functionSource).join("\n"), ctx);
-  const row = ctx.recoveryRow({ ...item, date: bad }, "Restore");
-  assert.equal(row.children[1].textContent, "");
-  assert.equal(row["aria-label"], "Restore beta.md");
-  for (ctx.at of [bad, 1700000000000]) ctx.offerDraft();
-  assert.equal(says[0], "Unsaved changes");
-  assert.match(says[1], /^Unsaved changes from .*\d\d:\d\d$/);
-  assert.equal((await ctx.scriptList()).recent.map(r => r.openedAt).join(), ",2023-11-14T22:13:20.000Z,");
+  const clock = /^const clock = [^]*?\n};/m.exec(app)[0], good = 1700000000000;
+  for (const bad of [8.64e15 + 1, 1n, true, String(good), NaN, {}, [good]]) {
+    const { ctx, item } = setup(), says = [];
+    Object.assign(ctx, { state: { savedText: "" }, scriptKey() {}, setBrollFlags() {}, restoreDraft() {}, discardDraft() {}, showBanner: text => says.push(text),
+      saving: { drafts: { offer: () => ({ draft: { at: ctx.at } }) } }, sameFile: async () => false, displayName: name => name,
+      recentScripts: async () => [{ name: "a.md", at: bad }, { name: "b.md", at: good }, { name: "c.md" }] });
+    vm.runInContext(clock.replace("const clock", "clock") + "\n" + ["storedDate", "offerDraft", "scriptList"].map(functionSource).join("\n"), ctx);
+    const row = ctx.recoveryRow({ ...item, date: bad }, "Restore");
+    assert.equal(row.children[1].textContent, "", typeof bad);
+    assert.equal(row["aria-label"], "Restore beta.md");
+    for (ctx.at of [bad, good]) ctx.offerDraft();
+    assert.equal(says[0], "Unsaved changes");
+    assert.match(says[1], /^Unsaved changes from .*\d\d:\d\d$/);
+    assert.equal((await ctx.scriptList()).recent.map(r => r.openedAt).join(), ",2023-11-14T22:13:20.000Z,", typeof bad);
+  }
 });
 
 for (const action of ["Restore", "Undo"]) {

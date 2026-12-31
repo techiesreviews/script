@@ -153,9 +153,14 @@ const blockOf = (node) => {
   return b && scriptEl.contains(b) ? b : null;
 };
 const isDirty = () => !!state.doc && Doc.serialize(state.doc) !== state.savedText;
+// A stored time as a date, null when it is damaged: new Date() throws on some values and makes 1970 of others.
+function storedDate(t) {
+  const d = new Date(Number.isFinite(t) ? t : NaN);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 const clock = (t) => {
-  const d = new Date(t), now = new Date();
-  if (Number.isNaN(d.getTime())) return ""; // a damaged stored time
+  const d = storedDate(t), now = new Date();
+  if (!d) return "";
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 };
@@ -4864,8 +4869,8 @@ function scriptProblem(markdown) {
 async function scriptList() {
   const recent = [];
   for (const r of await recentScripts()) {
-    const at = new Date(r.at || NaN); // a damaged time would stop the whole list
-    recent.push({ name: displayName(r.name, !!r.browser), ...(Number.isNaN(at.getTime()) ? {} : { openedAt: at.toISOString() }), open: !!state.doc && (await sameFile(r.handle, state.handle)), ...(r.browser ? { inBrowser: true } : {}) });
+    const at = r.at ? storedDate(r.at) : null;
+    recent.push({ name: displayName(r.name, !!r.browser), ...(at ? { openedAt: at.toISOString() } : {}), open: !!state.doc && (await sameFile(r.handle, state.handle)), ...(r.browser ? { inBrowser: true } : {}) });
   }
   return { open: state.doc ? displayName() : null, recent };
 }
