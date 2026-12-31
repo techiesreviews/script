@@ -168,8 +168,8 @@ test("copies made by a restore and copies kept with a deleted script are readabl
   const slot = "tabDraft:restore" + first.replaceAll("-", "") + "-0:talk-restored-" + restoredId + ".md";
   const f = fixture([["deletedScript:" + first, record]], [[slot, draft]]);
   let { items } = await f.scan();
-  assert.deepEqual(items.map(i => [i.name, i.kind]), [["talk.md", "uncertain"], ["My talk.md", "deleted"], ["My talk.md", "deleted"]]);
-  assert.deepEqual(await items[2].read(), { ...draft, text: "Second" });
+  assert.deepEqual(items.map(i => [i.name, i.kind]), [["talk.md", "uncertain"], ["My talk.md", "deleted"]]);
+  assert.deepEqual(await items[1].read(), { ...draft, text: "Second" }); // the first is the same draft as the restored one
   const [, before] = items;
   f.rows.get("deletedScript:" + first).restoredAs = "talk-restored-" + restoredId + ".md";
   assert.equal(await before.read(), null);
@@ -185,6 +185,23 @@ test("a deleted script still on its way out shows each of its copies once, and a
   const result = await f.scan();
   assert.equal(result.items.length, 1);
   assert.equal(result.active, 1);
+});
+
+test("a deleted script's draft and a later draft under the same name are both shown when their words differ", async () => {
+  const later = { ...draft, text: "Later" };
+  const f = fixture([["deletedScript:x", { name, local: [["draft:", JSON.stringify(draft)]] }]], [["draft:" + name, later]]);
+  const { items } = await f.scan();
+  assert.deepEqual(items.map(i => i.kind), ["shared", "deleted"]);
+  assert.deepEqual(await items[0].read(), later);
+  assert.deepEqual(await items[1].read(), draft);
+});
+
+test("a record whose key is not text is counted and hides nothing", async () => {
+  const f = fixture([[["pendingScript:x"], draft], [7, draft]], [["draft:my.md", draft]]);
+  const result = await f.scan();
+  assert.equal(result.items?.length, 1);
+  assert.equal(result.unsupported, 2);
+  assert.deepEqual(result.unknown, ["other"]);
 });
 
 test("copies of open tabs are counted, never offered", async () => {
@@ -278,12 +295,20 @@ test("a kind of record this version does not know is counted and named, so the p
   assert.equal(page.status.textContent, "Unsupported format (3): cloudDraft, pendingScript, roomDraft");
 });
 
+test("an unknown kind is named by its first word only, never by a whole key", async () => {
+  const f = fixture([["cloudDraft:my private title.md", draft], ["my private title.md", draft]], [["Client name", draft], ["x".repeat(40) + ":1", draft]]);
+  const result = await f.scan();
+  assert.equal(result.unsupported, 4);
+  assert.deepEqual(result.unknown, ["cloudDraft", "other"]);
+});
+
 test("one damaged record leaves every healthy copy readable", async () => {
   for (const damage of [
     f => f.rows.set("deletedScript:y", {}), f => f.rows.set("deletedScript:y", { name, local: "?" }),
     f => f.rows.set("deletedScript:y", { name, local: [["draft:", "{"]] }),
     f => f.local.set("script-editor:movedCopies", "{"), f => f.local.set("script-editor:movedCopies", "[\"\"]"),
     f => f.local.set("script-editor:draft:b.md", "{"), f => f.rows.set("fileIds", "?"),
+    f => { f.rows.set("fileIds", "?"); f.local.set("script-editor:restoredTitle:my.md", "{"); },
     f => { f.rows.set("deletedScript:y", { name }); f.env.indexedDB.damaged = "deletedScript:y"; },
     f => { f.rows.set("pendingScript:v2:two", family("two")); f.env.indexedDB.damaged = "pendingScript:v2:two"; },
   ]) {

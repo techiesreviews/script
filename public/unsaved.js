@@ -83,7 +83,9 @@ function nameOf(key, files, titles) {
 
 async function scan(env, timeout) {
   const { local, db, busy, others } = await readSlots(env, timeout);
-  const items = [], unknown = new Set(others.map(k => k.split(":")[0]));
+  // A kind is a plain word before the first ":". Anything else could be a title, so it is not shown.
+  const kindOf = k => /^[a-z]{1,24}(?=:)/i.exec(k)?.[0] ?? "other";
+  const items = [], unknown = new Set(others.map(kindOf));
   let invalid = 0, unsupported = others.length, active = 0, group = 0;
   const json = raw => { try { return JSON.parse(raw); } catch { return undefined; } };
 
@@ -98,20 +100,22 @@ async function scan(env, timeout) {
   }
   const ids = db.get("fileIds");
   if (Array.isArray(ids)) for (const f of ids) if (named(f?.handle?.name)) files.set(f.id, f.handle.name);
-  const gone = [];
+  // Delete and Restore copy a draft byte for byte, and each try of a Restore does so again. Show such copies once.
+  const gone = [], origins = new Map(), seen = new Set();
   for (const [k, item] of db) {
     if (!k.startsWith("deletedScript:")) continue;
     if (!named(item?.name)) { invalid++; continue; }
     const name = named(item.history?.name) ? item.history.name : item.name;
     shared.add(name);
-    // Its unsaved words went along. Once it is restored they are in local storage again.
-    if (item.restoredAs) continue;
     const kept = item.local ?? [];
     if (!Array.isArray(kept)) { invalid++; continue; }
     for (const pair of kept) {
       if (!Array.isArray(pair) || !pair.every(named)) { invalid++; continue; }
       const [place, raw] = pair;
-      if (place !== "brollList:" && local.get(place + name) !== raw) gone.push([k, place + name, raw, item.name]);
+      if (place === "brollList:") continue;
+      origins.set(place + name + "\n" + raw, k);
+      // Its unsaved words went along. Once it is restored they are in local storage again.
+      if (!item.restoredAs) gone.push([k, place + name, raw, item.name]);
     }
   }
 
@@ -119,7 +123,7 @@ async function scan(env, timeout) {
     if (key.startsWith("pendingScript:") ? !/^pendingScript:v[12]:/.test(key) || (v?.version !== undefined && ![1, 2].includes(v.version)) :
       v?.version !== undefined) {
       unsupported++;
-      unknown.add(slot.split(":")[0]);
+      unknown.add(kindOf(slot));
       return;
     }
     try {
@@ -147,6 +151,9 @@ async function scan(env, timeout) {
     const [, owner, key] = match;
     if (owner && !/^(?:[a-z][0-9a-z]{9}(?:-\w+)?|restore[0-9a-f]{32}-\d+)$/.test(owner)) { invalid++; return; }
     if (owner && busy.has(owner.split("-")[0])) { active++; return; }
+    const id = /^restore([0-9a-f]{32})-/.exec(owner)?.[1] ?? origins.get(place + "\n" + raw)?.slice("deletedScript:".length).replaceAll("-", "");
+    if (id && seen.has(id + raw)) return;
+    if (id) seen.add(id + raw);
     add(slot, deleted && place, key, json(raw), true, deleted);
   }
   for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, undefined, key, value, false);
