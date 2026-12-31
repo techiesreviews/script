@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import vm from "node:vm";
 import { functionSource } from "./helpers.mjs";
-import { openReader } from "./unsaved-controls.mjs";
+import { fixture, openReader } from "./unsaved-controls.mjs";
 import { createDrafts } from "../public/drafts.js";
+import { fileKey } from "../public/script-keys.js";
+import { helperKeyOf } from "../public/studio-helper.js";
 import { readUnsaved } from "../public/unsaved.js";
 
 const name = "untitled-script.md";
@@ -21,73 +24,6 @@ const old = (id, r, parent) => ({ version: 1, name, id, rev: r, parent, text: "S
 const v1 = id => "pendingScript:v1:" + id;
 const draft = { text: "# Script\r\n\r\n🐝 e\u0301\n", asks: [note], at: 1, broll: { B1: true } };
 const tab = "a123456789";
-
-// Model a fresh connection for each read. A transaction sees one snapshot.
-// Count forbidden operations even when the reader catches the exception.
-function fixture(records = [], slots = []) {
-  const local = new Map(slots.map(([k, v]) => ["script-editor:" + k, JSON.stringify(v)]));
-  const rows = new Map(structuredClone(records));
-  const calls = { opens: 0, closed: 0, writes: 0, aborted: 0, transactions: 0 };
-  const write = () => { calls.writes++; throw Error("Unexpected write"); };
-  const localStorage = {
-    get length() { return local.size; },
-    key: i => [...local.keys()][i] ?? null, getItem: k => local.get(k) ?? null,
-    setItem: write, removeItem: write, clear: write,
-  };
-  const locks = { query: async () => ({ held: [], pending: [] }) };
-  const indexedDB = {
-    async databases() { return [{ name: "script-editor", version: 1 }]; },
-    deleteDatabase: write,
-    open(database, version) {
-      if (database !== "script-editor" || version !== undefined) write();
-      calls.opens++;
-      const open = { transaction: { abort() { calls.aborted++; } } };
-      const db = {
-        version: 1, close() { calls.closed++; },
-        createObjectStore: write, deleteObjectStore: write,
-        transaction(store, mode) {
-          if (store !== "handles" || mode !== "readonly") write();
-          calls.transactions++;
-          const snapshot = structuredClone(rows);
-          const tx = { objectStore: () => api };
-          let count = 0;
-          function request(value) {
-            const req = {};
-            count++;
-            queueMicrotask(() => {
-              if (indexedDB.fault === "stalled") return;
-              if (indexedDB.fault === "early") return tx.oncomplete();
-              req.result = value;
-              req.onsuccess();
-              if (--count === 0) {
-                if (indexedDB.fault === "abort") tx.onabort(); else tx.oncomplete();
-              }
-            });
-            return req;
-          }
-          const api = { getAllKeys: () => request([...snapshot.keys()]), get: k => request(snapshot.get(k)),
-            put: write, add: write, clear: write, delete: write };
-          return tx;
-        },
-      };
-      indexedDB.late = () => { open.result = db; open.onsuccess(); };
-      queueMicrotask(() => {
-        if (indexedDB.fault === "upgrade") { open.onupgradeneeded(); return open.onerror(); }
-        if (indexedDB.fault === "blocked") return open.onblocked();
-        if (indexedDB.fault === "newer") db.version = 2;
-        indexedDB.late();
-      });
-      return open;
-    },
-  };
-  const env = { localStorage, indexedDB, locks };
-  const scan = async () => {
-    const result = await readUnsaved(env, 100);
-    assert.equal(calls.writes, 0);
-    return result;
-  };
-  return { env, rows, local, calls, scan };
-}
 
 test("a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner", async () => {
   const a = old(first, rev(2), rev(3)), b = { ...old(rev(4), rev(4), rev(3)), forkOf: first };
@@ -198,17 +134,167 @@ test("corrupt and unknown slots are counted beside intact ones, never promoted, 
   assert.equal(f.calls.writes, 0);
 });
 
-test("deleted, moved, external, restored and active records are never offered by name", async () => {
-  const f = fixture([["deletedScript:x", { name }], ["pendingRestore:part.md", "x"]],
-    [["draft:" + name, draft], ["movedCopies", ["gone.md"]], ["draft:gone.md", draft],
-      ["draft:file:abc", draft], ["draft:part.md", draft], ["draft:demo-good-script.md", draft],
-      ["draft:helper:abc", draft], ["draft:x-restored-" + first.replaceAll("-", "") + ".md", draft],
-      ["tabDraft:" + tab + "-1:s.md", draft], ["tabDraft:b123456789:t.md", draft]]);
+// Every script key the editor makes, written by its own draft code in a tab that has since closed.
+const restoredId = "b321000000004000800000000000000a";
+const keptUnder = [
+  ["a script in the browser", "my.md", "my.md"],
+  ["a file on the computer", fileKey("abc123"), "Talk.md"],
+  ["a file no longer on the list", fileKey("gone"), "File on this computer"],
+  ["a Studio script", helperKeyOf({ videoId: "video-7" }), "Studio script video-7"],
+  ["the edited demo", "demo-good-script.md", "demo-good-script.md"],
+  ["a restored script", "my-restored-" + restoredId + ".md", "my.md"],
+  ["a kind of key this page has never seen", "cloud:77", "cloud:77"],
+];
+const fileIds = ["fileIds", [{ id: "abc123", handle: { name: "Talk.md" } }]];
+for (const [what, scriptKey, shown] of keptUnder) {
+  test("unsaved words are listed and readable: " + what, async () => {
+    const f = fixture([fileIds]);
+    const store = { get: k => JSON.parse(f.local.get("script-editor:" + k) ?? "null"),
+      set: (k, v) => { f.local.set("script-editor:" + k, JSON.stringify(v)); } };
+    assert.ok(createDrafts({ store, tab }).keep(scriptKey, draft, null));
+    assert.ok(createDrafts({ store }).keep(scriptKey, { ...draft, text: "Older" }, null));
+    const { items, ...counts } = await f.scan();
+    assert.deepEqual(items.map(i => i.name), [shown, shown]);
+    assert.deepEqual(await items[0].read(), draft);
+    assert.deepEqual(await items[1].read(), { ...draft, text: "Older" });
+    assert.deepEqual(counts, { active: 0, invalid: 0, unsupported: 0, unknown: [] });
+    assert.equal(f.calls.writes, 0);
+  });
+}
+
+test("copies made by a restore and copies kept with a deleted script are readable until the restore is complete", async () => {
+  const record = { id: first, name: "My talk.md", history: { name: "talk.md" }, link: { handle: {} },
+    local: [["draft:", JSON.stringify(draft)], ["tabDraft:" + tab + ":", JSON.stringify({ ...draft, text: "Second" })], ["brollList:", "\"shots\""]] };
+  const slot = "tabDraft:restore" + first.replaceAll("-", "") + "-0:talk-restored-" + restoredId + ".md";
+  const f = fixture([["deletedScript:" + first, record]], [[slot, draft]]);
+  let { items } = await f.scan();
+  assert.deepEqual(items.map(i => [i.name, i.kind]), [["talk.md", "uncertain"], ["My talk.md", "deleted"], ["My talk.md", "deleted"]]);
+  assert.deepEqual(await items[2].read(), { ...draft, text: "Second" });
+  const [, before] = items;
+  f.rows.get("deletedScript:" + first).restoredAs = "talk-restored-" + restoredId + ".md";
+  assert.equal(await before.read(), null);
+  ({ items } = await f.scan());
+  assert.equal(items.length, 1);
+  assert.deepEqual(await items[0].read(), draft);
+});
+
+test("a deleted script still on its way out shows each of its copies once, and an open tab keeps its own", async () => {
+  const raw = JSON.stringify(draft);
+  const f = fixture([["deletedScript:x", { name, local: [["draft:", raw], ["tabDraft:" + tab + ":", raw]] }]], [["draft:" + name, draft]]);
+  f.env.locks.query = async () => ({ held: [{ name: "script-editor:file-in-use:tab:" + tab }], pending: [] });
+  const result = await f.scan();
+  assert.equal(result.items.length, 1);
+  assert.equal(result.active, 1);
+});
+
+test("copies of open tabs are counted, never offered", async () => {
+  const f = fixture([], [["tabDraft:" + tab + "-1:s.md", draft], ["tabDraft:b123456789:t.md", draft]]);
   f.env.locks.query = async () => ({ held: [{ name: "script-editor:file-in-use:tab:" + tab }],
     pending: [{ name: "script-editor:file-in-use:tab:b123456789" }] });
   const result = await f.scan();
   assert.equal(result.active, 2);
   assert.deepEqual(result.items, []);
+});
+
+// Every place in the editor's code that stores something, with an example of what it writes. A new place fails this
+// test until it is listed here and the page either shows its words or knows that it holds none.
+const text = { words: true };
+const STORED = {
+  "app.js store.set(\"agent\"": ["agent"],
+  "app.js store.set(\"boldStyle\"": ["boldStyle"],
+  "app.js store.set(\"me\"": ["me"],
+  "app.js store.set(\"pairedBefore\"": ["pairedBefore"],
+  "app.js store.set(\"view\"": ["view"],
+  "app.js store.set(\"voiceGuide\"": ["voiceGuide"],
+  "app.js store.set(ASK_HISTORY": ["askHistory"],
+  "app.js localStorage.setItem(LS + k": [], // store and localRaw themselves
+  "app.js writtenStore(() => localStorage, `${LS}helperWrote:`": ["helperWrote:helper:v:script"],
+  "app.js writtenStore(() => localStorage, `${LS}prompterMissed:`": ["prompterMissed:helper:v:script"],
+  "studio-helper.js storage().setItem(prefix + key": [],
+  "studio-helper.js writtenStore(storage, prefix = \"\"": [],
+  "app.js idbPut(listKey(name)": [, "brollList:my.md"],
+  "app.js idbPutAll([[brollKey(name), link ?? null], [listKey(name), list ?? null]]": [, "broll:my.md"],
+  "app.js idbSet(\"recent\"": [, "recent"],
+  "broll-app.js idbPut(listKey(name)": [, "brollList:my.md"],
+  "deleted-scripts.js idb.editRecent(rows": [, "recent"],
+  "deleted-scripts.js idb.put(pending(name)": [, "pendingRestore:my.md"],
+  "deleted-scripts.js idb.put(record(id)": [, "deletedScript:x", text],
+  "deleted-scripts.js idb.put(record(item.id)": [, "deletedScript:x", text],
+  "deleted-scripts.js local.write(\"restoredTitle:\" + name": ["restoredTitle:my.md"],
+  "deleted-scripts.js local.write(key": ["tabDraft:restore" + restoredId + "-0:my.md", , text],
+  "drafts.js store.set(copy.id": ["draft:my.md", , text],
+  "drafts.js store.set(id": ["draft:my.md", , text],
+  "drafts.js store.set(mine(key)": ["tabDraft:" + tab + ":my.md", , text],
+  "drafts.js store.set(place": ["tabDraft:" + tab + ":my.md", , text],
+  "drafts.js store.set(tabKey(besides.get(by), key)": ["tabDraft:" + tab + "-1:my.md", , text],
+  "drafts.js store.set(there": ["tabDraft:" + tab + ":my.md", , text],
+  "handle-store.js s.put(change(rows)": [, "recent"],
+  "handle-store.js s.put(v": [],
+  "handle-store.js s.put(value": [],
+  "saving.js store.set(KEY": ["movedCopies"],
+  "saving.js store.set(PRINTS": ["movedCopyPrints"],
+  "script-keys.js idb.fill(key.link(p.k)": [, "broll:file:a"],
+  "script-keys.js idb.fill(key.list(p.k)": [, "brollList:file:a"],
+  "script-keys.js idb.put(key.link(name)": [, "broll:my.md"],
+  "script-keys.js idb.put(key.list(name)": [, "brollList:my.md"],
+  "script-keys.js local.write(key.draft(plan.draft)": ["draft:file:a", , text],
+  "script-keys.js local.write(t.to": ["tabDraft:" + tab + ":file:a", , text],
+  "script-keys.js store.put(IDS_KEY": [, "fileIds"],
+  "script-keys.js store.put(MIGRATED_KEY": [, "fileIdsSince"],
+};
+function storingPlaces() {
+  const folder = new URL("../public/", import.meta.url), found = new Set();
+  const call = /(?:\b(?:store|local|localRaw|idb|localStorage|sessionStorage)\.(?:set|write|put|putAll|fill|setItem|editRecent)|storage\(\)\.setItem|\bidb(?:Put|PutAll|Set|Fill)|\bs\.put|\bkeepDeleted|\bwrittenStore)\(/g;
+  for (const file of readdirSync(folder, { recursive: true })) {
+    if (!file.endsWith(".js") || file === "zip.js") continue; // zip.js: `local` is a part of a zip file
+    const code = readFileSync(new URL(file, folder), "utf8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    for (const m of code.matchAll(call)) {
+      let end = m.index + m[0].length, depth = 0;
+      const stop = m[0].startsWith("writtenStore") ? /\)/ : /[,)]/;
+      for (; depth || !stop.test(code[end]); end++) depth += /[([{]/.test(code[end]) ? 1 : /[)\]}]/.test(code[end]) ? -1 : 0;
+      found.add(file + " " + code.slice(m.index, end).replace(/(editRecent\(rows)[^]*/, "$1"));
+    }
+  }
+  return [...found].sort();
+}
+test("the page knows every kind of thing the editor's own code stores", async () => {
+  assert.deepEqual(storingPlaces(), Object.keys(STORED).sort());
+  for (const [place, [slot, row, holds]] of Object.entries(STORED)) {
+    const value = row?.startsWith("deletedScript:") ? { name, local: [["draft:", JSON.stringify(draft)]] } : slot && !holds ? [] : draft;
+    const result = await fixture(row ? [[row, value]] : [], slot ? [[slot, value]] : []).scan();
+    assert.deepEqual(result.unknown, [], place);
+    assert.equal(result.items.length, holds ? 1 : 0, place);
+    if (holds) assert.deepEqual(await result.items[0].read(), draft, place);
+  }
+});
+
+test("a kind of record this version does not know is counted and named, so the page is never called empty", async () => {
+  const f = fixture([["cloudDraft:9", draft], ["pendingScript:v3:x", { version: 3 }]], [["roomDraft:abc:my.md", draft]]);
+  const result = await f.scan();
+  assert.deepEqual(result.items, []);
+  assert.equal(result.unsupported, 3);
+  assert.deepEqual(result.unknown, ["cloudDraft", "pendingScript", "roomDraft"]);
+  const page = await openReader(f.scan);
+  assert.equal(page.status.textContent, "Unsupported format (3): cloudDraft, pendingScript, roomDraft");
+});
+
+test("one damaged record leaves every healthy copy readable", async () => {
+  for (const damage of [
+    f => f.rows.set("deletedScript:y", {}), f => f.rows.set("deletedScript:y", { name, local: "?" }),
+    f => f.rows.set("deletedScript:y", { name, local: [["draft:", "{"]] }),
+    f => f.local.set("script-editor:movedCopies", "{"), f => f.local.set("script-editor:movedCopies", "[\"\"]"),
+    f => f.local.set("script-editor:draft:b.md", "{"), f => f.rows.set("fileIds", "?"),
+    f => { f.rows.set("deletedScript:y", { name }); f.env.indexedDB.damaged = "deletedScript:y"; },
+    f => { f.rows.set("pendingScript:v2:two", family("two")); f.env.indexedDB.damaged = "pendingScript:v2:two"; },
+  ]) {
+    const f = fixture([[key, family()]], [["draft:my.md", draft]]);
+    damage(f);
+    const result = await f.scan();
+    assert.equal(result.unavailable, undefined, damage);
+    assert.equal(result.items.length, 3, damage);
+    assert.equal(result.invalid, f.rows.has("fileIds") ? 0 : 1, damage);
+    assert.deepEqual(await result.items[2].read(), draft);
+  }
 });
 
 for (const fault of ["blocked", "upgrade", "abort", "early", "stalled", "newer"]) {
@@ -305,13 +391,16 @@ test("the list identifies related versions without grouping unrelated namesakes"
   assert.ok(items.every(i => !Object.hasOwn(i, "data") && !Object.hasOwn(i, "text")));
 });
 
-test("an older copy sharing a reserved name is withheld with a count, never assigned to the deleted script", async () => {
-  const f = fixture([["deletedScript:x", { name }], [key, family()]], [["draft:" + name, draft]]);
-  const result = await f.scan();
-  assert.equal(result.withheld, 1);
-  assert.equal(result.items.length, 2);
-  assert.deepEqual(await result.items[0].read(), family().rows[1].data);
-  assert.equal(f.local.size, 1);
+test("a copy whose name a deleted or moved script also used can be opened, and says so", async () => {
+  const f = fixture([["deletedScript:x", { name }], ["pendingRestore:part.md", "x"], [key, family()]],
+    [["draft:" + name, draft], ["movedCopies", ["gone.md"]], ["draft:gone.md", draft], ["draft:part.md", draft]]);
+  const { items } = await f.scan();
+  assert.deepEqual(items.map(i => i.kind), ["choice", "choice", "shared", "shared", "uncertain"]);
+  assert.deepEqual(await items[2].read(), draft);
+  const page = await openReader(f.scan);
+  assert.match(page.buttons()[2].children[1].textContent, /Name also used by a moved or deleted script/);
+  f.rows.delete("deletedScript:x");
+  assert.equal(await items[2].read(), null);
 });
 
 test("every additional branch must still be present when choosing, even with an earlier decision", async () => {

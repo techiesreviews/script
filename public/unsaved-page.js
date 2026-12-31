@@ -10,13 +10,14 @@ function download(blob, filename) {
   } finally { setTimeout(() => URL.revokeObjectURL(url), 30000); }
 }
 
+const ORIGINS = { uncertain: "Original unknown", shared: "Name also used by a moved or deleted script", deleted: "In Deleted scripts" };
+
 function notice(result) {
   if (result.unavailable) return "Couldn’t read all copies.";
   const messages = [];
   if (result.active) messages.push("Open in another tab (" + result.active + ")");
-  if (result.withheld) messages.push("Name also used by a moved or deleted script (" + result.withheld + ")");
   if (result.invalid) messages.push("Unreadable copies (" + result.invalid + ")");
-  if (result.unsupported) messages.push("Unsupported format (" + result.unsupported + ")");
+  if (result.unsupported) messages.push("Unsupported format (" + result.unsupported + "): " + result.unknown.join(", "));
   return messages.join(" · ") || (result.items.length ? "" : "No unsaved changes found.");
 }
 
@@ -91,7 +92,7 @@ export function mountUnsaved(page, load, save = download) {
       button.className = "scripts__recover";
       title.textContent = item.name;
       const label = ["Copy " + (index + 1)];
-      if (item.kind === "uncertain") label.push("Original unknown");
+      if (ORIGINS[item.kind]) label.push(ORIGINS[item.kind]);
       if (item.group) label.unshift("Script " + item.group);
       if (item.at) label.push(new Date(item.at).toLocaleString());
       info.textContent = label.join(" · ");
