@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 678161 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 678246 bytes; on first use: broll-app.js + broll.js, 174420 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -237,6 +237,7 @@
 ✔ carriedAsks: open asks and marked changes travel, copied with their places and without waiting pictures; shareAsks is the same rule
 ✔ skippedText: names each skipped quote and why, or nothing
 ✔ carriedAsks: the safety-net copy and a script kept aside both use the one rule
+✔ the visible part of the script starts at the top bar, or at the screen's edge once the bar has scrolled away
 ✔ connection prompt: the server and header come first, for any MCP client
 ✔ connection prompt: the Claude Code, Codex and JSON settings are well formed
 ✔ connection prompt: the preview has its own entry, so it never replaces the live connection
@@ -691,7 +692,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 678161 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 678246 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -1120,7 +1121,8 @@
 ✔ a shot with any name can have a Check flag, and a B-roll link with a file handle is still refused
 ✔ one draft that went through Delete and Restore more than once is shown once, and other words stay
 ✔ the same words in unrelated scripts stay separate copies
-✔ a damaged Restore key or record id never makes one copy of two unrelated scripts
+✔ no damaged key in a Deleted scripts record makes one copy of two unrelated scripts
+✔ a record whose id lost its dashes keeps its copies apart from the real one's
 ✔ video folder: the files carry the video-folder names
 ✔ video folder: the script is saved word for word, and the prompter files are the prompter export, twice the same
 ✔ video folder: B-roll data and pictures are included, and b-roll.md points to each picture file
@@ -1178,9 +1180,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1176
+ℹ tests 1178
 ℹ suites 0
-ℹ pass 1176
+ℹ pass 1178
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
