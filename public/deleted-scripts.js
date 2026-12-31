@@ -173,7 +173,8 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       if (item.id === id && !item.restoredAs) items.push({ id, name: item.name, date: item.date });
       if (firstOnly && items.length) break;
     }
-    return items.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+    const time = item => Number.isFinite(item.date) ? item.date : 0; // damaged or unknown: last
+    return items.sort((a, b) => time(b) - time(a));
   }
   const hasDeleted = async () => (await list(true)).length > 0;
 
