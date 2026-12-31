@@ -10,35 +10,36 @@ const LOCAL = [/^(?:tabDraft:|draft:|restoredTitle:|movedCopies$)/,
 const RECORDS = [/^(?:pendingScript:|deletedScript:|fileIds$)/, /^(?:recent|last|fileIdsSince)$|^(?:broll|brollList|pendingRestore):/];
 const unknown = ([ours, other], key) => !ours.test(key) && !other.test(key);
 
-function localCopies(storage, others = []) {
+function localCopies(storage) {
   const size = storage.length, seen = new Set(), slots = new Map();
+  let others = 0;
   for (let i = 0; i < size; i++) {
     const key = storage.key(i);
     if (typeof key !== "string" || seen.has(key)) throw Error();
     seen.add(key);
     if (!key.startsWith(prefix)) continue;
     const slot = key.slice(prefix.length);
-    if (unknown(LOCAL, slot)) others.push(slot);
+    if (unknown(LOCAL, slot)) others++;
     if (!LOCAL[0].test(slot)) continue;
     const raw = storage.getItem(key);
     if (raw === null) throw Error();
     slots.set(slot, raw);
   }
   if (size !== storage.length) throw Error();
-  return slots;
+  return { slots, others };
 }
 
 // Never request a newer version. If the database vanished since enumeration,
 // abort creation, including when a blocked request wakes after the deadline.
-function records(indexedDB, timeout, others) {
+function records(indexedDB, timeout) {
   return new Promise((resolve, reject) => {
     const rows = new Map();
-    let done = false;
+    let done = false, others = 0;
     function finish(ok) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      if (ok) resolve(rows); else reject(Error());
+      if (ok) resolve({ rows, others }); else reject(Error());
     }
     const fail = () => finish(false);
     const timer = setTimeout(fail, timeout);
@@ -65,7 +66,7 @@ function records(indexedDB, timeout, others) {
             try {
               // No B-roll links or recent scripts by name. The files' ids only give a copy its file's name.
               const found = keys.result.filter(k => typeof k === "string" && RECORDS[0].test(k));
-              others.push(...keys.result.map(k => typeof k === "string" ? k : "").filter(k => unknown(RECORDS, k)));
+              others = keys.result.filter(k => typeof k !== "string" || unknown(RECORDS, k)).length;
               expected = found.length;
               for (const key of found) {
                 const get = store.get(key);
@@ -94,14 +95,13 @@ async function busyTabs(locks, timeout) {
 }
 
 export async function readSlots(env, timeout) {
-  const others = [];
-  const local = localCopies(env.localStorage, others);
-  const db = await records(env.indexedDB, timeout, others);
+  const { slots: local, others } = localCopies(env.localStorage);
+  const { rows: db, others: more } = await records(env.indexedDB, timeout);
   const tabs = [...local.keys(), ...db.keys()].some(k => /^(?:tabDraft|deletedScript):/.test(k));
   const busy = tabs ? await busyTabs(env.locks, timeout) : new Set();
   // Local storage has no transaction shared with IndexedDB. Reject even a
   // same-length replacement during a scan. The result is only a snapshot.
-  const after = localCopies(env.localStorage);
+  const { slots: after } = localCopies(env.localStorage);
   if (local.size !== after.size || [...local].some(([k, v]) => after.get(k) !== v)) throw Error();
-  return { local, db, busy, others };
+  return { local, db, busy, others: others + more };
 }

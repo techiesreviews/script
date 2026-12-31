@@ -1090,8 +1090,7 @@
 ✔ a record whose key is not text is counted and hides nothing
 ✔ copies of open tabs are counted, never offered
 ✔ the page knows every kind of thing the editor's own code stores
-✔ a kind of record this version does not know is counted and named, so the page is never called empty
-✔ an unknown kind is named by its first word only, never by a whole key
+✔ a kind of record this version does not know is counted, so the page is never called empty
 ✔ one damaged record leaves every healthy copy readable
 ✔ no partial results on blocked
 ✔ no partial results on upgrade
@@ -1168,9 +1167,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1166
+ℹ tests 1165
 ℹ suites 0
-ℹ pass 1166
+ℹ pass 1165
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

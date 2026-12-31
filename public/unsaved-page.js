@@ -18,7 +18,7 @@ function notice(result) {
   const messages = [];
   if (result.active) messages.push("Open in another tab (" + result.active + ")");
   if (result.invalid) messages.push("Unreadable copies (" + result.invalid + ")");
-  if (result.unsupported) messages.push("Unsupported format (" + result.unsupported + "): " + result.unknown.join(", "));
+  if (result.unsupported) messages.push("Unsupported format (" + result.unsupported + ")");
   return messages.join(" · ") || (result.items.length ? "" : "No unsaved changes found.");
 }
 
