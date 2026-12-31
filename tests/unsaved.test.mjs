@@ -356,6 +356,7 @@ test("a record with conflicting identity, non-JSON data or a missing field is ne
     r => r.asks[0].answer.text = undefined, r => r.asks[0].answer.text = NaN,
     r => r.asks[0].extra = new Date(), r => r.asks[0].extra = r,
     r => r.asks[0].extra = [,"entry"], r => r.extra = true,
+    r => r.parent = [r.rev], r => r.parent = [rev(9)], r => r.id = [r.id], r => r.rev = [r.rev],
   ]) {
     const saved = { ...old(first, rev(2), null), asks: [structuredClone(note)] };
     change(saved);
@@ -624,6 +625,10 @@ test("a key that only looks whole, or a list that is damaged, joins nothing: eve
   for (const start of [restoredKey(first, 4294967295, ""), restoredKey(first, Number.MAX_SAFE_INTEGER, ""), "tabDraft:restore" + hex.replace("4000", "1000") + "-0:"]) {
     await readable(fixture([], [[start + "one.md", draft], [start + "two.md", draft]]), "one.md,two.md", start);
   }
+  // A tab number past what can be counted was never written by the editor.
+  const tab = "tabDraft:abcdefghij-9007199254740993:";
+  await readable(fixture([["deletedScript:" + again, { name: "talk.md", local: [[tab, raw]] }]],
+    [[tab + "talk.md", draft], [restoredKey(again, 0, "back.md"), draft]]), "back.md,talk.md,talk.md", "tab number");
   // After a damaged entry the numbers Restore would give are not known.
   await readable(fixture([["deletedScript:" + again, { name: "talk.md", local: [["", "lost"], ["draft:", raw]] }]],
     [[restoredKey(again, 0, "back.md"), draft]]), "back.md,talk.md", "damaged list");
