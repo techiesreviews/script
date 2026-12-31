@@ -41,8 +41,7 @@ export function mountUnsaved(page, load, save = download) {
     request++;
     el("preview").hidden = true;
     copies.hidden = false;
-    for (const id of ["words", "heading", "notes", "metadata"]) el(id).textContent = "";
-    el("more").open = false;
+    for (const id of ["words", "heading", "notes"]) el(id).textContent = "";
     el("markdown").onclick = el("details").onclick = el("back").onclick = null;
   }
 
@@ -58,7 +57,7 @@ export function mountUnsaved(page, load, save = download) {
       el("refresh").focus();
       return;
     }
-    const { text, ...metadata } = data;
+    const { text } = data;
     if (format) {
       const markdown = format === "md";
       if (markdown && !canDownloadWords(text)) return;
@@ -77,7 +76,6 @@ export function mountUnsaved(page, load, save = download) {
     const notes = (Array.isArray(data.asks) ? data.asks : []).filter(a => a?.answer?.kind === "note" && typeof a.answer.text === "string").map(a => a.answer.text);
     el("notes").textContent = notes.join("\n\n");
     el("noteSection").hidden = !notes.length;
-    el("metadata").textContent = JSON.stringify(metadata, null, 2);
     el("markdown").hidden = !canDownloadWords(text);
     el("markdown").onclick = () => choose(item, number, button, "md");
     el("details").onclick = () => choose(item, number, button, "json");

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { previewHeaders, previewPage } from "../scripts/preview.mjs";
 import { checkReaderAssets, checkReaderLinks } from "./unsaved-assets.mjs";
-import { openReader } from "./unsaved-controls.mjs";
+import { fixture, openReader } from "./unsaved-controls.mjs";
 
 const page = file => readFileSync(new URL("../public/" + file, import.meta.url), "utf8");
 
@@ -178,4 +178,12 @@ test("the preview keeps both recovery links and every reader dependency", () => 
     "_headers": previewHeaders(page("_headers")),
   };
   checkReaderAssets(file => files[file] ?? page(file));
+});
+
+test("an open copy shows its words and notes, never code", async () => {
+  const note = { id: "n", answer: { kind: "note", text: "Check this" } };
+  const page = await openReader(fixture([], [["draft:a.md", { text: "Words", at: 1, asks: [note], broll: { B1: true } }]]).scan);
+  await page.buttons()[0].click();
+  assert.equal(page.words.textContent + "|" + page.notes.textContent, "Words|Check this");
+  for (const [id, part] of Object.entries(page)) assert.doesNotMatch(part.textContent ?? "", /[{}]/, id);
 });

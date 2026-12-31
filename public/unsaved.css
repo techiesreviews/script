@@ -12,7 +12,7 @@ header { justify-content: space-between; }
 .downloads .tb { white-space: normal; } /* enlarged text on a phone takes two lines */
 h1 { font-size: 1.35rem; }
 h2 { font-size: 1.15rem; }
-#status, #notes, #metadata { color: var(--muted); }
+#status, #notes { color: var(--muted); }
 #status:empty { display: none; }
 li + li { border-block-start: 1px solid var(--line); }
 .scripts__recover { display: grid; gap: 0.15rem; padding: 0.8rem 0.5rem; }
@@ -21,14 +21,7 @@ li + li { border-block-start: 1px solid var(--line); }
 #back { justify-self: start; }
 pre { margin: 0; white-space: pre-wrap; font: inherit; }
 #words { font-size: var(--text-script); line-height: 1.6; }
-#metadata { font-family: var(--font-mono); }
-summary { padding-block: 0.5rem; cursor: pointer; font-weight: 600; }
-summary:active { color: var(--accent-ink); }
 /* 2.75rem: 44 px, high enough for a thumb. */
 @media (pointer: coarse) {
   .tb { min-block-size: 2.75rem; }
-  summary { padding-block: 0; line-height: 2.75rem; }
-}
-@media (hover: hover) and (pointer: fine) {
-  summary:hover { text-decoration: underline; }
 }
