@@ -11,11 +11,13 @@ const asks = v => Array.isArray(v) && v.every(a => object(a) && named(a.id) &&
 
 // A JSON snapshot must not silently drop a file handle, an unsupported
 // value or an array entry. Never open a linked file to fill in missing data.
+// A file handle is no plain object. What is left of one in a link is refused
+// there: anywhere else "handle" can be a name, such as a shot's.
 function plain(v) {
   if (v === null || typeof v === "boolean" || typeof v === "string" || Number.isFinite(v)) return true;
   if (Array.isArray(v)) return Object.keys(v).length === v.length && v.every(plain);
   return object(v) && Object.getPrototypeOf(v) === Object.prototype &&
-    Object.keys(v).every(key => key !== "handle" && plain(v[key]));
+    Object.keys(v).every(key => plain(v[key]));
 }
 
 function validData(d) {
@@ -70,7 +72,7 @@ function legacy(key, v, local) {
     (v.forkOf === undefined || (uuid(v.forkOf) && v.forkOf !== v.id)) &&
     (b == null || flags(b) || bundle) &&
     named(v.name) && typeof v.text === "string" &&
-    (v.link == null || (object(v.link) && (v.link.none === true || named(v.link.name))));
+    (v.link == null || (object(v.link) && !Object.hasOwn(v.link, "handle") && (v.link.none === true || named(v.link.name))));
 }
 
 // A script's own key (script-keys.js) as a name a person knows. A file goes by an id: its name is on the list of ids.
