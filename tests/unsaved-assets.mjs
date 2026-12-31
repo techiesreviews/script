@@ -24,7 +24,8 @@ export function checkReaderAssets(read) {
 
   assert.match(reader, /<script type="module" src="unsaved-page\.js">/);
   const modules = {
-    "unsaved-page.js": ["unsaved.js"],
+    "unsaved-page.js": ["unsaved.js", "suite/suite-nav.js"],
+    "suite/suite-nav.js": [],
     "unsaved.js": ["unsaved-store.js"],
     "unsaved-store.js": [],
   };

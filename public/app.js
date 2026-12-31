@@ -4102,6 +4102,7 @@ $("#menuOpen").addEventListener("click", async () => {
   if (state.handle === was) menuSlash.switching = false;
 });
 $("#menuNew").addEventListener("click", () => { if (menuSlash) menuSlash.switching = true; $("#scriptMenu").hidePopover(); newScript(); });
+$("#menuUnsaved").addEventListener("click", () => $("#scriptMenu").hidePopover()); // the link opens its own tab
 (async () => {
   if (!(canPick || browserSaving) || roomLink) return;
   const latest = (await recentScripts())[0];

@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 677574 bytes; on first use: broll-app.js + broll.js, 174444 bytes
+ℹ startup: 25 files, 677830 bytes; on first use: broll-app.js + broll.js, 174444 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -377,6 +377,7 @@
 ✔ a newer history row cannot be replaced during the restore transaction
 ✔ a draft from the original tab arriving during restore keeps its own slot
 ✔ restoring a legacy B-roll list uses the guarded database write
+✔ the Unsaved changes page reads the drafts a real Delete puts away and a real Restore brings back
 ✔ round-trips both fixtures exactly
 ✔ round-trips edge cases exactly
 ✔ 3 blank lines are kept in the separator
@@ -684,7 +685,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 677574 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 677830 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -1054,6 +1055,56 @@
 ✔ diff: editing a working block leaves the earlier insert intact
 ✔ diff: repeated ids still look up the insertion point and insert only once
 ✔ diff: a paste after a split follows the new paragraph
+✔ the opening screen and script menu reach the same isolated reader without taking over the editor
+✔ no default choice, exact words and separate details, both copies still available after export
+✔ a missing or changed copy blocks both kinds of download and clears the old preview
+✔ a refresh cancels a late selection or download
+✔ two quick downloads both arrive, and Back still cancels one on its way
+✔ a download is named after its script, also when the name cannot be a file name
+✔ Refresh keeps the focus, and opening the page takes none
+✔ the page takes the light or dark theme chosen in the editor and never writes it
+✔ choosing Unsaved changes in the script menu closes the menu and leaves the link to the browser
+✔ notes without words and unpaired surrogates get no misleading Markdown download
+✔ incomplete, active and unreadable copies are not reported as an empty list
+✔ the preview keeps both recovery links and every reader dependency
+✔ a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner
+✔ both current copies survive two later edits per side and a cold read beside an unrelated namesake
+✔ changes on either side invalidate the preview, including unchanged revision ids
+✔ the existing draft adapter, set-aside copies, an older key and notes without words stay separate
+✔ partial families, stale decisions and reused revisions cannot become a single apparently safe copy
+✔ a valid earlier decision never suppresses a competing copy or chooses it for the person
+✔ corrupt and unknown slots are counted beside intact ones, never promoted, merged or rewritten
+✔ unsaved words are listed and readable: a script in the browser
+✔ unsaved words are listed and readable: a file on the computer
+✔ unsaved words are listed and readable: a file no longer on the list
+✔ unsaved words are listed and readable: a Studio script
+✔ unsaved words are listed and readable: the edited demo
+✔ unsaved words are listed and readable: a restored script
+✔ unsaved words are listed and readable: a kind of key this page has never seen
+✔ copies made by a restore and copies kept with a deleted script are readable until the restore is complete
+✔ a deleted script still on its way out shows each of its copies once, and an open tab keeps its own
+✔ copies of open tabs are counted, never offered
+✔ the page knows every kind of thing the editor's own code stores
+✔ a kind of record this version does not know is counted and named, so the page is never called empty
+✔ one damaged record leaves every healthy copy readable
+✔ no partial results on blocked
+✔ no partial results on upgrade
+✔ no partial results on abort
+✔ no partial results on early
+✔ no partial results on stalled
+✔ no partial results on newer
+✔ a legacy buffer and its pending row stay separate, including the early bundled B-roll format
+✔ a missing database stays absent and a missing script does not erase its local note
+✔ a record with conflicting identity, non-JSON data or a missing field is never offered
+✔ an interrupted scan of local storage cannot present the wrong copy
+✔ a tab open during an upgrade stays out of the list until a fresh scan after closing
+✔ timeouts and denied storage never masquerade as an empty list
+✔ the list identifies related versions without grouping unrelated namesakes
+✔ a copy whose name a deleted or moved script also used can be opened, and says so
+✔ every additional branch must still be present when choosing, even with an earlier decision
+✔ a draft with an unsupported link, cut-off history or repeated copy decision stays untouched
+✔ opening the editor list leaves both pending copies intact for a fresh reader
+✔ editing only the other copy blocks the old download until a fresh choice
 ✔ video folder: the files carry the video-folder names
 ✔ video folder: the script is saved word for word, and the prompter files are the prompter export, twice the same
 ✔ video folder: B-roll data and pictures are included, and b-roll.md points to each picture file
@@ -1111,9 +1162,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1109
+ℹ tests 1160
 ℹ suites 0
-ℹ pass 1109
+ℹ pass 1160
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

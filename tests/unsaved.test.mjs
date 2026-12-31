@@ -461,7 +461,7 @@ test("opening the editor list leaves both pending copies intact for a fresh read
     assert.equal(page.words.textContent, expected.text);
     await page.markdown.click();
     await page.details.click();
-    assert.deepEqual(page.downloads.map(d => d.filename), ["md", "json"].map(ext => "script-copy-" + (index + 1) + "." + ext));
+    assert.deepEqual(page.downloads.map(d => d.filename), ["md", "json"].map(ext => "untitled-script (copy " + (index + 1) + ")." + ext));
     const [words, details] = page.downloads;
     assert.ok(Buffer.from(await words.blob.arrayBuffer()).equals(Buffer.from(expected.text)));
     assert.ok(Buffer.from(await details.blob.arrayBuffer()).equals(Buffer.from(JSON.stringify(expected))));
