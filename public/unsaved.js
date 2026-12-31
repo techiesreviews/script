@@ -1,23 +1,39 @@
-import { restoredKey } from "./restored-key.js";
+import { restoredFrom, restoredKey } from "./restored-key.js";
 import { readSlots } from "./unsaved-store.js";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const token = value => typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(value);
 const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
-// Whether this is the beginning of a key (all but the script) exactly as Restore writes it: written again, it is the same.
+// The record's id and the draft's number in the beginning of a key (all but the script), when it is exactly as Restore
+// writes it: written again, it is the same.
 function byRestore(start) {
   const [, hex, number] = /^tabDraft:restore([0-9a-f]{32})-(\d+):$/.exec(start) ?? [];
   const id = hex?.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
   // The number is a place in a list, and 2 ** 32 - 2 is the last one a list has.
-  return uuid(id) && Number(number) < 2 ** 32 - 1 && restoredKey(id, Number(number), "") === start;
+  return uuid(id) && Number(number) < 2 ** 32 - 1 && restoredKey(id, Number(number), "") === start && { id, number: Number(number) };
 }
 // The same for every key the editor writes a draft under: without a tab, by a tab (drafts.js) or by Restore.
 const whole = start => {
   const found = /^(?:draft|tabDraft:[a-z][0-9a-z]{9}(?:-([1-9]\d*))?):$/.exec(start);
-  return found ? Number.isSafeInteger(Number(found[1] ?? 0)) : byRestore(start);
+  return found ? Number.isSafeInteger(Number(found[1] ?? 0)) : !!byRestore(start);
 };
 const only = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
 const named = s => typeof s === "string" && s.trim() !== "";
+// A Deleted scripts record exactly as Delete, Restore and the 30 days (deleted-scripts.js) leave it. Only such a record
+// may join its copies to others or stand in for them. Anything else, however slightly off, hides nothing.
+const FIELDS = ["id", "name", "date", "history", "local", "link", "list", "restoring", "restoredAs", "since", "checked"];
+const moment = v => v === undefined || (Number.isSafeInteger(v) && v > 0);
+function wholeRecord(id, r) {
+  if (!uuid(id) || !only(r, FIELDS) || r.id !== id || !named(r.name) || !moment(r.since) || !moment(r.checked)) return false;
+  if (r.date !== null && !(Number.isSafeInteger(r.date) && r.date > 0 && r.date <= 8.64e15)) return false;
+  if (r.history !== undefined && !(object(r.history) && r.history.browser === true &&
+      (r.history.name === r.name || restoredFrom(r.history.name, r.name)))) return false;
+  if (r.restoring !== undefined && typeof r.restoring !== "boolean") return false;
+  if (r.restoredAs !== undefined && !(r.restoring === false && restoredFrom(r.restoredAs, r.name))) return false;
+  return Array.isArray(r.local) && Object.keys(r.local).length === r.local.length &&
+    r.local.every(p => Array.isArray(p) && p.length === 2 && p.every(named) && (p[0] === "brollList:" || whole(p[0]))) &&
+    new Set(r.local.map(p => p[0])).size === r.local.length;
+}
 const flags = v => object(v) && Object.values(v).every(b => b === true);
 const asks = v => Array.isArray(v) && v.every(a => object(a) && named(a.id) &&
   (a.answer == null || (object(a.answer) && (a.answer.kind !== "note" || typeof a.answer.text === "string"))));
@@ -88,6 +104,9 @@ function legacy(key, v, local) {
     (v.link == null || (object(v.link) && !Object.hasOwn(v.link, "handle") && (v.link.none === true || named(v.link.name))));
 }
 
+// Whether a person can still read something in a draft, whatever else in it is damaged.
+const readable = v => object(v) && (named(v.text) || (Array.isArray(v.asks) && v.asks.some(a => a?.answer?.kind === "note" && named(a.answer.text))));
+
 // A script's own key (script-keys.js) as a name a person knows. A file goes by an id: its name is on the list of ids.
 function nameOf(key, files, titles) {
   if (key.startsWith("file:")) return files.get(key.slice(5)) ?? "File on this computer";
@@ -114,33 +133,40 @@ async function scan(env, timeout) {
   const ids = db.get("fileIds");
   if (Array.isArray(ids)) for (const f of ids) if (named(f?.handle?.name)) files.set(f.id, f.handle.name);
   // Delete and Restore copy a draft byte for byte, each try of a Restore does so again, and a script can go through both
-  // more than once. Each draft in a Deleted scripts record has the key it came from and the one Restore gives it. The
-  // same words under two keys joined that way are one draft, shown once. In any doubt nothing is joined: a copy shown
-  // twice does no harm, a hidden one does.
-  const gone = [], links = new Map(), seen = new Set();
-  // `start`: the key without its script. Each try of one Restore uses the same start, with another script's name.
-  const place = (start, name, raw) => JSON.stringify(byRestore(start) ? [start, raw] : [start + name, "", raw]);
+  // more than once. A whole Deleted scripts record tells which key each of its drafts came from and which keys Restore
+  // gives it. The same words under keys joined that way are one draft, shown once. In any doubt nothing is joined: a
+  // copy shown twice does no harm, a hidden one does.
+  const gone = [], records = new Map(), links = new Map(), seen = new Set(), opened = new Set();
   const origin = p => { while (links.has(p)) p = links.get(p); return p; };
   const link = (a, b) => { a = origin(a); b = origin(b); if (a !== b) links.set(a, b); };
+  const at = (key, raw) => JSON.stringify([key, raw]), entry = (id, number, raw) => JSON.stringify([id, number, raw]);
+  const keys = [...local].map(([slot, raw]) => [slot, raw]); // every key a draft is or was under
   for (const [k, item] of db) {
     if (!k.startsWith("deletedScript:")) continue;
-    if (!named(item?.name)) { invalid++; continue; }
-    const name = named(item.history?.name) ? item.history.name : item.name;
-    shared.add(name);
-    const kept = item.local ?? [];
-    if (!Array.isArray(kept)) { invalid++; continue; }
-    const id = k.slice("deletedScript:".length);
-    let number = 0, counted = uuid(id); // as Restore counts them, until an entry it could not have read
-    for (const [index, pair] of kept.entries()) {
-      if (!Array.isArray(pair) || !pair.every(named)) { invalid++; counted = false; continue; }
-      const [prefix, raw] = pair;
-      if (prefix === "brollList:") continue;
-      const from = whole(prefix) ? place(prefix, name, raw) : JSON.stringify([k, index, "damaged", raw]);
-      if (counted && whole(prefix)) link(from, place(restoredKey(id, number, ""), "", raw));
-      number++;
+    if (!object(item)) { invalid++; continue; }
+    const id = k.slice("deletedScript:".length), sure = wholeRecord(id, item);
+    const own = named(item.history?.name) ? item.history.name : undefined, name = named(item.name) ? item.name : own ?? "Script without a name";
+    if (!named(item.name)) invalid++;
+    shared.add(own ?? name);
+    if (item.local !== undefined && !Array.isArray(item.local)) invalid++;
+    if (!Array.isArray(item.local)) continue;
+    if (sure) records.set(id, item);
+    let number = 0; // as Restore counts them
+    for (const [index, pair] of item.local.entries()) {
+      const [prefix, raw] = Array.isArray(pair) ? pair : [];
+      if (typeof raw !== "string") { invalid++; continue; }
+      if (prefix === "brollList:" && !readable(json(raw))) continue;
+      const node = sure && prefix !== "brollList:" ? entry(id, number++, raw) : JSON.stringify([k, index, "in doubt", raw]);
+      // Without its recent row the record does not say what the script's own key was.
+      if (sure && own) { link(node, at(prefix + own, raw)); keys.push([prefix + own, raw]); }
       // Its unsaved words went along. Once it is restored they are in local storage again.
-      if (!item.restoredAs) gone.push([k, index, prefix + name, raw, item.name, from]);
+      if (!(sure && item.restoredAs)) gone.push([k, index, own ?? name, raw, name, node]);
     }
+  }
+  for (const [key, raw] of keys) {
+    const [, start, name] = /^(tabDraft:restore[^:]*:)([^]+)$/.exec(key) ?? [], from = start && byRestore(start);
+    const item = from && records.get(from.id);
+    if (item && restoredFrom(name, item.name)) link(at(key, raw), entry(from.id, from.number, raw));
   }
 
   function add(slot, copy, key, v, local, deleted) {
@@ -169,20 +195,34 @@ async function scan(env, timeout) {
   }
   // One draft from local storage, or one that went along with a deleted script (`deleted`: that script's name).
   // `copy` is its position in that script's list: a damaged list can hold one storage key twice.
-  function draft(slot, stored, raw, deleted, copy, from) {
-    const match = /^(?:draft:|tabDraft:([^:]+):)([^]+)$/.exec(stored);
-    if (!match) { invalid++; return; }
-    const [, owner, key] = match;
-    if (owner && !/^(?:[a-z][0-9a-z]{9}(?:-\w+)?|restore[0-9a-f]{32}-\d+)$/.test(owner)) { invalid++; return; }
-    if (owner && busy.has(owner.split("-")[0])) { active++; return; }
-    const one = origin(from ?? place(stored.slice(0, -key.length), key, raw));
-    if (seen.has(one)) return;
-    seen.add(one);
-    add(slot, copy, key, json(raw), true, deleted);
+  // One with damaged details still shows its words, as they are.
+  function draft(slot, copy, key, raw, deleted) {
+    const v = json(raw);
+    if (legacy(key, v, true) || !readable(v)) return add(slot, copy, key, v, true, deleted);
+    if (v.version !== undefined) unsupported++;
+    items.push({ slot, copy, older: true, kind: deleted ? "deleted" : shared.has(key) ? "shared" : "uncertain", name: deleted ?? nameOf(key, files, titles), data: v });
   }
   for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, undefined, key, value, false);
-  for (const [slot, raw] of local) if (/^(?:draft|tabDraft):/.test(slot)) draft(slot, slot, raw);
-  for (const [slot, copy, stored, raw, name, from] of gone) draft(slot, stored, raw, name, copy, from);
+  const waiting = [];
+  for (const [slot, raw] of local) {
+    if (!/^(?:draft|tabDraft):/.test(slot)) continue;
+    const [, start, key] = /^(draft:|tabDraft:[^:]*:)([^]+)$/.exec(slot) ?? [], node = origin(at(slot, raw));
+    // Only a key the editor writes says whose tab it is. That tab shows and saves the words itself.
+    const owner = start && whole(start) && /^tabDraft:([^:-]+)/.exec(start)?.[1];
+    if (owner && busy.has(owner)) { opened.add(node); active++; continue; }
+    waiting.push([slot, key ?? (slot.slice(slot.indexOf(":") + 1) || "Script without a name"), raw, node]);
+  }
+  for (const [slot, key, raw, node] of waiting) {
+    if (seen.has(node)) continue;
+    seen.add(node);
+    draft(slot, undefined, key, raw);
+  }
+  for (const [slot, copy, key, raw, name, its] of gone) {
+    const node = origin(its);
+    if (seen.has(node) || opened.has(node)) continue;
+    seen.add(node);
+    draft(slot, copy, key, raw, name);
+  }
   // A v1 fork can lose its forkOf marker after another edit. Never infer
   // lineage from a title, time or parent. Invalidate old previews as a set.
   const older = items.filter(item => item.older);
@@ -197,7 +237,7 @@ export async function readUnsaved(env, timeout = 3000) {
   try {
     const result = await scan(env, timeout);
     result.items = result.items.map(({ slot, copy, witness, name, kind, group, data }) => ({
-      name, kind, group, at: data.at,
+      name, kind, group, at: Number.isFinite(data.at) ? data.at : undefined,
       async read() {
         try {
           const fresh = await scan(env, timeout);

@@ -124,6 +124,20 @@ test("the page takes the light or dark theme chosen in the editor and never writ
   assert.deepEqual(cookies, []);
 });
 
+test("a browser that refuses cookies still gets the list, in the system's theme", async () => {
+  const root = { dataset: {} }, parts = {};
+  const node = () => ({ replaceChildren() {}, append() {}, focus() {}, textContent: "" });
+  globalThis.document = { documentElement: root, dispatchEvent() {}, getElementById: id => parts[id] ??= node(), createElement: node,
+    get cookie() { throw new DOMException("Refused", "SecurityError"); } };
+  globalThis.window = { addEventListener() {} };
+  try {
+    await import("../public/unsaved-page.js?refused");
+    for (let i = 0; i < 20 && parts.status?.textContent !== "Couldn’t read all copies."; i++) await new Promise(r => setTimeout(r, 5));
+  } finally { delete globalThis.document; delete globalThis.window; }
+  assert.equal(parts.status.textContent, "Couldn’t read all copies.");
+  assert.deepEqual(root.dataset, {});
+});
+
 test("choosing Unsaved changes in the script menu closes the menu and leaves the link to the browser", () => {
   const line = page("app.js").split("\n").find(l => l.startsWith('$("#menuUnsaved")'));
   assert.ok(line, "the link has no listener");

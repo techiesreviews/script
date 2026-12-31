@@ -72,8 +72,9 @@ export function mountUnsaved(page, load, save = download) {
 
     copies.hidden = true;
     el("heading").textContent = item.name + " · Copy " + number;
-    el("words").textContent = text ?? "No words in this copy.";
-    const notes = data.asks.filter(a => a.answer?.kind === "note").map(a => a.answer.text);
+    el("words").textContent = typeof text === "string" ? text : "No words in this copy.";
+    // A damaged copy can hold anything in the place of its asks.
+    const notes = (Array.isArray(data.asks) ? data.asks : []).filter(a => a?.answer?.kind === "note" && typeof a.answer.text === "string").map(a => a.answer.text);
     el("notes").textContent = notes.join("\n\n");
     el("noteSection").hidden = !notes.length;
     el("metadata").textContent = JSON.stringify(metadata, null, 2);
@@ -116,7 +117,8 @@ export function mountUnsaved(page, load, save = download) {
 }
 
 if (typeof document !== "undefined") {
-  initTheme();
+  // A browser can refuse cookies. The page then follows the system's theme.
+  try { initTheme(); } catch { /* the words matter more */ }
   mountUnsaved(document, () => readUnsaved({
     get localStorage() { return window.localStorage; },
     get indexedDB() { return window.indexedDB; },
