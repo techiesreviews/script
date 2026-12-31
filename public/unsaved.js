@@ -107,13 +107,13 @@ async function scan(env, timeout) {
     shared.add(name);
     const kept = item.local ?? [];
     if (!Array.isArray(kept)) { invalid++; continue; }
-    for (const pair of kept) {
+    for (const [index, pair] of kept.entries()) {
       if (!Array.isArray(pair) || !pair.every(named)) { invalid++; continue; }
       const [place, raw] = pair;
       if (place === "brollList:") continue;
       origins.set(place + name + "\n" + raw, k);
       // Its unsaved words went along. Once it is restored they are in local storage again.
-      if (!item.restoredAs) gone.push([k, place + name, raw, item.name]);
+      if (!item.restoredAs) gone.push([k, index, place + name, raw, item.name]);
     }
   }
 
@@ -142,7 +142,8 @@ async function scan(env, timeout) {
     } catch { invalid++; }
   }
   // One draft from local storage, or one that went along with a deleted script (`deleted`: that script's name).
-  function draft(slot, place, raw, deleted) {
+  // `copy` is its position in that script's list: a damaged list can hold one storage key twice.
+  function draft(slot, place, raw, deleted, copy) {
     const match = /^(?:draft:|tabDraft:([^:]+):)([^]+)$/.exec(place);
     if (!match) { invalid++; return; }
     const [, owner, key] = match;
@@ -151,11 +152,11 @@ async function scan(env, timeout) {
     const id = /^restore([0-9a-f]{32})-/.exec(owner)?.[1] ?? origins.get(place + "\n" + raw)?.slice("deletedScript:".length).replaceAll("-", "");
     if (id && seen.has(id + raw)) return;
     if (id) seen.add(id + raw);
-    add(slot, deleted && place, key, json(raw), true, deleted);
+    add(slot, copy, key, json(raw), true, deleted);
   }
   for (const [key, value] of db) if (key.startsWith("pendingScript:")) add(key, undefined, key, value, false);
   for (const [slot, raw] of local) if (/^(?:draft|tabDraft):/.test(slot)) draft(slot, slot, raw);
-  for (const [slot, place, raw, name] of gone) draft(slot, place, raw, name);
+  for (const [slot, copy, place, raw, name] of gone) draft(slot, place, raw, name, copy);
   // A v1 fork can lose its forkOf marker after another edit. Never infer
   // lineage from a title, time or parent. Invalidate old previews as a set.
   const older = items.filter(item => item.older);
