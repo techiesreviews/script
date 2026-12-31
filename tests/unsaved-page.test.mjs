@@ -152,6 +152,12 @@ test("incomplete, active and unreadable copies are not reported as an empty list
   }
 });
 
+test("a date is shown only when it is one", async () => {
+  const last = 8.64e15;
+  const p = await setup([last, last + 1, Number.MAX_SAFE_INTEGER].map(at => ({ ...item(payload), at })));
+  assert.deepEqual(p.buttons().map(b => b.children[1].textContent), ["Copy 1 · " + new Date(last).toLocaleString(), "Copy 2", "Copy 3"]);
+});
+
 test("the preview keeps both recovery links and every reader dependency", () => {
   const files = {
     "index.html": previewPage(page("index.html"), "a".repeat(40)),

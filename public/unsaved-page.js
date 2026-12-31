@@ -102,7 +102,8 @@ export function mountUnsaved(page, load, save = download) {
       const label = ["Copy " + (index + 1)];
       if (ORIGINS[item.kind]) label.push(ORIGINS[item.kind]);
       if (item.group) label.unshift("Script " + item.group);
-      if (item.at) label.push(new Date(item.at).toLocaleString());
+      const date = new Date(item.at || NaN); // a damaged time can lie outside what a date can hold
+      if (!Number.isNaN(date.getTime())) label.push(date.toLocaleString());
       info.textContent = label.join(" · ");
       button.append(title, info);
       button.onclick = () => choose(item, index + 1, button);
