@@ -875,7 +875,7 @@ export function createBroll(host) {
     const w = shotCard.offsetWidth, ht = shotCard.offsetHeight;
     const x = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - w - 8));
     let y = r.bottom + 8;
-    if (y + ht > innerHeight - 8) y = Math.max($(".top").getBoundingClientRect().bottom + 8, r.top - ht - 8);
+    if (y + ht > innerHeight - 8) y = Math.max(scriptView().top + 8, r.top - ht - 8);
     shotCard.style.setProperty("--card-x", x + "px");
     shotCard.style.setProperty("--card-y", y + "px");
   }

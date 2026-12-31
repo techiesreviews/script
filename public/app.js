@@ -244,7 +244,7 @@ function placeCaret(id, offset) {
   el.focus({ preventScroll: true });
   setCaretAt(el, offset);
   const r = el.getBoundingClientRect();
-  const top = $(".top").getBoundingClientRect().bottom + 8;
+  const top = scriptView().top + 8;
   if (r.top < top || r.top > innerHeight - 40) { editorJump(); el.scrollIntoView({ block: "center", behavior: "instant" }); }
 }
 
@@ -460,8 +460,9 @@ const arrived = new Map();
 const passedHere = new Set();
 const seenMarks = new Set(); // the asks whose mark has been on screen here
 const shownMarked = (a) => Changes.isMarked(a) && !passedHere.has(a.id);
-// The visible part of the script: below the top bar.
-const scriptView = () => ({ top: $(".top").getBoundingClientRect().bottom, bottom: innerHeight });
+// The visible part of the script: below the top bar, or all of the screen once the bar has scrolled away (enlarged text
+// on a phone).
+const scriptView = () => ({ top: Math.max(0, $(".top").getBoundingClientRect().bottom), bottom: innerHeight });
 // Each drawn mark is watched for when it is on screen (not under the top bar); the observer follows the bar's height.
 let seenObserver = null, seenTop = -1;
 function watchMark(m) {
@@ -469,7 +470,8 @@ function watchMark(m) {
   seenObserver.observe(m);
 }
 function watchSeen() {
-  const top = Math.round($(".top").getBoundingClientRect().height);
+  // A bar that scrolls along with the page never lies over the script.
+  const bar = $(".top"), top = getComputedStyle(bar).position === "sticky" ? Math.round(bar.getBoundingClientRect().height) : 0;
   if (top === seenTop) return;
   seenObserver?.disconnect();
   seenTop = top;
@@ -1450,7 +1452,7 @@ function spanAutoScroll() {
   cancelAnimationFrame(spanScroll);
   spanScroll = 0;
   if (!spanDrag || !spanPoint) return;
-  const top = $(".top").getBoundingClientRect().bottom + 40, end = innerHeight - 40, { x, y } = spanPoint;
+  const top = scriptView().top + 40, end = innerHeight - 40, { x, y } = spanPoint;
   const over = y < top ? y - top : y > end ? y - end : 0;
   if (!over) return;
   scrollBy(0, Math.sign(over) * Math.min(28, 2 + Math.ceil(Math.abs(over) / 3)));
@@ -1892,7 +1894,7 @@ function currentSelection() {
 function placeBar(r) {
   const rects = [...r.getClientRects()].filter((x) => x.width > 0), first = rects[0] || r.getBoundingClientRect(), last = rects[rects.length - 1] || first;
   bar.hidden = false;
-  const top = $(".top").getBoundingClientRect().bottom;
+  const top = scriptView().top;
   if (matchMedia("(width < 40rem)").matches) {
     const v = window.visualViewport, lift = v ? Math.max(0, innerHeight - v.height - v.offsetTop) : 0;
     bar.style.setProperty("--bar-lift", lift + "px");
@@ -2136,7 +2138,7 @@ function placeBoldPop() {
   const r = bar.getBoundingClientRect(), b = boldBtn.getBoundingClientRect();
   // What is seen: below the top bar (and a pan), down to the end of the visual viewport. A short window or large text: the
   // colours are no taller than that; they scroll inside themselves.
-  const v = window.visualViewport, top = seenFrom($(".top").getBoundingClientRect().bottom, v?.offsetTop), vh = v ? v.height + v.offsetTop : innerHeight;
+  const v = window.visualViewport, top = seenFrom(scriptView().top, v?.offsetTop), vh = v ? v.height + v.offsetTop : innerHeight;
   boldPop.style.setProperty("--pop-room-y", `${vh - top - 16}px`);
   const rects = barSel?.range ? [...barSel.range.getClientRects()].filter((x) => x.width > 0) : [];
   const words = rects.length ? { top: Math.min(...rects.map((x) => x.top)), bottom: Math.max(...rects.map((x) => x.bottom)), left: Math.min(...rects.map((x) => x.left)), right: Math.max(...rects.map((x) => x.right)) } : { top: 0, bottom: 0, left: 0, right: 0 };
@@ -2815,7 +2817,7 @@ function goToPlace(kept, place) {
   if (fold && !fold.open && ui.view === "script") { fold.open = true; state.frontOpen = true; }
   if (el && ui.view === "script") {
     lookFor = new Set(kept.unseen);
-    const top = $(".top").getBoundingClientRect().bottom;
+    const top = scriptView().top;
     scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + scrollY - top - (innerHeight - top) * 0.3) });
     checkLookFor();
     return;
@@ -2838,7 +2840,7 @@ function goToPlace(kept, place) {
 // The agent's changes from while the script was aside are seen once they have been on screen, below the top bar.
 function checkLookFor() {
   if (!lookFor?.size) return;
-  const top = $(".top").getBoundingClientRect().bottom;
+  const top = scriptView().top;
   for (const id of [...lookFor]) {
     const el = scriptEl.querySelector(`[data-ask="${CSS.escape(id)}"]`);
     const r = el?.getBoundingClientRect();

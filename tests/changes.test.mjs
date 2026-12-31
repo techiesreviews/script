@@ -571,3 +571,15 @@ test("carriedAsks: the safety-net copy and a script kept aside both use the one 
     assert.doesNotMatch(body, /Changes\.withContext\(/, head);
   }
 });
+
+test("the visible part of the script starts at the top bar, or at the screen's edge once the bar has scrolled away", () => {
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const line = /^const scriptView = .*;$/m.exec(app)[0];
+  const view = (bottom) => new Function("$", "innerHeight", `${line}\nreturn scriptView();`)(() => ({ getBoundingClientRect: () => ({ bottom }) }), 844);
+  assert.deepEqual(view(52), { top: 52, bottom: 844 });
+  assert.deepEqual(view(-300), { top: 0, bottom: 844 });
+  assert.ok(C.readPast({ top: 380, bottom: 410 }, view(-300), true), "just above the middle of the screen: read past");
+  // Everything that places or judges by the bar's lower edge asks scriptView.
+  const broll = readFileSync(new URL("../public/broll-app.js", import.meta.url), "utf8");
+  assert.equal((app + broll).split('$(".top").getBoundingClientRect().bottom').length - 1, 1);
+});
