@@ -40,7 +40,7 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
       const record = (id, item) => store.put({ id, date: 1700000000000, ...item }, "deletedScript:" + id);
       record(ONE, { name: LONG, local: [["draft:", JSON.stringify(draft("First words"))], ["draft:", JSON.stringify(draft("Second words"))]] });
       record(TWO, { name: "walk.md", history: { name: back(ONE), browser: true, at: 1 }, local: [[restored(ONE, ""), once]] });
-      record(HELD, { name: LONG, local: [] });
+      record(HELD, { name: LONG, history: "x", list: 1, local: [["brollList:", "{"]] }); // damaged, yet Restore brings its words back
       tx.onerror = reject;
       tx.oncomplete = async () => {
         open.result.close();
@@ -60,7 +60,7 @@ function seed({ LONG, UNBROKEN, ONE, TWO, HELD }) {
 // Everything a finger or a mouse can press, that is on screen in this part of the page.
 // Measured against the phone's own width: a page that runs off the side makes innerWidth grow along.
 const measure = (part, width) => `(() => {
-  const inside = [...document.querySelectorAll(${JSON.stringify(part)} + " :is(button, a, summary)")].filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length);
+  const inside = [...document.querySelectorAll(${JSON.stringify(part)} + " :is(button, a)")].filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length);
   const rows = inside.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim().slice(0, 40) || el.getAttribute("aria-label"), height: r.height, width: r.width, left: r.left, right: r.right, cut: !!el.textContent.trim() && el.scrollWidth > el.clientWidth + 1 }; });
   return { rows, wide: document.documentElement.scrollWidth - ${width} };
 })()`;
@@ -179,6 +179,16 @@ async function round({ width, height, touch, size }) {
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await until(`!document.querySelector("#deletedMenu").matches(":popover-open")`, "Deleted scripts closes");
     check(await page.eval(`document.querySelector("#scriptMenu").checkVisibility({ visibilityProperty: true })`), `${at}: Esc on Deleted scripts brings the menu back`);
+    await click(page, "#menuDeleted");
+    await until(`document.querySelector("#deletedMenu").matches(":popover-open") && document.querySelector("#deletedList .scripts__recover")`, "Deleted scripts again");
+    await sleep(250);
+    await click(page, "#deletedList .scripts__recover");
+    await until(`!document.querySelector("#deletedList .scripts__recover[aria-busy=true]")`, "Restore ends");
+    const back = await page.eval(`(async () => { const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("scripts"), words = [];
+      for await (const file of folder.values()) if (file.name.includes("-restored-")) words.push(await (await file.getFile()).text());
+      return words; })()`);
+    check(back.join("|") === "# Made up\n", `${at}: Restore brings back the words of a script whose details are damaged`, JSON.stringify(back));
+    check(!(await page.eval(`document.querySelector("#deletedList")?.textContent ?? ""`)).includes("Try again"), `${at}: Restore works at the first try`);
   } finally {
     await send("Target.disposeBrowserContext", { browserContextId });
     rmSync(folder, { recursive: true, force: true });

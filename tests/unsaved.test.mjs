@@ -313,7 +313,6 @@ test("one damaged record leaves every healthy copy readable", async () => {
     f => f.rows.set("deletedScript:y", { name, local: [["draft:", "{"]] }),
     f => f.local.set("script-editor:movedCopies", "{"), f => f.local.set("script-editor:movedCopies", "[\"\"]"),
     f => f.local.set("script-editor:draft:b.md", "{"), f => f.rows.set("fileIds", "?"),
-    f => { f.rows.set("fileIds", "?"); f.local.set("script-editor:restoredTitle:my.md", "{"); },
     f => { f.rows.set("deletedScript:y", { name }); f.env.indexedDB.damaged = "deletedScript:y"; },
     f => { f.rows.set("pendingScript:v2:two", family("two")); f.env.indexedDB.damaged = "pendingScript:v2:two"; },
   ]) {
@@ -786,4 +785,33 @@ test("a Deleted scripts record without its list of drafts is counted, so the pag
     assert.equal(page.status.textContent, "Unreadable copies (1)", String(damage));
   }
   assert.equal((await openReader(fixture([deletedRecord(first, "talk.md", [])]).scan)).status.textContent, "No unsaved changes found.");
+});
+
+test("a damaged restoredTitle only costs a copy its full name", async () => {
+  const slot = titled("a");
+  for (const [title, shown] of [["{", "talk.md"], ["1", "talk.md"], ["\"\"", "talk.md"], [JSON.stringify("A longer talk.md"), "A longer talk.md"]]) {
+    const f = fixture([["fileIds", []]], [["draft:" + slot, draft]]);
+    f.local.set("script-editor:restoredTitle:" + slot, title);
+    const { items, invalid } = await f.scan();
+    assert.deepEqual([items.map(i => i.name), invalid], [[shown], 0], title);
+    assert.deepEqual(await items[0].read(), draft);
+  }
+});
+
+test("a damaged fileIds list only costs a copy its file's name", async () => {
+  for (const [ids, shown] of [["?", "File on this computer"], [[null, { id: "abc123" }], "File on this computer"], [fileIds[1], "Talk.md"]]) {
+    const { items, invalid } = await fixture([["fileIds", ids]], [["draft:" + fileKey("abc123"), draft]]).scan();
+    assert.deepEqual([items.map(i => i.name), invalid], [[shown], 0]);
+    assert.deepEqual(await items[0].read(), draft);
+  }
+});
+
+test("a restored record without its list of drafts is counted and shows nothing", async () => {
+  for (const local of ["gone", undefined, null, "", {}]) {
+    const [slot, record] = deletedRecord(again, "talk.md", local, { restoring: false, restoredAs: titled("a") });
+    if (local === "gone") delete record.local;
+    const f = fixture([[slot, record]]);
+    assert.equal((await f.scan()).items.length, 0);
+    assert.equal((await openReader(f.scan)).status.textContent, "Unreadable copies (1)", String(local));
+  }
 });

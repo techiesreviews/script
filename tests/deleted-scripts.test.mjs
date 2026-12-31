@@ -870,3 +870,112 @@ test("a held script whose record names another id comes back on its own, and tha
     assert.deepEqual(items.map(i => i.name), ["other.md"], "its draft can still be read");
   }
 });
+
+// Every field Restore reads from a record, in every shape it can have: what can be read comes back, once, at the first
+// try, and the record keeps what was stored. Each case: the damaged fields, then what differs from a full restore.
+const heldId = "b3210000-0000-4000-8000-000000000001", heldRaw = JSON.stringify({ text: "Kept", at: 1, asks: [] }), secondRaw = "second";
+const fileHandle = { name: "shots.md", isSameEntry: async () => true }, bare = "Recovered-" + heldId + ".md";
+const oldList = ["brollList:", JSON.stringify("old shots")], one = ["draft:", heldRaw], none = { drafts: [] };
+const shapes = {
+  "no damage": [{}],
+  "id: missing": [{ id: undefined }],
+  "name: missing": [{ name: undefined }, { as: bare }],
+  "name: null": [{ name: null }, { as: bare }],
+  "name: a number": [{ name: 1 }, { as: bare }],
+  "name: an object": [{ name: {} }, { as: bare }],
+  "name: empty": [{ name: " " }, { as: bare }],
+  "name: with a slash": [{ name: "a/b\\c.md" }, { as: "a-b-c.md" }],
+  "name: with half a character": [{ name: "a\ud800.md" }, { as: "a-.md" }],
+  "name: only dots": [{ name: ".." }, { as: ".." }],
+  "name: with an ending too long for a file": [{ name: "Notes." + "x".repeat(249) }, { as: "Notes." + "x".repeat(249) + ".md" }],
+  "date: missing": [{ date: undefined }],
+  "date: text": [{ date: "x" }],
+  "date: outside what a date can hold": [{ date: 9e15 }],
+  "history: missing": [{ history: undefined }, { at: 1 }],
+  "history: null": [{ history: null }, { at: 1 }],
+  "history: text": [{ history: "beta" }, { at: 1 }],
+  "history: a list": [{ history: ["beta"] }, { at: 1 }],
+  "history: a damaged time": [{ history: { name, browser: true, at: "x" } }, { at: 1 }],
+  "history: a time and date that are both damaged": [{ date: "x", history: { name, browser: true, at: -1 } }, { at: time }],
+  "drafts: missing": [{ local: undefined }, none],
+  "drafts: null": [{ local: null }, none],
+  "drafts: text": [{ local: "draft" }, none],
+  "drafts: a number": [{ local: 1 }, none],
+  "drafts: an object": [{ local: {} }, none],
+  "drafts: an entry that is text": [{ local: [one, "x"] }],
+  "drafts: an entry that is null": [{ local: [null, one] }],
+  "drafts: an entry that is an object": [{ local: [{}, one] }],
+  "drafts: an empty entry": [{ local: [[], one] }],
+  "drafts: an entry without its words": [{ local: [["draft:"], one] }],
+  "drafts: an entry whose words are no text": [{ local: [["draft:", 1], ["draft:", null], ["draft:", {}], one] }],
+  "drafts: an entry whose key is no text": [{ local: [[null, heldRaw], ["draft:", secondRaw]] }, { drafts: [heldRaw, secondRaw] }],
+  "drafts: a hole": [{ local: [, one] }],
+  "drafts: one key twice": [{ local: [one, ["draft:", secondRaw]] }, { drafts: [heldRaw, secondRaw] }],
+  "list: missing": [{ list: undefined }, { list: null }],
+  "list: a number": [{ list: 1 }, { list: null }],
+  "list: an object": [{ list: {} }, { list: null }],
+  "list: missing, with an older one": [{ list: undefined, local: [oldList, one] }, { list: "old shots" }],
+  "list: a number, with an older one": [{ list: 1, local: [oldList, one] }, { list: "old shots" }],
+  "older list: not JSON": [{ list: undefined, local: [["brollList:", "{"], one] }, { list: null }],
+  "older list: no text in it": [{ list: undefined, local: [["brollList:", "[1]"], one] }, { list: null }],
+  "older list: its words are no text": [{ list: undefined, local: [["brollList:", 1], one] }, { list: null }],
+  "older list: damaged beside a good one": [{ list: undefined, local: [["brollList:", "{"], oldList, one] }, { list: "old shots" }],
+  "link: missing, with a list": [{ link: undefined }, { link: { name: "B-roll list" } }],
+  "link: missing, without a list": [{ link: undefined, list: undefined }, { link: null, list: null }],
+  "link: taken off": [{ link: null, list: null }, { link: null, list: null }],
+  "link: text": [{ link: "x" }, { link: { name: "B-roll list" } }],
+  "link: a number, without a list": [{ link: 1, list: null }, { link: null, list: null }],
+  "link: empty": [{ link: {} }, { link: { name: "B-roll list" } }],
+  "link: a name that is no text": [{ link: { name: 1 } }, { link: { name: "B-roll list" } }],
+  "link: a handle that is no file": [{ link: { name: "Shots", handle: {} } }],
+  "link: a file without its name": [{ link: { handle: fileHandle }, list: null }, { link: { name: "shots.md", handle: fileHandle }, list: null }],
+  "link: its own words only": [{ link: { name: 1, text: "shots" }, list: null }, { link: { name: "B-roll list", text: "shots" }, list: null }],
+  "link: taken off, damaged": [{ link: { name: "Shots", none: 1 } }],
+  "a field called disputed": [{ disputed: { name: "other.md", local: [] } }],
+  "a field called stored": [{ stored: { name: "other.md", local: [] } }],
+};
+for (const [what, [damage, differs = {}]] of Object.entries(shapes)) test("Restore brings back what can be read, " + what, async () => {
+  const m = setup(), record = { id: heldId, name, date: 1, history: { name, browser: true, at: 123 }, local: [one], link: { name: "Shots" }, list: "shots", ...damage };
+  const full = { as: name, at: 123, drafts: [heldRaw], link: { name: "Shots" }, list: "shots", ...differs };
+  m.live.clear(); m.raw.clear(); m.db.clear(); m.db.set("recent", []);
+  m.trash.set(heldId, file("held"));
+  m.db.set("deletedScript:" + heldId, record);
+  assert.deepEqual((await m.deleted.list()).map(item => item.name), [full.as]);
+  const back = await m.deleted.restore(heldId);
+  assert.deepEqual([...m.live.keys()], [back], "one copy");
+  assert.equal(await m.live.get(back).text(), "held");
+  assert.equal(JSON.parse(m.raw.get("restoredTitle:" + back) ?? "null") ?? back.replace(/-restored-[0-9a-f]{32}/, ""), full.as);
+  assert.deepEqual(restoredDrafts(m, back), [...full.drafts].sort());
+  assert.deepEqual(m.db.get("broll:" + back), full.link);
+  assert.equal(m.db.get("brollList:" + back), full.list);
+  assert.deepEqual(m.db.get("recent"), [{ name: back, browser: true, at: full.at }]);
+  assert.deepEqual(m.db.get("deletedScript:" + heldId), { ...record, id: heldId, restoring: false, restoredAs: back }, "nothing in the record is lost");
+  assert.deepEqual(await m.restart().list(), [], "gone from the list once it is back");
+});
+
+test("Restore brings back the words when the record is no record at all, and keeps what was there", async () => {
+  for (const [record, kept] of [[undefined, { id: heldId, name: bare, date: null, local: [] }], [null, { id: heldId, name: bare, date: null, local: [] }],
+    ["x", { stored: "x" }], [7, { stored: 7 }], [["draft:"], { stored: ["draft:"] }], [new Date(5), { stored: new Date(5) }], [new Map([[1, 2]]), { stored: new Map([[1, 2]]) }]]) {
+    const m = setup();
+    m.live.clear();
+    m.trash.set(heldId, file("held"));
+    m.db.set("deletedScript:" + heldId, record);
+    const back = await m.deleted.restore(heldId);
+    assert.match(back, /^Recovered-/);
+    assert.equal(await m.live.get(back).text(), "held");
+    assert.deepEqual(m.db.get("deletedScript:" + heldId), { ...kept, restoring: false, restoredAs: back });
+    assert.deepEqual(await m.restart().list(), []);
+    const { items, invalid } = await fixture([["deletedScript:" + heldId, m.db.get("deletedScript:" + heldId)]]).scan();
+    assert.deepEqual([items.length, invalid > 0], [0, record != null], "a damaged record stays counted");
+  }
+});
+
+test("damaged drafts of a restored script stay on the Unsaved changes page", async () => {
+  const m = setup(), kept = [["draft:", heldRaw], ["?", JSON.stringify({ text: "Second", at: 1, asks: [] })], "x"];
+  m.trash.set(heldId, file("held"));
+  m.db.set("deletedScript:" + heldId, { id: heldId, name, date: 1, local: kept });
+  await m.deleted.restore(heldId);
+  const { items, invalid } = await fixture([["deletedScript:" + heldId, m.db.get("deletedScript:" + heldId)]]).scan(), words = [];
+  for (const item of items) words.push((await item.read()).text);
+  assert.deepEqual([words, invalid], [["Kept", "Second"], 1]);
+});

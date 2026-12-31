@@ -8,6 +8,27 @@ const link = name => "broll:" + name;
 const listKey = name => "brollList:" + name;
 const validId = id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
 
+const object = value => Object.prototype.toString.call(value) === "[object Object]";
+const named = value => typeof value === "string" && value.trim() !== "";
+const moment = value => Number.isFinite(value) && value > 0 && value <= 8.64e15; // the last time a date can hold
+
+// A name the browser takes for a file. A whole one stays as it is.
+function fileName(name) {
+  const safe = name.replace(/[/\\\p{Cs}]/gu, "-");
+  try { restoredName(safe, "0".repeat(32)); return safe; } catch { return safe + ".md"; } // its ending alone fills the name
+}
+
+// The B-roll link the editor can open again. A whole one stays as it is. A damaged one gives its file or its words, or a
+// name for the list kept beside it. A link taken off on purpose is a stored null and stays off.
+function readableLink(link, list) {
+  if (link === null) return null;
+  const { name, handle, text, none } = object(link) ? link : {}, file = typeof handle?.isSameEntry === "function";
+  if (none === true || (named(name) && (file || handle == null) && none === undefined && (text === undefined || typeof text === "string"))) return link;
+  const label = [name, handle?.name, "B-roll list"].find(named);
+  if (file) return { name: label, handle };
+  return typeof text === "string" ? { name: label, text } : list !== null ? { name: label } : null;
+}
+
 // Never reserve the old path, even when it looks free. A competing empty file there
 // would be indistinguishable from our own reservation. Use fresh randomness on every try.
 const freshName = original => restoredName(original, crypto.randomUUID().replaceAll("-", ""));
@@ -137,17 +158,26 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     }));
   }
 
-  // If the browser kept the file but lost the index, still offer its words. An unknown
-  // date cannot start expiry. A failed read propagates so a retry can recover the details.
-  // The same for a damaged record: the file is held under this id, and only a name Restore gives says it is back.
+  // What can be read of a record. The file is held under this id, so its words come back whatever the record looks like.
+  // An unknown date cannot start expiry. A failed read propagates so a retry can recover the details. A record that
+  // names another id can be another script's: it gives nothing. `stored` is what the record goes on holding, as it was,
+  // so nothing left out here is lost and the Unsaved changes page can still show it.
   async function details(id) {
-    const lost = { id, name: "Recovered-" + id + ".md", date: null, local: [] }, item = await idb.read(record(id));
-    if (item === null || typeof item !== "object") return lost;
-    // A record that names another id can be another script's. The words come back without any of its details.
-    const disputed = item.id !== undefined && item.id !== id;
-    const name = !disputed && typeof item.name === "string" && item.name.trim() ? item.name : lost.name;
-    const restoredAs = item.restoring === false && restoredFrom(item.restoredAs, name) ? item.restoredAs : undefined;
-    return disputed ? { ...lost, restoredAs, disputed: item } : { ...item, id, name, restoredAs };
+    const found = await idb.read(record(id));
+    const lost = { id, name: "Recovered-" + id + ".md", date: null, local: [] };
+    const stored = object(found) ? { ...found, id: found.id === undefined ? id : found.id } : found == null ? lost : { stored: found };
+    const item = stored.id === id ? stored : lost;
+    const name = named(item.name) ? fileName(item.name) : lost.name;
+    // Only a name Restore gives says that the script is back.
+    const restoredAs = stored.restoring === false && restoredFrom(stored.restoredAs, name) ? stored.restoredAs : undefined;
+    const local = (Array.isArray(item.local) ? item.local : []).filter(pair => Array.isArray(pair) && typeof pair[1] === "string");
+    const old = local.filter(([prefix]) => prefix === "brollList:").map(([, raw]) => { try { return JSON.parse(raw); } catch { return null; } });
+    const list = [item.list, ...old].find(text => typeof text === "string") ?? null;
+    return {
+      id, name, date: item.date, restoredAs, stored, list, link: readableLink(item.link, list),
+      drafts: local.filter(([prefix]) => prefix !== "brollList:").map(([, raw]) => raw),
+      history: object(item.history) ? item.history : {},
+    };
   }
 
   async function* heldIds() {
@@ -193,13 +223,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     // The original tab can still write its own draft key. Give each restored draft a
     // separate slot that the editor already reads as a copy from a closed tab.
     const restored = new Map();
-    let list = item.list;
-    for (const [prefix, raw] of item.local) {
-      if (prefix === "brollList:") {
-        // Bring the old local format forward under the same transaction as the link.
-        list ??= JSON.parse(raw);
-        continue;
-      }
+    for (const raw of item.drafts) {
       const key = restoredKey(item.id, restored.size, name);
       if (local.read(key) !== null) throw new Error("Draft changed");
       local.write(key, raw);
@@ -214,9 +238,9 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     await idb.editRecent(rows => {
       if (!draftsSafe()) throw new Error("Draft changed");
       if (rows.some(r => r.browser && r.name === name)) throw new Error("History changed");
-      const row = { ...item.history, name, browser: true, at: item.history?.at ?? item.date ?? now() };
+      const row = { ...item.history, name, browser: true, at: [item.history.at, item.date].find(moment) ?? now() };
       return [row, ...rows];
-    }, [[link(name), item.link ?? null, null], [listKey(name), list ?? null, null], [pending(name), null, item.id]]);
+    }, [[link(name), item.link, null], [listKey(name), item.list, null], [pending(name), null, item.id]]);
     if (!draftsSafe()) throw new Error("Draft changed");
   }
 
@@ -260,7 +284,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       await restoreDetails(item, name);
       // No delete by name on either side. An interruption before this durable marker
       // leaves the original visible in Deleted scripts, even if the copy also exists.
-      await idb.put(record(item.id), { ...(item.disputed ?? item), restoring: false, restoredAs: name });
+      await idb.put(record(item.id), { ...item.stored, restoring: false, restoredAs: name });
       return true;
     } finally { await cancelWriter(guard); }
   }
@@ -271,8 +295,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       const item = await details(id);
       if (!folder || item.restoredAs) throw new Error("No longer in Deleted scripts");
       const handle = await folder.getFileHandle(id);
-      // Disputed details stay in the record as they are, where the Unsaved changes page can still show them.
-      await idb.put(record(id), { ...(item.disputed ?? item), restoring: true });
+      await idb.put(record(id), { ...item.stored, restoring: true });
       const source = await exclusiveWriter(handle);
       let bytes;
       try { bytes = await contents(handle); }
