@@ -80,6 +80,10 @@ async function round({ width, height, touch, size }) {
     check(wide <= 0 && rows.every((r) => r.left >= 0 && r.right <= width + 0.5 && !r.cut), `${at}: nothing in ${what} runs off the side`, JSON.stringify([wide, rows.filter((r) => r.cut || r.right > width)]));
     return own;
   };
+  const grows = async (rows, what) => {
+    const px = await page.eval(`[...document.querySelectorAll(${JSON.stringify(rows)})].filter((el) => el.checkVisibility()).map((el) => parseFloat(getComputedStyle(el).fontSize))`);
+    check(px.length > 0 && px.every((n) => n === size * 0.875), `${at}: the text of ${what} grows with the browser's text size`, px.join());
+  };
   try {
     await page.send("Page.enable");
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch });
@@ -96,6 +100,7 @@ async function round({ width, height, touch, size }) {
     const list = await page.eval(`[...document.querySelectorAll("#copies button")].map((b) => b.textContent)`);
     check(list.length === 4 && !list.join().includes("Invalid Date"), `${at}: four copies are listed, one of them for the draft that was restored twice`, JSON.stringify(list));
     await sizes("main", "the list");
+    await grows("#copies button", "the list");
     await shot("list");
 
     // Open and save each copy. The two under one storage key must each give their own words.
@@ -144,7 +149,12 @@ async function round({ width, height, touch, size }) {
     await until(`document.querySelector("#scriptMenu").matches(":popover-open") && document.querySelector("#menuDeleted").checkVisibility() && document.querySelector("#scriptList .scripts__open")`, "the script menu");
     await sleep(250); // its fade
     const menu = await sizes("#scriptMenu", "the script menu");
-    check(new Set(menu.map((r) => Math.round(r.height))).size === 1, `${at}: the rows of the script menu have one height`, JSON.stringify(menu.map((r) => r.height)));
+    // With larger text a script's row takes a second line for its Browser tag, so its name stays readable.
+    const heights = await page.eval(`[...document.querySelectorAll("#scriptMenu ${size > 16 ? ".menu-action" : ":is(.menu-action, .scripts__open)"}")].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect().height)`);
+    check(heights.length > 2 && new Set(heights.map((h) => Math.round(h))).size === 1, `${at}: the rows of the script menu have one height`, JSON.stringify(heights));
+    await grows("#scriptMenu :is(.menu-action, .scripts__open)", "the script menu");
+    const name = await page.eval(`document.querySelector("#scriptList .scripts__name").getBoundingClientRect().width`);
+    check(name >= 6 * size, `${at}: the script menu shows the script's name`, name);
     if (!touch) check(menu[0].height === 2.25 * size, `${at}: the script menu keeps its height without touch`, menu[0].height);
     await shot("menu");
     await click(page, "#menuDeleted");
@@ -153,7 +163,13 @@ async function round({ width, height, touch, size }) {
     await sizes("#deletedMenu", "Deleted scripts");
     const [seen, over] = await page.eval(`(() => { const list = document.querySelector("#deletedList"); return [list.querySelector(".scripts__name").getBoundingClientRect().width, list.scrollWidth - list.clientWidth]; })()`);
     check(seen >= 6 * size && over <= 0, `${at}: Deleted scripts shows which script each row restores`, `${seen} px of the name, ${over} px over`);
+    await grows("#deletedMenu .scripts__recover", "Deleted scripts");
+    if (size === 32) check(await page.eval(`(() => { const a = document.querySelector("#scriptMenu"), r = a.getBoundingClientRect(), d = document.querySelector("#deletedMenu").getBoundingClientRect(); return !a.checkVisibility({ visibilityProperty: true }) || r.bottom <= d.top; })()`), `${at}: Deleted scripts does not lie over the open menu`);
     await shot("deleted");
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await until(`!document.querySelector("#deletedMenu").matches(":popover-open")`, "Deleted scripts closes");
+    check(await page.eval(`document.querySelector("#scriptMenu").checkVisibility({ visibilityProperty: true })`), `${at}: Esc on Deleted scripts brings the menu back`);
   } finally {
     await send("Target.disposeBrowserContext", { browserContextId });
     rmSync(folder, { recursive: true, force: true });

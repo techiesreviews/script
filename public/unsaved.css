@@ -4,6 +4,7 @@ main {
   row-gap: 1rem;
   padding: clamp(1rem, 5vi, 3rem);
   overflow-wrap: anywhere;
+  font-size: 0.875rem; /* 14 px, or larger with the browser's text size */
 }
 main > * { grid-column: 2; }
 header, .downloads { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; }
