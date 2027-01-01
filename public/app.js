@@ -2639,12 +2639,12 @@ async function wordsKept(next) {
   }
   // A draft alone cannot put a new script in the menu. Wait for its first
   // file before switching, so its asks and B-roll stay with it.
-  const doc = state.doc;
+  const opened = opens;
   const needsFile = state.blank && !state.handle && (isDirty() || state.saving);
   if (persistDraft() && !needsFile) return true;
   saving.flush();
   await saving.idle();
-  if (needsFile && state.doc !== doc) return false;
+  if (needsFile && opens !== opened) return false;
   if ((!needsFile || state.handle || !isDirty()) && persistDraft()) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   else {
@@ -3246,7 +3246,7 @@ const saving = createSaving({
     },
     leftGone: (handle) => leftGone(handle),
     // A copy of a script whose file is gone: its B-roll list kept in the browser may be gone too, so the one here goes along.
-    renamed: (from, to, { clear, place }) => moveKeys(from, to, () => place() && (from === to || saving.drafts.move(from, to, { clear }), true), { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
+    renamed: (from, to, { clear, place }) => moveKeys(from, to, place, { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
     placed(handle, { was = null, words, browser = false }) {
       remember(handle, browser).catch(() => {});
       // A script that moved to a file lets go of its browser copy's name first, so the cleanup can take it.

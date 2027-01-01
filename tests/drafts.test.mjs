@@ -1495,11 +1495,7 @@ test("two deferred blanks keep separate B-roll and drafts before either gets a f
       name: async () => name,
       create: async (name, text) => { w.files.set(name, text); return { handle: t.script(name), modified: w.now }; },
     };
-    w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, () => {
-      if (!place()) return false;
-      t.saving.drafts.move(from, to, { clear });
-      return true;
-    }, { clear });
+    w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, place, { clear });
     const t = w.tab();
     Object.assign(t.box, {
       browserSaving: true, recovery: async () => { throw Error("No recovery"); },
@@ -1521,6 +1517,63 @@ test("two deferred blanks keep separate B-roll and drafts before either gets a f
   assert.deepEqual([...links].map(([key, link]) => [key, link.name]), [["one.md", "one-shots.md"], ["two.md", "two-shots.md"]]);
   assert.deepEqual(tabs.map(t => t.box.scriptKey()), ["one.md", "two.md"]);
   assert.deepEqual(w.words(), []);
+});
+
+test("Undo after a switch starts does not cancel the switch while the first save runs", async () => {
+  const w = browser({ f: "# Other\n" }), wait = gate();
+  w.browser = {
+    name: async n => n,
+    create: async (name, text) => {
+      await wait.pass();
+      w.files.set(name, text);
+      return { handle: t.script(name), modified: w.now };
+    },
+  };
+  w.renamed = (_, __, { place }) => place();
+  const t = w.tab();
+  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  await t.box.newScript();
+  const blank = t.text();
+  t.type("# Edit\n");
+  const switching = t.open(t.file("f"));
+  await wait.reached;
+  t.type(blank);
+  wait.finish();
+  await switching;
+  await t.saving.idle();
+  assert.equal(t.text(), "# Other\n");
+  assert.equal(w.files.get("untitled-script.md"), blank);
+});
+
+test("a full draft store during the first save keeps the ask until it can reopen with the file", async () => {
+  const w = browser({ f: "# Other\n" });
+  w.browser = {
+    name: async n => n,
+    create: async (name, text) => { w.files.set(name, text); return { handle: t.script(name), modified: w.now }; },
+    discard: async name => w.files.delete(name),
+  };
+  w.renamed = (_, __, { place }) => place();
+  const t = w.tab();
+  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  await t.box.newScript();
+  const key = t.box.scriptKey();
+  const ask = Doc.makeAsk(t.state.doc, { scope: "script", action: "voice", by: { id: "me" } });
+  t.state.asks.push(ask);
+  assert.ok(t.box.persistDraft());
+  w.full = true;
+  await t.open(t.file("f"));
+  assert.equal(t.box.scriptKey(), key);
+  assert.equal(t.saving.drafts.get(key).asks[0].id, ask.id);
+  assert.equal(t.state.handle, null);
+  assert.deepEqual(t.choices(), ["Save as a file"]);
+  w.full = false;
+  await t.saving.save();
+  const file = t.state.handle;
+  assert.ok(file);
+  assert.equal(t.saving.drafts.get(key), null);
+  await t.open(t.file("f"));
+  await t.open(file);
+  assert.equal(t.state.asks[0].id, ask.id);
 });
 
 for (const fails of [false, true]) {
@@ -1568,11 +1621,7 @@ test("a failed first B-roll transfer keeps the private draft until a manual save
     create: async (n, text) => { attempts++; w.files.set(n, text); return { handle: t.script(n), modified: w.now }; },
     discard: async (n, text) => { assert.equal(w.files.get(n), text); discarded++; w.files.delete(n); },
   };
-  w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, () => {
-    if (!place()) return false;
-    t.saving.drafts.move(from, to, { clear });
-    return true;
-  }, { clear });
+  w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, place, { clear });
   const t = w.tab();
   Object.assign(t.box, {
     browserSaving: true, recovery: async () => { throw Error("No recovery"); },
@@ -1690,6 +1739,24 @@ for (const detail of ["ask", "B-roll link"]) {
     else assert.equal(links.get(key)?.name, "shots.md");
   });
 }
+
+test("typing after a download needs a fresh save before switching", async () => {
+  const w = browser({ f: "# Other\n" }), downloads = [];
+  w.download = text => downloads.push(text);
+  w.browser = { name: async n => n, create: async () => { throw Error("Full"); } };
+  const t = w.tab();
+  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  await t.box.newScript();
+  for (const words of ["First", "Second"]) {
+    t.type("# " + words + "\n");
+    await t.open(t.file("f"));
+    assert.equal(t.text(), "# " + words + "\n");
+    await t.click("Save as a file");
+  }
+  await t.open(t.file("f"));
+  assert.equal(t.text(), "# Other\n");
+  assert.deepEqual(downloads, ["# First\n", "# Second\n"]);
+});
 
 test("New script takes the next free name when another tab just took the first one", async () => {
   const w = browser(), t = w.tab(), taken = new Set();
