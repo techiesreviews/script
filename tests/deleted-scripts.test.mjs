@@ -183,14 +183,14 @@ for (const stage of ["read", "write", "close"]) {
     const script = {}, words = blank.blank + "Edited.\n";
     const saving = createSaving({
       script, editor: { ready: () => true, doc: () => blank.doc, text: () => words, dirty: () => words !== script.savedText, paused: () => false },
-      files: {}, drafts: {}, clock: { cancel() {}, later() {} },
+      files: {}, drafts: { del: key => m.raw.delete(key) }, clock: { cancel() {}, later() {} },
       browser: {
         name: async () => Doc.scriptFileName("", blank.doc, n => m.live.has(n)),
         create: m.copies.create, discard: m.copies.discard,
       },
       on: { status() {}, done() {}, renamed: (_, __, { place }) => place(), placed() {} },
     });
-    saving.open({ name: blank.name, savedText: blank.blank });
+    saving.open({ name: blank.name, blankKey: blank.blankKey, savedText: blank.blank });
     script.blank = blank.blank;
     m.hooks.failNamed = stage;
     for (let i = 0; i < 3; i++) {
@@ -221,11 +221,11 @@ test("the first edit never overwrites words that arrived while the browser opene
   const script = {}, words = blank.blank + "My edit.\n";
   const saving = createSaving({
     script, editor: { ready: () => true, doc: () => blank.doc, text: () => words, dirty: () => words !== script.savedText, paused: () => false },
-    files: {}, drafts: {}, clock: { cancel() {}, later() {} },
+    files: {}, drafts: { del: key => m.raw.delete(key) }, clock: { cancel() {}, later() {} },
     browser: { name: async () => n, create: m.copies.create },
     on: { status() {}, done() {}, renamed: (_, __, { place }) => place(), placed() {} },
   });
-  saving.open({ name: n, savedText: blank.blank });
+  saving.open({ name: n, blankKey: blank.blankKey, savedText: blank.blank });
   script.blank = blank.blank;
   saving.flush();
   await saving.idle();
