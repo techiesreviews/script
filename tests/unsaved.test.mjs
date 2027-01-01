@@ -246,6 +246,7 @@ const STORED = {
   "app.js idbSet(\"recent\"": [, "recent"],
   "broll-app.js idbPut(listKey(name)": [, "brollList:my.md"],
   "deleted-scripts.js idb.editRecent(rows": [, "recent"],
+  'deleted-scripts.js idb.put("blank-check"': [, "blank-check"],
   "deleted-scripts.js idb.put(pending(name)": [, "pendingRestore:my.md"],
   "deleted-scripts.js idb.put(record(id)": [, "deletedScript:x", text],
   "deleted-scripts.js idb.put(record(item.id)": [, "deletedScript:x", text],
