@@ -1,0 +1,11 @@
+1 January 2027. Firefox 162.0 and Google Chrome 159.0.8154.112, each in a fresh profile with test scripts.
+
+On f78d6c7, Firefox kept an untouched blank in the menu after switching scripts and reloading. Delete refused it. This happened with New script on the opening screen and in the script menu.
+
+On cd39dff, both buttons passed in both browsers. The opening screen ran at 1280 pixels wide and the script menu at 390. We opened a new script, switched to a saved script, reloaded and checked the menu and the browser's files. Firefox created no file for the blank. Chrome moved the blank to Deleted scripts. Three existing files, including one with the default title, kept exactly the same bytes.
+
+We typed in another new script, waited for auto-save at 1280 pixels or switched immediately at 390, then reloaded and reopened the script. Both browsers saved the exact words once. An ask and a B-roll shot also survived switching and reopening.
+
+We simulated a failed first save after the browser created a file. The edit stayed on screen. Two attempts to switch scripts created no further files. Each manual save during the failure could leave another empty file. After the failure cleared, a manual save kept the words under a free name. Delete still refused to remove files without recovery.
+
+In Chrome we also checked that a second tab's edits survived leaving the original blank. We simulated a blocked move, a failed write or close, and storage filling after the blank was created. A failed cleanup kept the file visible until Delete could move it safely.
