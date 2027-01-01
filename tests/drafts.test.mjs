@@ -60,7 +60,7 @@ function makeTab(w) {
   const nothing = () => {};
   const kept = { getItem: (k) => w.local.get(k) ?? null, setItem(k, v) { if (w.full) throw new Error("full"); w.local.set(k, v); } }; // the browser's local storage: it outlives the tab
   const box = {
-    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console, recovery: async () => ({ checkBlank() {} }),
+    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console, scriptsDir: async () => ({}), recovery: async () => ({ checkBlank() {} }),
     Date: class extends Date { static now() { return w.now; } }, clearTimeout: nothing, setTimeout: nothing, draftTimer: 0, opens: 0,
     scriptKeys: { forFile: async () => {}, keyOf: (h, name) => (h?.id ? `file:${h.id}` : name) },
     saveText: () => Doc.serialize(state.doc), brollLink: () => null, brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
@@ -111,7 +111,7 @@ function makeTab(w) {
     },
     browser: w.browser ?? null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
     keys: { of: (h, name) => (isHelperHandle(h) ? helperKeyOf(h) : box.scriptKeys.keyOf(h, name)), adopt: (h) => `file:${h.id}` },
-    clock: { now: () => w.now, later: () => 0, cancel: nothing },
+    clock: { now: () => w.now, later: w.later ?? (() => 0), cancel: nothing },
     on: { status: nothing, conflict: (at) => box.askConflict(at), gone: () => box.askGone(), leftGone: (h) => box.leftGone(h), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: w.renamed ?? nothing, placed: nothing },
   });
   return {
@@ -1459,6 +1459,54 @@ test("a double click on New script makes one script, with its file (SCRIPT-EDITO
   assert.equal(t.state.handle, null, "a browser that can't save still opens a script without a file");
 });
 
+for (const blocked of [true, false]) {
+  test((blocked ? "blocked storage" : "a partial first save") + " keeps the edit and the option to save as a file", async () => {
+    const w = browser({ f: "# Other\n" });
+    let attempts = 0;
+    w.full = blocked;
+    w.browser = {
+      name: async n => n,
+      create: async () => { attempts++; throw Object.assign(Error("Full"), { created: true }); },
+    };
+    const t = w.tab();
+    Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+    if (blocked) t.box.scriptsDir = async () => { throw Error("Blocked"); };
+    await t.box.newScript();
+    t.type("# My words\n");
+    for (let i = 0; i < 2; i++) {
+      await t.open(t.file("f"));
+      assert.equal(t.text(), "# My words\n");
+      assert.match(t.banner(), /^Couldn't open script\.md/);
+      assert.deepEqual(t.choices(), ["Save as a file"]);
+      assert.equal(attempts, blocked ? 0 : 1);
+    }
+    let exported = false;
+    t.saving.saveAs = () => { exported = true; };
+    await t.click("Save as a file");
+    assert.ok(exported);
+  });
+}
+
+test("linking B-roll alone starts the first auto-save without leaving the blank", async () => {
+  const w = browser();
+  let fire;
+  w.later = fn => { fire = fn; };
+  w.browser = {
+    name: async n => n,
+    create: async (name, text) => { w.files.set(name, text); return { handle: t.script(name), modified: w.now }; },
+  };
+  w.renamed = (_, __, { place }) => place();
+  const t = w.tab();
+  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); }, $$: () => [], renderFolderNote() {} });
+  await t.box.newScript();
+  t.box.brollLink = () => ({ name: "shots.md" });
+  vm.runInContext(source("brollChanged"), t.box);
+  t.box.brollChanged();
+  await fire();
+  assert.equal(w.files.get("untitled-script.md"), t.text());
+  assert.equal(t.state.inBrowser, true);
+});
+
 for (const edit of ["words", "an ask", "a B-roll link"]) {
   test("a blank waiting for a file keeps " + edit + " on screen until the first save succeeds", async () => {
     const w = browser({ f: "# Other\n" });
@@ -1485,6 +1533,8 @@ for (const edit of ["words", "an ask", "a B-roll link"]) {
     await t.open(t.file("f"));
     assert.equal(t.text(), text);
     assert.equal(t.state.saveError, "Full");
+    assert.match(t.banner(), /^Couldn't open script\.md/);
+    assert.deepEqual(t.choices(), ["Save as a file"]);
     assert.equal(events.warns(), true);
     await t.saving.idle();
     w.off = false;
