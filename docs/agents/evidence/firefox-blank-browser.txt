@@ -2,7 +2,7 @@
 
 On f78d6c7, Firefox kept an untouched blank in the menu after switching scripts and reloading. Delete refused it. This happened with New script on the opening screen and in the script menu.
 
-On d54d440, both buttons passed in both browsers. The opening screen ran at 1280 pixels wide and the script menu at 390. We opened a new script, switched to a saved script, reloaded and checked the menu and the browser's files. Firefox created no file for the blank. Chrome moved the blank to Deleted scripts. Three existing files, including one with the default title, kept exactly the same bytes.
+On 5317e11, both buttons passed in both browsers. The opening screen ran at 1280 pixels wide and the script menu at 390. We opened a new script, switched to a saved script, reloaded and checked the menu and the browser's files. Firefox created no file for the blank. Chrome moved the blank to Deleted scripts. Three existing files, including one with the default title, kept exactly the same bytes.
 
 We typed in another new script, waited for auto-save at 1280 pixels or switched immediately at 390, then reloaded and reopened the script. Both browsers saved the exact words once. An ask and a B-roll shot also survived switching and reopening.
 
@@ -13,3 +13,5 @@ In Chrome we also checked that a second tab's edits survived leaving the origina
 In Firefox we opened New script in two tabs before editing either. Each showed untitled-script.md. We entered different words and added a different shot in each tab. After reloading, untitled-script.md and untitled-script-2.md each reopened with their own words and shot.
 
 In Firefox we paused the first save, pressed Undo and let the save finish. The file matched the editor again. After another edit, the same file held the new words and there was no second file.
+
+In Firefox we made file creation fail. We clicked Save as a file, checked that the Markdown download matched the editor, switched scripts and reloaded. In one run the browser still held the draft and its ask. In another it held the draft, its B-roll link and the shot.
