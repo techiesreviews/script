@@ -415,7 +415,7 @@ Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks ar
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| free | New script | free | If the browser can’t lock, write, move or record a test file outside the scripts folder, open the blank without creating a file. Still check the name for drafts and B-roll. | `public/app.js` makeScript and `public/deleted-scripts.js` checkBlank. See "New script never creates" in tests/deleted-scripts.test.mjs. |
+| free | New script | free | If the browser can’t lock, write, move or record a test file outside the scripts folder, open the blank without creating a file. Still check the name for drafts and B-roll. Give each unsaved blank its own private key until the first save, even for two tabs with the same title. | `public/app.js` makeScript and `public/deleted-scripts.js` checkBlank. See "New script never creates" in tests/deleted-scripts.test.mjs. |
 | free | create | in use | name not taken | `public/saving.js` create |
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
 | free | New script creates a file but the first write or close fails | held or closed | Only move the original empty file after checking its handle, time and bytes again. Leave it visible if another tab uses the name, drafts or B-roll appear, or recovery fails. | `public/saving.js` create, prepareRemoval and `public/deleted-scripts.js` hold |

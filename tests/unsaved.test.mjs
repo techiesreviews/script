@@ -29,6 +29,13 @@ const tab = "a123456789";
 const deletedRecord = (id, title, local, extra) => ["deletedScript:" + id,
   { id, name: title, date: 1, history: { name: title, browser: true, at: 1 }, local, link: undefined, list: undefined, ...extra }];
 
+test("an unsaved new script shows its familiar name without the temporary key", async () => {
+  const saved = fixture([], [["tabDraft:" + tab + ":new:abcdefghijklmnopqrst:" + name, draft]]);
+  const [copy] = (await saved.scan()).items;
+  assert.equal(copy.name, name);
+  assert.deepEqual(await copy.read(), draft);
+});
+
 test("a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner", async () => {
   const a = old(first, rev(2), rev(3)), b = { ...old(rev(4), rev(4), rev(3)), forkOf: first };
   const f = fixture([[v1(first), a]]);

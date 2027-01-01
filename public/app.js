@@ -107,6 +107,7 @@ const state = {
   savedText: "",
   fileModified: 0,
   inBrowser: false, // saved in the browser, not in a file on the computer (step J)
+  blankKey: "", // the private key for drafts and B-roll until a new script has a file
   blank: "", // a new script's first text: left untouched, it moves to Deleted scripts (step J)
   saving: false,
   autoSaving: false,
@@ -2659,7 +2660,7 @@ async function replaceScript(next, text, how, mine) {
 
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
 // `draft`: this tab's own draft of it, handed over (a script kept aside whose file changed), instead of the one stored.
-function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: own = null }) {
+function loadText(text, { name, handle = null, modified = 0, fresh = false, blankKey = "", browser = false, kept = null, place = null, draft: own = null }) {
   opens++;
   // Leaving a script: keep its place (and the script itself while its agent works in it), write what is still waiting
   // to its own file, and keep a draft as a safety net, under the script's own key (TOOLS-361), also for a script
@@ -2683,7 +2684,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   closeCard();
   closeBroll();
   state.doc = kept ? kept.doc : Doc.parse(text);
-  saving.open({ handle, name, browser, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
+  saving.open({ handle, name, browser, blankKey, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
   const freed = holdOpen();
   if (unused) freed.then(() => copies.discard(unused.name, unused.words, unused.handle)).catch(() => {}); // The blank stays in the browser or in Deleted scripts.
   state.undo = kept ? kept.undo : [];
@@ -3400,8 +3401,11 @@ async function makeScript(mine) {
       try { await scriptsDir(); } catch { canSave = false; }
     }
   }
+  // Two tabs can show the same default name before either has a file.
+  // Keep their drafts and B-roll apart from the first lookup in loadText.
+  const blankKey = canSave && !made ? `new:${Doc.newId(20)}:${name}` : "";
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
-  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }, mine))) {
+  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true, blankKey }, mine))) {
     if (made) copies.discard(made.handle.name, text, made.handle).catch(() => {}); // left there, it is an empty script in the switcher
     return;
   }
@@ -3589,7 +3593,7 @@ async function putLists(name, link, list) {
   if (list == null) store.del(listKey(name));
 }
 const keyFor = (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name));
-const scriptKey = () => keyFor(state.handle, state.name);
+const scriptKey = () => state.blankKey || keyFor(state.handle, state.name);
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
 // each gets a copy of the B-roll link and list, the newest the draft, and the name lets go of them, unless a script in
 // the browser has that name (then they are its own; only the files on the list at the move get a copy). The demo
@@ -3642,7 +3646,7 @@ async function nameTaken(own = "") {
   return (n) => {
     const l = n.toLowerCase();
     if (names.has(l)) return true;
-    if (l === mine) return false;
+    if (l === mine) return !!state.blankKey && saving.drafts.all(n).length > 0;
     return saving.drafts.all(n).length > 0 || (!!state.doc && l === state.name.toLowerCase());
   };
 }
@@ -5328,7 +5332,7 @@ function loadGuest(doc, name, sharedBroll = null) {
   closeCard();
   if (first) closeBroll();
   Object.assign(state, {
-    guest: true, locked: false, doc, name, handle: null, savedText: Doc.serialize(doc), saveError: "",
+    guest: true, locked: false, doc, name, handle: null, blank: "", blankKey: "", savedText: Doc.serialize(doc), saveError: "",
     needsPermission: false, conflict: false, gone: false, undo: [], redo: [], lastStep: null, pendingDraft: null,
     // A fresh snapshot keeps the host's asks, placed again in the new copy; the first one starts with none.
     asks: first ? [] : fitAsks(state.asks, doc),

@@ -35,7 +35,10 @@ function setup() {
         if (!files.has(n)) throw missing();
         const handle = {
           name: n, kind: "file", isSameEntry: async h => h.name === n,
-          getFile: async () => files.get(n),
+          getFile: async () => {
+            if (files === live && create && hooks.failNamed === "read") throw Error("Read after creation failed");
+            return files.get(n);
+          },
           async createWritable(options = {}) {
             if (writers.has(n)) throw new DOMException("Busy", "NoModificationAllowedError");
             if (!hooks.ignoresMode && options.mode === "exclusive" && !hooks.allowsTwo) {
@@ -80,6 +83,7 @@ function setup() {
         return handle;
       },
       async removeEntry(n) {
+        if (hooks.cannotRemove) throw Error("Temporary cleanup failed");
         assert.ok(files === trash, "never permanently delete an active script");
         files.delete(n);
       },
@@ -170,7 +174,7 @@ for (const stage of ["write", "close"]) {
   });
 }
 
-for (const stage of ["write", "close"]) {
+for (const stage of ["read", "write", "close"]) {
   test("a failed first edit with no recovery does not strand a new file on every automatic retry: " + stage, async t => {
     const m = setup();
     m.hooks.unsupported = true;
@@ -349,6 +353,19 @@ test("leftover check files never block a later New script or become recovery ent
   assert.equal((await newBlank(m)).handle?.name, "untitled-script.md");
   assert.deepEqual([...m.trash.keys()], ["blank-check-a", "blank-check-b"]);
   assert.deepEqual(await m.deleted.list(), []);
+});
+
+test("a refused check cleanup stays out of Deleted scripts and never piles up files", async () => {
+  const m = setup();
+  m.hooks.cannotRemove = true;
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await newBlank(m)).fresh, true);
+    assert.deepEqual(await m.deleted.list(), []);
+    assert.equal(m.trash.size, 1);
+  }
+  m.hooks.cannotRemove = false;
+  assert.ok((await newBlank(m)).handle);
+  assert.equal(m.trash.size, 0);
 });
 
 test("a refused New script goes to Deleted scripts only if still unchanged", async () => {

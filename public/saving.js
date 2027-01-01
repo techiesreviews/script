@@ -191,14 +191,15 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
         try { await d.getFileHandle(name); } catch (e) { if (!isGone(e)) throw e; there = false; }
         if (there) throw Object.assign(new Error(`${name} is in the browser already.`), { taken: true });
         const handle = await d.getFileHandle(name, { create: true });
-        // A tab without Web Locks can take the name between lookup and creation.
-        if (blank || firstEdit) {
-          const file = await handle.getFile();
-          if (file.size !== 0) throw fileChanged();
-          if (blank) empty = { name, handle, file };
-        }
-        try { return { handle, modified: await write(handle, text) }; }
-        catch (cause) {
+        try {
+          // A tab without Web Locks can take the name between lookup and creation.
+          if (blank || firstEdit) {
+            const file = await handle.getFile();
+            if (file.size !== 0) throw fileChanged();
+            if (blank) empty = { name, handle, file };
+          }
+          return { handle, modified: await write(handle, text) };
+        } catch (cause) {
           throw Object.assign(new Error(cause?.message || "Could not save.", { cause }), { name: cause?.name || "Error", created: true });
         }
       });
@@ -359,7 +360,7 @@ export async function underFreeName(name, free, make) {
 /**
  * createSaving({ script, editor, files, browser, drafts, tab, gone, clock, on })
  * The caller keeps the open script's draft before it calls open() for another script.
- * - script: the open record; saving owns handle, name, inBrowser, blank, savedText, fileModified, saving,
+ * - script: the open record; saving owns handle, name, inBrowser, blank, blankKey, savedText, fileModified, saving,
  *   autoSaving, saveError, needsPermission, conflict and gone (its file is no longer there). No DOM; files and the clock are supplied below.
  * - editor: { ready(), doc(), text(), dirty(), paused() } — a script is open and the person may save it; its document
  *   object; its text as it would be saved; changed since the last save; a "/" command is being typed.
@@ -614,7 +615,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     const was = script.inBrowser ? script.handle : null;
     // This script's own key, as it is before any wait: if the person leaves it meanwhile, the app keeps its draft
     // under that key.
-    const own = keys.of(script.handle, script.name);
+    const own = script.blankKey || keys.of(script.handle, script.name);
     // Where files can't be saved, a script in the browser stays there and a copy downloads.
     if (was && !files.pickSave) return files.download(text, script.name);
     script.saveError = "";
@@ -633,7 +634,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         // list in one step with the script (app.js moveKeys). A script leaving the browser frees its name there, so its
         // old keys are cleared; a file on disk or the demo keeps its own. When the list can't go along, that is an
         // error: the script stays where it was, and the file holds a copy of its words.
-        const from = mine === opened ? keys.of(script.handle, script.name) : to;
+        const from = mine === opened ? script.blankKey || keys.of(script.handle, script.name) : to;
         const place = () => {
           if (mine !== opened) return false;
           if (to !== from) {
@@ -642,10 +643,10 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
             // that script's asks or words come back. Its own key only, never a name another script may go by.
             if (to !== handle.name) drafts.drop(to);
           }
-          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", needsPermission: false, conflict: false, gone: false, savedText: text });
+          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", blankKey: "", needsPermission: false, conflict: false, gone: false, savedText: text });
           return true;
         };
-        if (to === from ? place() : await on.renamed(from, to, { clear: !!was, place })) {
+        if (to === from ? place() : await on.renamed(from, to, { clear: !!was || !!script.blankKey, place })) {
           // The script moved to its file: the copy in the browser goes.
           on.placed(handle, was ? { was, words } : { was });
         } else {
@@ -678,7 +679,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   async function saveInBrowser(auto = false) {
     if (!editor.ready() || script.saving) return;
     const doc = editor.doc(), text = editor.text(), from = script.name, mine = opened;
-    const firstEdit = !!script.blank;
+    const firstEdit = !!script.blank, blankKey = script.blankKey;
     script.saving = true;
     script.autoSaving = auto;
     script.saveError = "";
@@ -687,11 +688,22 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text, { firstEdit }));
       const place = () => {
         if (editor.doc() !== doc) return false;
-        Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
+        Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", blankKey: "", fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
-      if (editor.doc() === doc) try { await on.renamed(from, handle.name, { clear: false, place }); } catch (e) { await browser.discard?.(handle.name, text, handle); throw e; }
+      if (editor.doc() === doc) {
+        let placed;
+        try { placed = await on.renamed(blankKey || from, handle.name, { clear: !!blankKey, place }); }
+        catch (e) {
+          if (blankKey && mine === opened) partial = true;
+          await browser.discard?.(handle.name, text, handle);
+          throw e;
+        }
+        // The draft was written before this handle existed. Retire only
+        // this tab's exact saved words, keeping newer edits and notes.
+        if (blankKey && placed) drafts.wrote(handle.name, text);
+      }
       on.placed(handle, { browser: true });
     } catch (e) {
       if (editor.doc() === doc) {
@@ -703,7 +715,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   }
 
   // Another script opens: its record starts from its file (a pending auto-save of the last one was flushed before).
-  function open({ handle = null, name, browser: inBrowser = false, savedText, modified = 0 }) {
+  function open({ handle = null, name, browser: inBrowser = false, blankKey = "", savedText, modified = 0 }) {
     opened++;
     partial = false;
     // A waiting click without a file (the demo's Ctrl+S during its Save as) has nowhere to go once its script is left,
@@ -711,7 +723,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     // as new or newer, or the app found nothing unsaved.
     if (queue.waiting && !queue.waiting.handle) queue = { ...queue, waiting: null };
     Object.assign(script, {
-      name, handle, inBrowser: !!handle && inBrowser, blank: "", savedText,
+      name, handle, inBrowser: !!handle && inBrowser, blank: "", blankKey, savedText,
       fileModified: modified, saveError: "", needsPermission: false, conflict: false, gone: false,
     });
     stop();
