@@ -1523,6 +1523,82 @@ test("two deferred blanks keep separate B-roll and drafts before either gets a f
   assert.deepEqual(w.words(), []);
 });
 
+test("Undo to the original blank still waits for an active first save before switching", async () => {
+  const w = browser();
+  let resume;
+  w.browser = {
+    name: async n => n,
+    create: async (name, text) => {
+      await new Promise(resolve => { resume = resolve; });
+      w.files.set(name, text);
+      return { handle: t.script(name), modified: w.now };
+    },
+  };
+  w.renamed = (_, __, { place }) => place();
+  const t = w.tab();
+  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  await t.box.newScript();
+  const blank = t.text();
+  t.type("# First edit\n");
+  t.saving.flush();
+  await settle();
+  t.type(blank);
+  let ready = false;
+  const leaving = t.box.wordsKept("other.md").then(ok => { ready = ok; });
+  await settle();
+  assert.equal(ready, false);
+  resume();
+  await leaving;
+  assert.equal(ready, true);
+  assert.ok(t.state.handle);
+  t.saving.flush();
+  await t.saving.idle();
+  assert.equal(w.files.get(t.state.name), blank);
+});
+
+test("a failed first B-roll transfer keeps the private draft until a manual save succeeds", async () => {
+  const w = browser(), links = new Map(), name = "my-words.md";
+  let attempts = 0, discarded = 0, refuse = true;
+  w.browser = {
+    name: async () => name,
+    create: async (n, text) => { attempts++; w.files.set(n, text); return { handle: t.script(n), modified: w.now }; },
+    discard: async (n, text) => { assert.equal(w.files.get(n), text); discarded++; w.files.delete(n); },
+  };
+  w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, () => {
+    if (!place()) return false;
+    t.saving.drafts.move(from, to, { clear });
+    return true;
+  }, { clear });
+  const t = w.tab();
+  Object.assign(t.box, {
+    browserSaving: true, recovery: async () => { throw Error("No recovery"); },
+    idbLinkedNames: async () => [...links.keys()], readLink: async key => links.get(key),
+    putLists: async (key, link) => {
+      if (refuse) throw Error("List not saved");
+      if (link) links.set(key, link); else links.delete(key);
+    },
+  });
+  await t.box.newScript();
+  const key = t.box.scriptKey(), link = { name: "shots.md" };
+  links.set(key, link);
+  t.type("# My words\n");
+  await t.save();
+  assert.equal(t.state.saveError, "List not saved");
+  assert.equal(discarded, 1);
+  assert.equal(w.files.size, 0);
+  assert.equal(t.saving.drafts.all(key)[0].draft.text, t.text());
+  assert.equal(links.get(key), link);
+  t.saving.flush();
+  await t.saving.idle();
+  assert.equal(attempts, 1);
+  refuse = false;
+  await t.saving.save();
+  assert.equal(attempts, 2);
+  assert.equal(w.files.get(name), t.text());
+  assert.deepEqual([...links], [[name, link]]);
+  assert.deepEqual(w.words(), []);
+});
+
 test("linking B-roll alone starts the first auto-save without leaving the blank", async () => {
   const w = browser();
   let fire;
