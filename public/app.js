@@ -2637,7 +2637,7 @@ async function wordsKept(next) {
   // A draft alone cannot put a new script in the menu. Wait for its first
   // file before switching, so its asks and B-roll stay with it.
   const doc = state.doc;
-  const needsFile = state.blank && !state.handle && isDirty();
+  const needsFile = state.blank && !state.handle && (isDirty() || state.saving);
   if (persistDraft() && !needsFile) return true;
   saving.flush();
   await saving.idle();

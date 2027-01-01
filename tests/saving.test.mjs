@@ -613,6 +613,47 @@ test("a deferred New script waits for an edit and then saves into the browser", 
   }
 });
 
+for (const stage of ["create", "move", "error"]) {
+  test("Undo during a deferred first save keeps the same script during " + stage, async () => {
+    const s = setup({ handle: null, text: "# Untitled script\n" });
+    s.open(null, s.ed.text);
+    s.script.blank = s.ed.text;
+    s.script.blankKey = "new:abcdefghijklmnopqrst:untitled-script.md";
+    const create = s.ports.browser.create, rename = s.ports.on.renamed;
+    let resume, attempts = 0;
+    const pause = () => new Promise(resolve => { resume = resolve; });
+    s.ports.browser.create = async (...args) => {
+      attempts++;
+      if (stage !== "move") await pause();
+      if (stage === "error") throw Object.assign(Error("Full"), { created: true });
+      return create(...args);
+    };
+    s.ports.on.renamed = async (...args) => {
+      if (stage === "move") await pause();
+      return rename(...args);
+    };
+    s.ed.text += "First edit. Second edit.\n";
+    s.saving.flush();
+    await until(() => resume);
+    // Undo replaces the document object, as restore does, without opening another script.
+    s.ed.doc = { id: 2 };
+    s.ed.text = "# Untitled script\nFirst edit.\n";
+    resume();
+    await s.saving.idle();
+    if (stage === "error") {
+      assert.equal(s.script.saveError, "Full");
+      assert.equal(s.script.handle, null);
+    } else {
+      assert.equal(s.script.handle?.name, "from-title.md");
+      assert.equal(s.script.blankKey, "");
+    }
+    s.saving.flush();
+    await s.saving.idle();
+    assert.equal(attempts, 1);
+    if (stage !== "error") assert.equal(s.files.disk.get("from-title.md").text, s.ed.text);
+  });
+}
+
 test("a full browser stops the first auto-save without looping or losing the edit", async () => {
   const s = setup({ handle: null });
   s.open(null, s.ed.text);

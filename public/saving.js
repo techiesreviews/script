@@ -680,6 +680,9 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     if (!editor.ready() || script.saving) return;
     const doc = editor.doc(), text = editor.text(), from = script.name, mine = opened;
     const firstEdit = !!script.blank, blankKey = script.blankKey;
+    // Undo replaces the document while a first save is running. Only opening
+    // another script ends this blank's claim on the file we just created.
+    const current = () => mine === opened && (firstEdit || editor.doc() === doc);
     script.saving = true;
     script.autoSaving = auto;
     script.saveError = "";
@@ -687,12 +690,12 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     try {
       const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text, { firstEdit }));
       const place = () => {
-        if (editor.doc() !== doc) return false;
+        if (!current()) return false;
         Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", blankKey: "", fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
-      if (editor.doc() === doc) {
+      if (current()) {
         let placed;
         try { placed = await on.renamed(blankKey || from, handle.name, { clear: !!blankKey, place }); }
         catch (e) {
@@ -706,7 +709,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       }
       on.placed(handle, { browser: true });
     } catch (e) {
-      if (editor.doc() === doc) {
+      if (current()) {
         if (e?.created) partial = true;
         script.saveError = e?.message || "Could not save.";
       }
