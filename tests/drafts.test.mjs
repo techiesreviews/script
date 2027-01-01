@@ -107,7 +107,7 @@ function makeTab(w) {
         w.files.set(h.id ?? h.name, text);
         return w.now;
       },
-      file: (h) => h.getFile(), permitted: async () => true, pickSave: null, download: nothing,
+      file: (h) => h.getFile(), permitted: async () => true, pickSave: null, download: w.download ?? nothing,
     },
     browser: w.browser ?? null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
     keys: { of: (h, name) => (isHelperHandle(h) ? helperKeyOf(h) : box.scriptKeys.keyOf(h, name)), adopt: (h) => `file:${h.id}` },
@@ -1523,38 +1523,42 @@ test("two deferred blanks keep separate B-roll and drafts before either gets a f
   assert.deepEqual(w.words(), []);
 });
 
-test("Undo to the original blank still waits for an active first save before switching", async () => {
-  const w = browser();
-  let resume;
-  w.browser = {
-    name: async n => n,
-    create: async (name, text) => {
-      await new Promise(resolve => { resume = resolve; });
-      w.files.set(name, text);
-      return { handle: t.script(name), modified: w.now };
-    },
-  };
-  w.renamed = (_, __, { place }) => place();
-  const t = w.tab();
-  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
-  await t.box.newScript();
-  const blank = t.text();
-  t.type("# First edit\n");
-  t.saving.flush();
-  await settle();
-  t.type(blank);
-  let ready = false;
-  const leaving = t.box.wordsKept("other.md").then(ok => { ready = ok; });
-  await settle();
-  assert.equal(ready, false);
-  resume();
-  await leaving;
-  assert.equal(ready, true);
-  assert.ok(t.state.handle);
-  t.saving.flush();
-  await t.saving.idle();
-  assert.equal(w.files.get(t.state.name), blank);
-});
+for (const fails of [false, true]) {
+  test("Undo back to the blank waits for the first save, then switches even when saving " + (fails ? "fails" : "succeeds"), async () => {
+    const w = browser();
+    let resume;
+    w.browser = {
+      name: async n => n,
+      create: async (name, text) => {
+        await new Promise(resolve => { resume = resolve; });
+        if (fails) throw Error("Full");
+        w.files.set(name, text);
+        return { handle: t.script(name), modified: w.now };
+      },
+    };
+    w.renamed = (_, __, { place }) => place();
+    const t = w.tab();
+    Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+    await t.box.newScript();
+    const blank = t.text();
+    t.type("# First edit\n");
+    t.saving.flush();
+    await settle();
+    t.type(blank);
+    let ready = false;
+    const leaving = t.box.wordsKept("other.md").then(ok => { ready = ok; });
+    await settle();
+    assert.equal(ready, false);
+    resume();
+    await leaving;
+    assert.equal(ready, true);
+    if (fails) return assert.equal(t.banner(), "");
+    assert.ok(t.state.handle);
+    t.saving.flush();
+    await t.saving.idle();
+    assert.equal(w.files.get(t.state.name), blank);
+  });
+}
 
 test("a failed first B-roll transfer keeps the private draft until a manual save succeeds", async () => {
   const w = browser(), links = new Map(), name = "my-words.md";
@@ -1653,6 +1657,37 @@ for (const edit of ["words", "an ask", "a B-roll link"]) {
     await t.open(t.file("f"));
     assert.equal(w.files.get("untitled-script.md"), text);
     assert.equal(t.text(), "# Other\n");
+  });
+}
+
+for (const detail of ["ask", "B-roll link"]) {
+  test("a download after a failed first save lets you switch and keeps the " + detail, async () => {
+    const w = browser({ f: "# Other\n" }), downloads = [], links = new Map();
+    w.download = (text, name) => downloads.push({ text, name });
+    w.browser = {
+      name: async n => n,
+      create: async () => { throw Error("Full"); },
+    };
+    const t = w.tab();
+    Object.assign(t.box, {
+      browserSaving: true, recovery: async () => { throw Error("No recovery"); },
+      brollLink: () => links.get(t.box.scriptKey()) ?? null,
+    });
+    await t.box.newScript();
+    const key = t.box.scriptKey(), name = t.state.name, text = t.text();
+    if (detail === "ask") t.state.asks.push(Doc.makeAsk(t.state.doc, { scope: "script", action: "voice", by: { id: "me" } }));
+    else links.set(key, { name: "shots.md" });
+    await t.open(t.file("f"));
+    assert.deepEqual(t.choices(), ["Save as a file"]);
+    const before = t.saving.drafts.all(key)[0].draft;
+    await t.click("Save as a file");
+    assert.deepEqual(downloads, [{ text, name }]);
+    await t.open(t.file("f"));
+    assert.equal(t.text(), "# Other\n");
+    const kept = t.saving.drafts.all(key)[0].draft;
+    assert.equal(kept.text, text);
+    if (detail === "ask") assert.equal(kept.asks[0].id, before.asks[0].id);
+    else assert.equal(links.get(key)?.name, "shots.md");
   });
 }
 

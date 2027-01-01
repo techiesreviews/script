@@ -107,6 +107,7 @@ const state = {
   savedText: "",
   fileModified: 0,
   inBrowser: false, // saved in the browser, not in a file on the computer (step J)
+  downloaded: false, // the person saved a new script by downloading it
   blankKey: "", // the private key for drafts and B-roll until a new script has a file
   blank: "", // a new script's first text: left untouched, it moves to Deleted scripts (step J)
   saving: false,
@@ -157,7 +158,7 @@ function isDirty() {
   if (!state.doc) return false;
   if (Doc.serialize(state.doc) !== state.savedText) return true;
   // Even with the original title, an ask or a shot needs a file to come back to.
-  return !!(state.blank && !state.handle && (state.asks.length || brollLink() || brollFlags()));
+  return !!(state.blank && !state.handle && !state.downloaded && (state.asks.length || brollLink() || brollFlags()));
 }
 // A stored time as a date, null when it is damaged: new Date() throws on some values and makes 1970 of others.
 function storedDate(t) {
@@ -2612,8 +2613,10 @@ function draftNow() {
   // Waiting pictures (step K) stay out: local storage is small. After a reload a sketch ask's shot waits for its
   // sketch again; a suggested add shows without its picture.
   const open = Changes.carriedAsks(state.asks, state.doc);
-  const dirty = isDirty();
   const flags = brollFlags();
+  // A Markdown download holds only words. Keep them with the private draft
+  // so its asks and B-roll still have a script to go with after switching.
+  const dirty = isDirty() || (state.downloaded && state.blankKey && (open.length || flags || brollLink()));
   if (!dirty && !open.length && !flags) return null;
   return { text: dirty ? saveText() : null, at: Date.now(), asks: open, ...(flags ? { broll: flags } : {}) };
 }
@@ -2642,7 +2645,7 @@ async function wordsKept(next) {
   saving.flush();
   await saving.idle();
   if (needsFile && state.doc !== doc) return false;
-  if ((!needsFile || state.handle) && persistDraft()) return true;
+  if ((!needsFile || state.handle || !isDirty()) && persistDraft()) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   else {
     const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;

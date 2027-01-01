@@ -360,7 +360,7 @@ export async function underFreeName(name, free, make) {
 /**
  * createSaving({ script, editor, files, browser, drafts, tab, gone, clock, on })
  * The caller keeps the open script's draft before it calls open() for another script.
- * - script: the open record; saving owns handle, name, inBrowser, blank, blankKey, savedText, fileModified, saving,
+ * - script: the open record; saving owns handle, name, inBrowser, blank, blankKey, downloaded, savedText, fileModified, saving,
  *   autoSaving, saveError, needsPermission, conflict and gone (its file is no longer there). No DOM; files and the clock are supplied below.
  * - editor: { ready(), doc(), text(), dirty(), paused() } — a script is open and the person may save it; its document
  *   object; its text as it would be saved; changed since the last save; a "/" command is being typed.
@@ -643,7 +643,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
             // that script's asks or words come back. Its own key only, never a name another script may go by.
             if (to !== handle.name) drafts.drop(to);
           }
-          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", blankKey: "", needsPermission: false, conflict: false, gone: false, savedText: text });
+          Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", blankKey: "", downloaded: false, needsPermission: false, conflict: false, gone: false, savedText: text });
           return true;
         };
         if (to === from ? place() : await on.renamed(from, to, { clear: !!was || !!script.blankKey, place })) {
@@ -660,6 +660,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         }
       } else {
         files.download(text, script.name);
+        if (script.blankKey) script.downloaded = true;
         script.fileModified = clock.now(); // the downloaded copy is from now; the old file's day no longer fits it
         script.savedText = text;
       }
@@ -691,7 +692,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text, { firstEdit }));
       const place = () => {
         if (!current()) return false;
-        Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", blankKey: "", fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
+        Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", blankKey: "", downloaded: false, fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
@@ -726,7 +727,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     // as new or newer, or the app found nothing unsaved.
     if (queue.waiting && !queue.waiting.handle) queue = { ...queue, waiting: null };
     Object.assign(script, {
-      name, handle, inBrowser: !!handle && inBrowser, blank: "", blankKey, savedText,
+      name, handle, inBrowser: !!handle && inBrowser, blank: "", blankKey, downloaded: false, savedText,
       fileModified: modified, saveError: "", needsPermission: false, conflict: false, gone: false,
     });
     stop();
