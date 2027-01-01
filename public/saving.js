@@ -607,6 +607,21 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     if (script.handle || !script.saveError) schedule();
   }
 
+  // Keep the latest asks, flags and any newer words under the new file's key
+  // before letting go of the private one. A full store must leave both the
+  // draft and the B-roll list with the open script so a retry can take them.
+  function transferBlank(to, handle, written) {
+    const draft = editor.draft?.();
+    if (draft) {
+      const remaining = { ...draft, text: draft.text === written ? null : draft.text };
+      if ((remaining.text != null || remaining.asks?.length || remaining.broll) &&
+          !drafts.keep(to, remaining, handle, { requireDetails: true })) {
+        throw Error("This browser can't keep the unsaved changes here.");
+      }
+    }
+    drafts.del(script.blankKey);
+  }
+
   // "Markdown file (.md)" and Ctrl/Cmd+S without an open file where nothing can be saved in the browser: pick where to
   // save, then keep auto-saving there.
   async function saveAs() {
@@ -638,10 +653,14 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
         const place = () => {
           if (mine !== opened) return false;
           if (to !== from) {
-            drafts.del(from);
             // A file picked again keeps its key (TOOLS-361): the draft kept for what it held before goes, so none of
             // that script's asks or words come back. Its own key only, never a name another script may go by.
             if (to !== handle.name) drafts.drop(to);
+            if (script.blankKey) transferBlank(to, handle, text);
+            else {
+              drafts.del(from);
+              drafts.move(from, to, { clear: !!was });
+            }
           }
           Object.assign(script, { name: handle.name, fileModified: modified, handle, inBrowser: false, blank: "", blankKey: "", downloaded: false, needsPermission: false, conflict: false, gone: false, savedText: text });
           return true;
@@ -692,21 +711,19 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text, { firstEdit }));
       const place = () => {
         if (!current()) return false;
+        if (blankKey) transferBlank(handle.name, handle, text);
+        else if (from !== handle.name) drafts.move(from, handle.name);
         Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", blankKey: "", downloaded: false, fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
       if (current()) {
-        let placed;
-        try { placed = await on.renamed(blankKey || from, handle.name, { clear: !!blankKey, place }); }
+        try { await on.renamed(blankKey || from, handle.name, { clear: !!blankKey, place }); }
         catch (e) {
           if (blankKey && mine === opened) partial = true;
           await browser.discard?.(handle.name, text, handle);
           throw e;
         }
-        // The draft was written before this handle existed. Retire only
-        // this tab's exact saved words, keeping newer edits and notes.
-        if (blankKey && placed) drafts.wrote(handle.name, text);
       }
       on.placed(handle, { browser: true });
     } catch (e) {
