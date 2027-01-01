@@ -31,7 +31,7 @@
 ✔ agent rewrites: bold around and inside links survives when its words do; a rewrite never leaves a lone **
 ✔ edits around bold links: typing inside a bold link or a link in bold keeps the marks
 ✔ first load: no B-roll code is among the files the page needs to start
-ℹ startup: 25 files, 681196 bytes; on first use: broll-app.js + broll.js, 174420 bytes
+ℹ startup: 25 files, 682169 bytes; on first use: broll-app.js + broll.js, 174420 bytes
 ✔ first load: the app loads the B-roll module with import() and checks its seam version
 ✔ ask helpers the startup needs live in doc.js; broll.js passes the same functions on
 ✔ createBroll: app.js hands the module exactly what it takes, and the stand-in page here does too
@@ -318,6 +318,8 @@
 ℹ {"stage":"write","attempts":["untitled-script.md","untitled-script.md"],"visible":[],"held":2}
 ✔ New script recovers a failed close after creating the named file
 ℹ {"stage":"close","attempts":["untitled-script.md","untitled-script.md"],"visible":[],"held":2}
+✔ a failed first edit with no recovery does not strand a new file on every automatic retry: read
+ℹ {"stage":"read","noRecovery":true,"attempts":["untitled-script.md"],"visible":[["untitled-script.md",0]]}
 ✔ a failed first edit with no recovery does not strand a new file on every automatic retry: write
 ℹ {"stage":"write","noRecovery":true,"attempts":["untitled-script.md"],"visible":[["untitled-script.md",0]]}
 ✔ a failed first edit with no recovery does not strand a new file on every automatic retry: close
@@ -340,6 +342,7 @@
 ✔ New script never creates an uncollectable blank with renameOnly
 ✔ New script never creates an uncollectable blank with unreadable
 ✔ leftover check files never block a later New script or become recovery entries
+✔ a refused check cleanup stays out of Deleted scripts and never piles up files
 ✔ a refused New script goes to Deleted scripts only if still unchanged
 ✔ a blank already gone leaves its drafts and B-roll reserved for the original script
 ✔ automatic cleanup restores the unused blank with its drafts, replies and B-roll
@@ -615,6 +618,7 @@
 ✔ a double click on New script makes one script, with its file (SCRIPT-EDITOR-13)
 ✔ blocked storage keeps the edit and the option to save as a file
 ✔ a partial first save keeps the edit and the option to save as a file
+✔ two deferred blanks keep separate B-roll and drafts before either gets a file
 ✔ linking B-roll alone starts the first auto-save without leaving the blank
 ✔ a blank waiting for a file keeps words on screen until the first save succeeds
 ✔ a blank waiting for a file keeps an ask on screen until the first save succeeds
@@ -786,7 +790,7 @@
 ✔ preview check: only the new version, with noindex, passes
 ✔ workflow: only a tested push to dev updates the preview, at that commit, then it is checked
 ✔ first load: the share room, the zip maker and the video-folder writer are not among the startup files
-ℹ startup: 25 files, 681196 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
+ℹ startup: 25 files, 682169 bytes; on first use: together/room.js 43695, export-pack.js 1503, video-folder.js 10706, zip.js 3123
 ✔ first load: the app loads the export pack with import() and the adapter loads the room with import(), each checking its seam version
 ✔ what the startup needs of them lives in small files; room.js and video-folder.js pass the same functions on
 ✔ export pack: one small interface; Export all packs the files it is given into a zip
@@ -1175,6 +1179,7 @@
 ✔ a date is shown only when it is one
 ✔ the preview keeps both recovery links and every reader dependency
 ✔ an open copy shows its words and notes, never code
+✔ an unsaved new script shows its familiar name without the temporary key
 ✔ a later edit can erase v1 fork evidence. Never reuse the earlier choice or assume a winner
 ✔ both current copies survive two later edits per side and a cold read beside an unrelated namesake
 ✔ changes on either side invalidate the preview, including unchanged revision ids
@@ -1289,9 +1294,9 @@
 ✔ zip: crc32 matches the standard check value
 ✔ zip: Export all's file opens in a zip tool with every file, UTF-8 names and text intact
 ✔ zip: the layout is right without a zip tool (entries, offsets, names, sizes)
-ℹ tests 1282
+ℹ tests 1286
 ℹ suites 0
-ℹ pass 1282
+ℹ pass 1286
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
