@@ -590,6 +590,65 @@ test("saving: without write access auto-save asks for Allow saving; a click show
   assert.equal(s.files.disk.get("a.md").text, "# A\n\nNeeds access.\n");
 });
 
+test("a deferred New script waits for an edit and then saves into the browser", async () => {
+  for (const action of ["timer", "flush"]) {
+    const s = setup({ handle: null, text: "# Untitled script\n" });
+    s.open(null, s.ed.text);
+    s.script.blank = s.ed.text;
+    s.saving.schedule();
+    s.saving.flush();
+    await s.saving.idle();
+    assert.equal(s.time.timers.size, 0);
+    assert.equal(s.files.disk.size, 0);
+    s.ed.text += "First words.\n";
+    s.saving.schedule();
+    if (action === "timer") s.time.run(AUTOSAVE_MS);
+    else s.saving.flush();
+    await s.saving.idle();
+    assert.equal(s.files.disk.get("from-title.md")?.text, s.ed.text);
+    assert.equal(s.script.blank, "");
+    assert.equal(s.script.inBrowser, true);
+  }
+});
+
+test("a full browser stops the first auto-save without looping or losing the edit", async () => {
+  const s = setup({ handle: null });
+  s.open(null, s.ed.text);
+  s.script.blank = s.ed.text;
+  s.ed.text += "Keep this edit.\n";
+  s.ports.browser.create = async () => { throw Error("Full"); };
+  s.saving.flush();
+  await s.saving.idle();
+  assert.equal(s.script.saveError, "Full");
+  assert.equal(s.time.timers.size, 0);
+  assert.notEqual(s.script.savedText, s.ed.text);
+  assert.equal(s.script.handle, null);
+});
+
+test("a failed first save holds exactly the newly written copy and reports the error", async () => {
+  const s = setup({ handle: null }), name = "from-title.md", held = [];
+  const { dir } = await tabs(s.files.disk);
+  const copies = createLeftCopies({
+    store: new Map(), dir: async () => dir,
+    hold: async (chosen, verify) => {
+      held.push(await (await verify()).getFile());
+      return holdIn(dir)(chosen, verify);
+    },
+  });
+  const handle = { name, isSameEntry: async h => h.name === name };
+  s.ports.browser.create = async (n, text) => { s.files.outside(n, text); return { handle, modified: 1 }; };
+  let discarded;
+  s.ports.browser.discard = (...args) => { discarded = args; return copies.discard(...args); };
+  s.ports.on.renamed = async () => { throw Error("Could not move list"); };
+  s.ed.text += "Keep these words.\n";
+  await s.saving.save();
+  assert.deepEqual(discarded, [name, s.ed.text, handle]);
+  assert.equal(await held[0].text(), s.ed.text);
+  assert.equal(s.files.disk.size, 0);
+  assert.equal(s.script.saveError, "Could not move list");
+  assert.equal(s.script.handle, null);
+});
+
 test("saving: a script without a file goes into the browser under its title's name; one opened meanwhile is left alone", async () => {
   const s = setup({ handle: null });
   s.open(null, "# From title\n");
@@ -1543,7 +1602,7 @@ test("saving, two tabs: a new script left as it came is deleted only while it st
 test("saving: app.js makes, renames and discards browser scripts only through the locked steps", () => {
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /handle\.move\(|getFileHandle\([^)]*create: true/, "no new or renamed browser script outside copies.create and copies.rename");
-  assert.match(app, /copies\.create\(name, text\)/);
+  assert.match(app, /copies\.create\(name, text, options\)/);
   assert.match(app, /copies\.rename\(handle, name\)/);
   assert.match(app, /copies\.discard\(/);
   assert.match(app, /copies\.afterMove\(was\.name, words, was\)/);

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { functionSource } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { createLeftCopies, tabLocks } from "../public/saving.js";
+import * as Doc from "../public/doc.js";
+import { createLeftCopies, createSaving, tabLocks, underFreeName } from "../public/saving.js";
 import { createDeletedScripts, RETENTION, trustedTime } from "../public/deleted-scripts.js";
 import { createDrafts } from "../public/drafts.js";
 import { fixture } from "./unsaved-controls.mjs";
@@ -42,13 +43,21 @@ function setup() {
               writers.add(n);
             }
             let pending;
+            function failNamed(stage) {
+              if (files !== live || hooks.failNamed !== stage) return;
+              hooks.failed = (hooks.failed ?? 0) + 1;
+              hooks.onFailure?.(n, pending);
+              throw new DOMException("Full after create", "QuotaExceededError");
+            }
             return {
               async write(bytes) {
+                failNamed("write");
                 await hooks.beforeWrite?.(n);
                 if (hooks.writeQuota) throw new DOMException("Full", "QuotaExceededError");
                 pending = new File([bytes], n);
               },
               async close() {
+                failNamed("close");
                 if (hooks.closeQuota) throw new DOMException("Full", "QuotaExceededError");
                 files.set(n, hooks.badReadback ? file("wrong") : pending);
                 writers.delete(n);
@@ -84,7 +93,11 @@ function setup() {
   };
   const idb = {
     async read(key) { hooks.beforeRead?.(key); return db.get(key); },
-    async put(key, value) { if (hooks.full) throw Error("quota"); db.set(key, value); },
+    async put(key, value) {
+      if (hooks.full) throw Error("quota");
+      db.set(key, value);
+      if (key.startsWith("deletedScript:")) hooks.onRecord?.();
+    },
     async erase(key) { db.delete(key); },
     async editRecent(change, pairs) {
       hooks.beforeHistory?.();
@@ -97,8 +110,8 @@ function setup() {
       db.set("recent", rows);
     },
   };
-  function restart(precision = 0) {
-    return createDeletedScripts({ dir: async () => dir, holding: async () => holding, local, idb, locks,
+  function restart(precision = 0, manager = locks) {
+    return createDeletedScripts({ dir: async () => dir, holding: async () => holding, local, idb, locks: manager,
       precision, now: () => time, taken: async () => false, clock: async () => hooks.now ?? null });
   }
   const deleted = restart();
@@ -106,6 +119,238 @@ function setup() {
   const remove = async () => copies.remove(await copies.prepareRemoval((await copies.list())[0]));
   return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts, locks, copies };
 }
+
+// Run New script through the real file creation and recovery code. A refused open
+// can happen after another script opens while the browser is still making the file.
+async function newBlank(m, { accept = true, locks = m.locks } = {}) {
+  const state = {}, deleted = m.restart(0, locks);
+  let clearing;
+  const page = vm.createContext({
+    Doc, state, browserSaving: true, keepAsked: true, underFreeName,
+    wordsKept: async () => true, nameTaken: async () => n => m.live.has(n), recovery: async () => deleted,
+    copies: { ...m.copies, discard: (...args) => clearing = m.copies.discard(...args) },
+    replaceScript: async (_, text, how) => {
+      if (accept) Object.assign(state, how);
+      return accept;
+    },
+    remember: async () => {}, renderTop() {}, renderAll() {}, renderDerived() {}, selectTitle() {},
+  });
+  vm.runInContext(["makeScript", "createBrowserScript"].map(functionSource).join("\n"), page);
+  await page.makeScript(1);
+  await clearing;
+  return state;
+}
+
+function restartCopies(m) {
+  return createLeftCopies({ store: new Map(), locks: m.locks, dir: async () => m.dir, hold: m.restart().hold });
+}
+
+async function newRows(m) {
+  return (await restartCopies(m).list()).filter(row => row.name !== name);
+}
+
+for (const stage of ["write", "close"]) {
+  test("New script recovers a failed " + stage + " after creating the named file", async t => {
+    const m = setup();
+    m.hooks.failNamed = stage;
+    for (let i = 0; i < 2; i++) {
+      const blank = await newBlank(m);
+      assert.equal(blank.fresh, true);
+    }
+    const rows = await newRows(m);
+    t.diagnostic(JSON.stringify({ stage, attempts: m.attempts, visible: rows.map(r => [r.name, r.file.size]), held: (await m.restart().list()).length }));
+    assert.equal(m.hooks.failed, 2, "both errors occurred in scripts, after create");
+    assert.equal(rows.length, 0, "no stranded blank on restart");
+    assert.equal((await m.restart().list()).length, 2, "a rejected write never authorizes permanent removal");
+    m.hooks.failNamed = null;
+    const made = await newBlank(m);
+    assert.equal(made.handle.name, "untitled-script.md");
+    assert.equal(await m.live.get(made.handle.name).text(), made.blank);
+  });
+}
+
+for (const stage of ["write", "close"]) {
+  test("a failed first edit with no recovery does not strand a new file on every automatic retry: " + stage, async t => {
+    const m = setup();
+    m.hooks.unsupported = true;
+    const blank = await newBlank(m);
+    assert.equal(blank.fresh, true);
+    const script = {}, words = blank.blank + "Edited.\n";
+    const saving = createSaving({
+      script, editor: { ready: () => true, doc: () => blank.doc, text: () => words, dirty: () => words !== script.savedText, paused: () => false },
+      files: {}, drafts: {}, clock: { cancel() {}, later() {} },
+      browser: {
+        name: async () => Doc.scriptFileName("", blank.doc, n => m.live.has(n)),
+        create: m.copies.create, discard: m.copies.discard,
+      },
+      on: { status() {}, done() {}, renamed: (_, __, { place }) => place(), placed() {} },
+    });
+    saving.open({ name: blank.name, savedText: blank.blank });
+    script.blank = blank.blank;
+    m.hooks.failNamed = stage;
+    for (let i = 0; i < 3; i++) {
+      saving.flush();
+      await saving.idle();
+      assert.ok(script.saveError);
+      assert.equal(script.savedText, blank.blank);
+    }
+    const rows = await newRows(m);
+    t.diagnostic(JSON.stringify({ stage, noRecovery: true, attempts: m.attempts, visible: rows.map(r => [r.name, r.file.size]) }));
+    assert.equal(rows.length, 1, "an uncertain file stays visible but leaving again must not create duplicates");
+    m.hooks.failNamed = null;
+    await saving.save();
+    assert.equal(script.savedText, words);
+    assert.equal(await m.live.get(script.name).text(), words);
+    assert.equal((await newRows(m)).length, 2, "the failed path is never overwritten");
+    const copies = restartCopies(m);
+    await assert.rejects(copies.remove(await copies.prepareRemoval(rows[0])), { name: "NotSupportedError" });
+    assert.equal(await m.live.get(rows[0].name).text(), "");
+  });
+}
+
+test("an unwritten blank stays visible if another tab claims the name or a read fails", async () => {
+  for (const reason of ["draft", "link", "list", "new draft", "read failed", "busy", "full"]) {
+    const m = setup(), n = "untitled-script.md";
+    m.hooks.failNamed = "write";
+    m.hooks.onFailure = () => {
+      if (reason === "draft") m.raw.set("tabDraft:other:" + n, "other draft");
+      if (reason === "link") m.db.set("broll:" + n, { name: "other list" });
+      if (reason === "list") m.db.set("brollList:" + n, "shots");
+      if (reason === "busy") m.copies.open(n);
+      if (reason === "read failed") m.hooks.beforeRead = () => { throw Error("unavailable"); };
+      if (reason === "new draft") m.hooks.onRecord = () => m.raw.set("draft:" + n, "another draft");
+      if (reason === "full") m.hooks.full = true;
+    };
+    await newBlank(m);
+    await m.copies.open(null);
+    assert.equal(m.hooks.failed, 1, reason);
+    assert.equal((await newRows(m))[0]?.name, n, reason);
+    assert.equal((await m.deleted.list()).length, 0, reason);
+    if (reason === "new draft") assert.equal(m.raw.get("draft:" + n), "another draft");
+  }
+});
+
+test("a failed browser write releases its writer before trying recovery", async () => {
+  const m = setup(), n = "untitled-script.md";
+  m.hooks.failNamed = "write";
+  let released = false;
+  m.hooks.afterAbort = key => { if (key === n) released = true; };
+  m.hooks.beforeLock = key => { if (key === n && !released) throw Error("Writer still active"); };
+  await newBlank(m);
+  assert.equal(released, true);
+  assert.equal((await newRows(m)).length, 0);
+});
+
+test("a replacement or uncertain write result stays visible after creation fails", async () => {
+  for (const outcome of ["replacement", "edited", "committed"]) {
+    const m = setup(), n = "untitled-script.md";
+    m.hooks.failNamed = "close";
+    m.hooks.onFailure = (key, pending) => {
+      if (outcome === "replacement") m.live.set(key, new File([], key, { lastModified: 1 }));
+      else m.live.set(key, outcome === "edited" ? new File(["Edited"], key) : pending);
+    };
+    await newBlank(m);
+    assert.equal(m.hooks.failed, 1);
+    assert.deepEqual((await newRows(m)).map(r => r.name), [n]);
+    assert.deepEqual(await m.deleted.list(), []);
+    assert.equal(await m.live.get(n).text(), outcome === "replacement" ? "" : outcome === "edited" ? "Edited" : "# Untitled script\n\n\n");
+  }
+});
+
+test("storage filling after New leaves each copy visible until Delete can recover it", async t => {
+  const m = setup();
+  for (let i = 0; i < 2; i++) {
+    const blank = await newBlank(m);
+    m.hooks.full = true;
+    const n = blank.handle.name;
+    assert.equal(await m.copies.discard(n, blank.blank, blank.handle), false);
+    assert.equal(await m.live.get(n).text(), blank.blank);
+    const deferred = await newBlank(m);
+    assert.equal(deferred.fresh, true, "while full, another New does not create a file");
+    assert.equal((await newRows(m)).length, i + 1);
+    m.hooks.full = false;
+  }
+  const rows = await newRows(m);
+  t.diagnostic(JSON.stringify({ afterSpaceReturns: rows.map(r => r.name) }));
+  for (const row of rows) {
+    const copies = restartCopies(m);
+    const held = await copies.remove(await copies.prepareRemoval(row));
+    assert.ok(held.id);
+  }
+  assert.equal((await newRows(m)).length, 0);
+  assert.equal((await m.restart().list()).length, 2);
+  assert.equal(await m.live.get(name).text(), "first");
+});
+
+test("losing recovery after creation never hides a blank and keeps its B-roll and draft", async () => {
+  const m = setup(), blank = await newBlank(m), n = blank.handle.name;
+  m.hooks.unsupported = true;
+  m.raw.set("draft:" + n, "keep words");
+  m.db.set("brollList:" + n, "keep shots");
+  assert.equal(await m.copies.discard(n, blank.blank, blank.handle), false);
+  assert.equal((await newBlank(m)).fresh, true);
+  const copies = restartCopies(m), rows = await newRows(m);
+  assert.equal(rows.length, 1);
+  const chosen = await copies.prepareRemoval(rows[0]);
+  await assert.rejects(copies.remove(chosen), { name: "NotSupportedError" });
+  assert.equal(await m.live.get(n).text(), blank.blank);
+  assert.equal(m.raw.get("draft:" + n), "keep words");
+  assert.equal(m.db.get("brollList:" + n), "keep shots");
+  m.hooks.unsupported = false;
+  const item = await copies.remove(chosen);
+  const restored = await m.restart().restore(item.id);
+  assert.deepEqual(restoredDrafts(m, restored), ["keep words"]);
+  assert.equal(m.db.get("brollList:" + restored), "keep shots");
+});
+
+for (const reason of ["no locks", "unsupported", "ignoresMode", "allowsTwo", "full", "writeQuota", "closeQuota", "failMove", "unreadable"]) {
+  test("New script never creates an uncollectable blank with " + reason, async () => {
+    const m = setup(), locks = reason === "no locks" ? null : m.locks;
+    if (reason === "unreadable") m.hooks.beforeRead = () => { throw Error("unavailable"); };
+    else m.hooks[reason] = true;
+    const before = [...m.db], files = [...m.live];
+    const state = await newBlank(m, { locks });
+    assert.deepEqual(m.attempts, [], "no empty file even briefly in the scripts folder");
+    assert.equal(state.fresh, true);
+    assert.equal(state.blank, Doc.serialize(state.doc));
+    await newBlank(m, { locks, accept: false });
+    assert.deepEqual([...m.live], files);
+    assert.deepEqual([...m.db], before);
+    assert.equal(m.raw.get("draft:" + name), "draft");
+  });
+}
+
+test("a refused New script goes to Deleted scripts only if still unchanged", async () => {
+  for (const change of [false, true]) {
+    const m = setup(), n = "untitled-script.md";
+    if (change) m.hooks.afterClose = key => { if (key === n) m.live.set(n, new File(["Edited"], n)); };
+    await newBlank(m, { accept: false });
+    assert.deepEqual(m.attempts, [n]);
+    const items = await m.deleted.list();
+    if (change) {
+      assert.equal(await m.live.get(n).text(), "Edited");
+      assert.deepEqual(items, []);
+    } else {
+      assert.equal(m.live.has(n), false);
+      assert.deepEqual(items.map(i => i.name), [n]);
+    }
+  }
+});
+
+test("a blank already gone leaves its drafts and B-roll reserved for the original script", async () => {
+  const m = setup(), handle = await m.dir.getFileHandle(name);
+  m.live.delete(name);
+  assert.equal(await m.copies.discard(name, "", handle), true);
+  assert.equal(m.raw.get("draft:" + name), "draft");
+  assert.equal(m.db.get("brollList:" + name), "shots");
+  const page = vm.createContext({
+    state: {}, SAMPLE: { name: "demo.md" }, recentScripts: async () => [], copies: m.copies,
+    keyed: fn => fn(), idbLinkedNames: () => [...m.db.keys()].filter(k => k.startsWith("broll:")).map(k => k.slice(6)),
+    LS: "", listKey: n => "brollList:" + n, localStorage: { length: 0 }, saving: { drafts: { all: () => [] } },
+  });
+  vm.runInContext(functionSource("nameTaken"), page);
+  assert.equal((await page.nameTaken())(name), true, "a new script cannot inherit the old link");
+});
 
 for (const path of ["unused blank", "export", "later listing"]) {
   async function cleanup(m) {
