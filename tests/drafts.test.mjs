@@ -1487,6 +1487,42 @@ for (const blocked of [true, false]) {
   });
 }
 
+test("two deferred blanks keep separate B-roll and drafts before either gets a file", async () => {
+  const w = browser(), links = new Map(), tabs = [];
+  for (const id of ["one", "two"]) {
+    const name = id + ".md";
+    w.browser = {
+      name: async () => name,
+      create: async (name, text) => { w.files.set(name, text); return { handle: t.script(name), modified: w.now }; },
+    };
+    w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, () => {
+      if (!place()) return false;
+      t.saving.drafts.move(from, to, { clear });
+      return true;
+    }, { clear });
+    const t = w.tab();
+    Object.assign(t.box, {
+      browserSaving: true, recovery: async () => { throw Error("No recovery"); },
+      idbLinkedNames: async () => [...links.keys()], readLink: async key => links.get(key),
+      putLists: async (key, link) => link ? links.set(key, link) : links.delete(key),
+    });
+    await t.box.newScript();
+    assert.equal(t.state.name, "untitled-script.md");
+    tabs.push(t);
+  }
+  const keys = tabs.map(t => t.box.scriptKey());
+  assert.notEqual(keys[0], keys[1]);
+  for (const [i, id] of ["one", "two"].entries()) {
+    links.set(keys[i], { name: id + "-shots.md" });
+    tabs[i].type("# " + id + "\n");
+    assert.equal(tabs[i].saving.drafts.all(keys[i]).length, 1);
+  }
+  for (const t of tabs) await t.save();
+  assert.deepEqual([...links].map(([key, link]) => [key, link.name]), [["one.md", "one-shots.md"], ["two.md", "two-shots.md"]]);
+  assert.deepEqual(tabs.map(t => t.box.scriptKey()), ["one.md", "two.md"]);
+  assert.deepEqual(w.words(), []);
+});
+
 test("linking B-roll alone starts the first auto-save without leaving the blank", async () => {
   const w = browser();
   let fire;

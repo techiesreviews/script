@@ -115,6 +115,8 @@ const wordsOf = v => ({ text: typeof v.text === "string" ? v.text : null, at: Nu
 
 // A script's own key (script-keys.js) as a name a person knows. A file goes by an id: its name is on the list of ids.
 function nameOf(key, files, titles) {
+  const blank = /^new:[a-z0-9]{20}:(.+)$/.exec(key);
+  if (blank) return blank[1];
   if (key.startsWith("file:")) return files.get(key.slice(5)) ?? "File on this computer";
   const video = /^helper:(.+):script$/.exec(key);
   if (video) return "Studio script " + video[1];

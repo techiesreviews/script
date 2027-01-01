@@ -112,7 +112,7 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
   }
 
   // Test a move between folders, as Delete does. Keep both ends outside
-  // scripts and use a fresh destination in case an earlier check stopped.
+  // scripts. Reuse a single temporary name even after a failed cleanup.
   async function checkBlank() {
     if (!locks?.request) throw new DOMException("Web Locks unavailable", "NotSupportedError");
     await exclusive("blank-check", async () => {
@@ -129,10 +129,15 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
         await cancelWriter(writer);
         throw error;
       }
-      const to = "blank-check-" + crypto.randomUUID();
-      if (await exists(folder, to)) throw new Error("Blank check in use");
+      const to = "blank-check-result";
+      const clearProbe = async () => {
+        const file = await (await folder.getFileHandle(to)).getFile();
+        if (file.size !== 0) throw new Error("Blank check file changed");
+        await folder.removeEntry(to); // Only this check's empty temporary file, never a recovery id.
+      };
+      if (await exists(folder, to)) await clearProbe();
       await probe.move(folder, to);
-      await folder.removeEntry(to); // Only this check's temporary file, never a recovery id.
+      await clearProbe();
       // A file can be writable even when its recovery record would fail.
       local.keys();
       const previous = await idb.read("blank-check");
