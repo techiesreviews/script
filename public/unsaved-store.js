@@ -7,7 +7,7 @@ const tabLock = prefix + "file-in-use:tab:";
 // know, and is counted. tests/unsaved.test.mjs checks both against every place in the editor that stores something.
 const LOCAL = [/^(?:tabDraft:|draft:|restoredTitle:|movedCopies$)/,
   /^(?:me|view|boldStyle|askHistory|agent|pairedBefore|voiceGuide|brollOpen|movedCopyPrints|movedCopyTimes|cues)$|^(?:cues|brollList|helperWrote|prompterMissed):/];
-const RECORDS = [/^(?:pendingScript:|deletedScript:|fileIds$)/, /^(?:recent|last|fileIdsSince)$|^(?:broll|brollList|pendingRestore):/];
+const RECORDS = [/^(?:pendingScript:|deletedScript:|fileIds$)/, /^(?:recent|last|fileIdsSince|blank-check)$|^(?:broll|brollList|pendingRestore):/];
 const unknown = ([ours, other], key) => !ours.test(key) && !other.test(key);
 
 function localCopies(storage) {
