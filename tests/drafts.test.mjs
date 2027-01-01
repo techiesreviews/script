@@ -60,10 +60,10 @@ function makeTab(w) {
   const nothing = () => {};
   const kept = { getItem: (k) => w.local.get(k) ?? null, setItem(k, v) { if (w.full) throw new Error("full"); w.local.set(k, v); } }; // the browser's local storage: it outlives the tab
   const box = {
-    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console,
+    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console, recovery: async () => ({ checkBlank() {} }),
     Date: class extends Date { static now() { return w.now; } }, clearTimeout: nothing, setTimeout: nothing, draftTimer: 0, opens: 0,
     scriptKeys: { forFile: async () => {}, keyOf: (h, name) => (h?.id ? `file:${h.id}` : name) },
-    saveText: () => Doc.serialize(state.doc), brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
+    saveText: () => Doc.serialize(state.doc), brollLink: () => null, brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
     $, h: element, replaced: null, lineSeq: 0, conflictAt: 0, typing: false, together: null, leaveScript: nothing, holdOpen: async () => {},
     copies: { discard: async () => false, rename: async (h, name) => { w.files.set(name, w.files.get(h.name)); w.files.delete(h.name); h.name = name; return true; } }, forget: async () => {}, dropKeys: nothing,
     passedHere: new Set(), seenMarks: new Set(), lastCaret: null, lookFor: null, menuSlash: null, changeBase: null,
@@ -109,10 +109,10 @@ function makeTab(w) {
       },
       file: (h) => h.getFile(), permitted: async () => true, pickSave: null, download: nothing,
     },
-    browser: null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
+    browser: w.browser ?? null, drafts: store, tab: id, gone: async (t) => !w.open.has(t),
     keys: { of: (h, name) => (isHelperHandle(h) ? helperKeyOf(h) : box.scriptKeys.keyOf(h, name)), adopt: (h) => `file:${h.id}` },
     clock: { now: () => w.now, later: () => 0, cancel: nothing },
-    on: { status: nothing, conflict: (at) => box.askConflict(at), gone: () => box.askGone(), leftGone: (h) => box.leftGone(h), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: nothing, placed: nothing },
+    on: { status: nothing, conflict: (at) => box.askConflict(at), gone: () => box.askGone(), leftGone: (h) => box.leftGone(h), written: (h) => box.followTitle(h), done: () => box.persistDraft(), renamed: w.renamed ?? nothing, placed: nothing },
   });
   return {
     id, state, box, helper, saving,
@@ -1458,6 +1458,41 @@ test("a double click on New script makes one script, with its file (SCRIPT-EDITO
   await t.box.newScript();
   assert.equal(t.state.handle, null, "a browser that can't save still opens a script without a file");
 });
+
+for (const edit of ["words", "an ask", "a B-roll link"]) {
+  test("a blank waiting for a file keeps " + edit + " on screen until the first save succeeds", async () => {
+    const w = browser({ f: "# Other\n" });
+    w.browser = {
+      name: async n => n,
+      create: async (name, text) => {
+        if (w.off) throw Error("Full");
+        w.files.set(name, text);
+        return { handle: t.script(name), modified: w.now };
+      },
+    };
+    w.renamed = (_, __, { place }) => place();
+    const t = w.tab();
+    Object.assign(t.box, { asides: [], browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+    await t.box.newScript();
+    const blank = t.state.doc, events = tabEvents(t);
+    assert.equal(t.state.handle, null);
+    assert.equal(events.warns(), false);
+    w.off = true;
+    if (edit === "words") t.type("# My words\n");
+    if (edit === "an ask") t.state.asks.push(Doc.makeAsk(blank, { scope: "script", action: "voice", by: { id: "me" } }));
+    if (edit === "a B-roll link") t.box.brollLink = () => ({ name: "shots.md" });
+    const text = t.text();
+    await t.open(t.file("f"));
+    assert.equal(t.text(), text);
+    assert.equal(t.state.saveError, "Full");
+    assert.equal(events.warns(), true);
+    await t.saving.idle();
+    w.off = false;
+    await t.open(t.file("f"));
+    assert.equal(w.files.get("untitled-script.md"), text);
+    assert.equal(t.text(), "# Other\n");
+  });
+}
 
 test("New script takes the next free name when another tab just took the first one", async () => {
   const w = browser(), t = w.tab(), taken = new Set();

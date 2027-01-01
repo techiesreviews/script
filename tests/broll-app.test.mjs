@@ -5,7 +5,7 @@ import vm from "node:vm";
 import * as D from "../public/doc.js";
 import * as B from "../public/broll.js";
 import { isHelperHandle } from "../public/studio-helper.js";
-import { alone, createLeftCopies, tabLocks } from "../public/saving.js";
+import { alone, createLeftCopies, tabLocks, withDiskLock } from "../public/saving.js";
 import { startupGraph } from "./startup-graph.mjs";
 
 // TOOLS-306: the B-roll part of the editor is one module (public/broll-app.js) that the app loads the first time a
@@ -268,7 +268,7 @@ async function brollTabs({ key = "x.md", stored = {}, file = null, wait } = {}) 
         return page.get(sel);
       },
       ...Object.fromEntries(["scriptKey", "keyed", "getLinkKey", "putLists", "idbPut", "readKept", "readLink", "listHeld", "sameFile", "quietLine"].map((k) => [k, app[k]])),
-      linkedNames: app.idbLinkedNames, fileHeld: (h, fn) => alone(locks, h.name, fn, wait),
+      linkedNames: app.idbLinkedNames, fileHeld: (h, fn) => withDiskLock(world.diskLocks ?? locks, h, fn, wait),
       writeHandle: (handle, text) => land(() => { world.file = text; }),
     });
     const el = host.$;
@@ -298,6 +298,20 @@ const KEPT = { "broll:x.md": { name: "x-broll.md", draft: true }, "brollList:x.m
 const LINKED = { "broll:x.md": { name: "list.md", handle: { name: "list.md" } } };
 const SVG = (n) => `<svg viewBox="0 0 260 140"><rect class="s" x="${n}" y="1" width="9" height="9"/></svg>`;
 const listFile = (world) => { world.db.get("broll:x.md").handle.getFile = async () => ({ text: async () => world.file }); };
+
+test("a linked B-roll list keeps the shot in the card until the file lock succeeds", async () => {
+  const world = await brollTabs({ stored: LINKED, file: ONE });
+  listFile(world);
+  const tab = await world.tab();
+  world.diskLocks = { request: async (name, options, fn) => fn(null) };
+  await tab.add("New shot");
+  assert.equal(world.file, ONE);
+  assert.equal(tab.says(), "Not saved");
+  world.diskLocks = world.locks;
+  await tab.press();
+  assert.equal(tab.says(), "");
+  assert.deepEqual(B.parseBroll(world.file).shots.map(s => s.what), ["First shot", "New shot"]);
+});
 
 test("B-roll, two tabs: a shot added in one tab stays when the other tab adds or changes one, in the browser and in a file (TOOLS-656)", async () => {
   for (const o of [{ stored: KEPT }, { stored: LINKED, file: ONE }]) {
