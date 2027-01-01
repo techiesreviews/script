@@ -111,16 +111,14 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     return keys.map(key => [key.slice(0, -name.length), local.read(key)]).filter(([, value]) => value !== null);
   }
 
-  // Test recovery before putting a blank in the menu. Move one empty probe
-  // between two private names. Neither is a recovery id or a script.
+  // Test a move between folders, as Delete does. Keep both ends outside
+  // scripts and use a fresh destination in case an earlier check stopped.
   async function checkBlank() {
     if (!locks?.request) throw new DOMException("Web Locks unavailable", "NotSupportedError");
     await exclusive("blank-check", async () => {
       const folder = await holding(true);
-      const a = "blank-check-a", b = "blank-check-b";
-      const [from, to] = await exists(folder, a) ? [a, b] : [b, a];
-      if (await exists(folder, to)) throw new Error("Blank check in use");
-      const probe = await folder.getFileHandle(from, { create: true });
+      const checks = await folder.getDirectoryHandle("blank-check", { create: true });
+      const probe = await checks.getFileHandle("probe", { create: true });
       if ((await probe.getFile()).size !== 0) throw new Error("Blank check file changed");
       if (!probe.move) throw new DOMException("File moves unavailable", "NotSupportedError");
       const writer = await exclusiveWriter(probe);
@@ -131,7 +129,10 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
         await cancelWriter(writer);
         throw error;
       }
+      const to = "blank-check-" + crypto.randomUUID();
+      if (await exists(folder, to)) throw new Error("Blank check in use");
       await probe.move(folder, to);
+      await folder.removeEntry(to); // Only this check's temporary file, never a recovery id.
       // A file can be writable even when its recovery record would fail.
       local.keys();
       const previous = await idb.read("blank-check");

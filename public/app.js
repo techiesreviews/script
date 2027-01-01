@@ -2635,17 +2635,13 @@ async function wordsKept(next) {
   }
   // A draft alone cannot put a new script in the menu. Wait for its first
   // file before switching, so its asks and B-roll stay with it.
-  if (state.blank && !state.handle && isDirty()) {
-    const doc = state.doc;
-    persistDraft();
-    saving.flush();
-    await saving.idle();
-    if (state.doc !== doc || !state.handle) return false;
-  }
-  if (persistDraft()) return true;
+  const doc = state.doc;
+  const needsFile = state.blank && !state.handle && isDirty();
+  if (persistDraft() && !needsFile) return true;
   saving.flush();
   await saving.idle();
-  if (persistDraft()) return true;
+  if (needsFile && state.doc !== doc) return false;
+  if ((!needsFile || state.handle) && persistDraft()) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   else {
     const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;
@@ -3389,7 +3385,7 @@ async function makeScript(mine) {
   Doc.insertBlock(doc, t.id, "para", "");
   const text = Doc.serialize(doc);
   // Only New script can defer creating a file. An import or a first save already has words to keep.
-  let made = null, name = "untitled-script.md";
+  let made = null, name = "untitled-script.md", canSave = browserSaving;
   if (browserSaving) {
     let ready = false;
     try { await (await recovery()).checkBlank(); ready = true; } catch { /* wait for the first edit */ }
@@ -3399,13 +3395,17 @@ async function makeScript(mine) {
     if (ready) {
       try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text, { blank: true })); } catch { made = null; }
     }
+    // With site storage blocked, keep the ordinary unsaved script and its Save as option.
+    if (!made) {
+      try { await scriptsDir(); } catch { canSave = false; }
+    }
   }
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
   if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }, mine))) {
     if (made) copies.discard(made.handle.name, text, made.handle).catch(() => {}); // left there, it is an empty script in the switcher
     return;
   }
-  if (browserSaving) state.blank = text;
+  if (canSave) state.blank = text;
   if (made) remember(made.handle, true).catch(() => {}); // The menu still finds the saved file in the scripts folder if history fails.
   state.doc = doc;
   state.savedText = text;

@@ -68,7 +68,7 @@ function setup() {
           },
           async move(to, dest) {
             hooks.beforeMove?.();
-            if (hooks.failMove) throw Error("move failed");
+            if (hooks.failMove || (hooks.renameOnly && files !== to.files)) throw Error("move failed");
             if (!files.has(n)) throw missing();
             assert.ok(!to.files.has(dest), "never overwrite an existing destination");
             to.files.set(dest, files.get(n));
@@ -85,7 +85,8 @@ function setup() {
       },
     };
   }
-  const dir = directory(live), holding = directory(trash);
+  const dir = directory(live), holding = directory(trash), checks = directory(new Map());
+  holding.getDirectoryHandle = async key => { assert.equal(key, "blank-check"); return checks; };
   const local = {
     keys: () => [...raw.keys()], read: key => raw.get(key) ?? null,
     write(key, value) { if (hooks.full || value === hooks.partial) throw Error("quota"); raw.set(key, value); },
@@ -126,7 +127,7 @@ async function newBlank(m, { accept = true, locks = m.locks } = {}) {
   const state = {}, deleted = m.restart(0, locks);
   let clearing;
   const page = vm.createContext({
-    Doc, state, browserSaving: true, keepAsked: true, underFreeName,
+    Doc, state, browserSaving: true, scriptsDir: async () => m.dir, keepAsked: true, underFreeName,
     wordsKept: async () => true, nameTaken: async () => n => m.live.has(n), recovery: async () => deleted,
     copies: { ...m.copies, discard: (...args) => clearing = m.copies.discard(...args) },
     replaceScript: async (_, text, how) => {
@@ -325,7 +326,7 @@ test("losing recovery after creation never hides a blank and keeps its B-roll an
   assert.equal(m.db.get("brollList:" + restored), "keep shots");
 });
 
-for (const reason of ["no locks", "unsupported", "ignoresMode", "allowsTwo", "full", "writeQuota", "closeQuota", "failMove", "unreadable"]) {
+for (const reason of ["no locks", "unsupported", "ignoresMode", "allowsTwo", "full", "writeQuota", "closeQuota", "failMove", "renameOnly", "unreadable"]) {
   test("New script never creates an uncollectable blank with " + reason, async () => {
     const m = setup(), locks = reason === "no locks" ? null : m.locks;
     if (reason === "unreadable") m.hooks.beforeRead = () => { throw Error("unavailable"); };
@@ -341,6 +342,14 @@ for (const reason of ["no locks", "unsupported", "ignoresMode", "allowsTwo", "fu
     assert.equal(m.raw.get("draft:" + name), "draft");
   });
 }
+
+test("leftover check files never block a later New script or become recovery entries", async () => {
+  const m = setup();
+  for (const n of ["blank-check-a", "blank-check-b"]) m.trash.set(n, new File([], n));
+  assert.equal((await newBlank(m)).handle?.name, "untitled-script.md");
+  assert.deepEqual([...m.trash.keys()], ["blank-check-a", "blank-check-b"]);
+  assert.deepEqual(await m.deleted.list(), []);
+});
 
 test("a refused New script goes to Deleted scripts only if still unchanged", async () => {
   for (const change of [false, true]) {
