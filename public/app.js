@@ -152,7 +152,12 @@ const blockOf = (node) => {
   const b = el?.closest?.(".block");
   return b && scriptEl.contains(b) ? b : null;
 };
-const isDirty = () => !!state.doc && Doc.serialize(state.doc) !== state.savedText;
+function isDirty() {
+  if (!state.doc) return false;
+  if (Doc.serialize(state.doc) !== state.savedText) return true;
+  // Even with the original title, an ask or a shot needs a file to come back to.
+  return !!(state.blank && !state.handle && (state.asks.length || brollLink() || brollFlags()));
+}
 // A stored time as a date, null when it is damaged: new Date() throws on some values and makes 1970 of others.
 function storedDate(t) {
   const d = new Date(Number.isFinite(t) ? t : NaN);
@@ -2628,6 +2633,15 @@ async function wordsKept(next) {
     if (!addToQuestion(text)) { askGone(); addToQuestion(text); }
     return false;
   }
+  // A draft alone cannot put a new script in the menu. Wait for its first
+  // file before switching, so its asks and B-roll stay with it.
+  if (state.blank && !state.handle && isDirty()) {
+    const doc = state.doc;
+    persistDraft();
+    saving.flush();
+    await saving.idle();
+    if (state.doc !== doc || !state.handle) return false;
+  }
   if (persistDraft()) return true;
   saving.flush();
   await saving.idle();
@@ -3202,7 +3216,7 @@ const saving = createSaving({
     heldFile: (handle, fn) => fileHeld(handle, fn),
   },
   // Scripts saved in the browser (step J), named after their title. A copy of one whose file is gone takes another name.
-  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text), discard: (name, text, handle) => copies.discard(name, text, handle) } : null,
+  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: createBrowserScript, discard: (name, text, handle) => copies.discard(name, text, handle) } : null,
   drafts: store,
   // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
   // asked, no other tab counts as closed.
@@ -3362,7 +3376,7 @@ async function openSample() {
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
-  if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) { takeNumber(); return selectTitle(); }
+  if (state.doc && state.blank && Doc.serialize(state.doc) === state.blank) { takeNumber(); return selectTitle(); }
   if (making && making === askedSeq) return; // a double click: that script is being made
   const mine = making = takeNumber();
   try { await makeScript(mine); } finally { if (making === mine) making = 0; }
@@ -3374,23 +3388,25 @@ async function makeScript(mine) {
   t.sep = "";
   Doc.insertBlock(doc, t.id, "para", "");
   const text = Doc.serialize(doc);
-  // Saved in the browser at once (step J); where it can't be, it waits for the first save as before.
+  // Only New script can defer creating a file. An import or a first save already has words to keep.
   let made = null, name = "untitled-script.md";
   if (browserSaving) {
+    let ready = false;
+    try { await (await recovery()).checkBlank(); ready = true; } catch { /* wait for the first edit */ }
     // Unknown B-roll reservations stop the open; even an unsaved fallback would use that name's old list. Storage the
     // browser blocks as a whole keeps none, so there the check finds none (idbLinkedNames).
     try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { if (isNewest(mine)) openProblem("a new script"); return; }
-    try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text)); } catch { made = null; }
+    if (ready) {
+      try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text, { blank: true })); } catch { made = null; }
+    }
   }
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
   if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }, mine))) {
     if (made) copies.discard(made.handle.name, text, made.handle).catch(() => {}); // left there, it is an empty script in the switcher
     return;
   }
-  if (made) {
-    state.blank = text;
-    remember(made.handle, true).catch(() => {});
-  }
+  if (browserSaving) state.blank = text;
+  if (made) remember(made.handle, true).catch(() => {});
   state.doc = doc;
   state.savedText = text;
   renderTop();
@@ -3513,8 +3529,8 @@ const remember = (handle, browser = false) => (handle?.helper ? Promise.resolve(
 const forget = (handle) => (handle?.helper ? Promise.resolve() : updateRecent((list) => without(list, handle)));
 
 /* ---------- Scripts saved in the browser (step J, Lex 2026-10-29) ---------- */
-// Every new script is saved in the browser's private file system at once ("always in the browser first"); its
-// files are real handles, so saving, the changed-on-disk check, drafts and the switcher work as for files.
+// New scripts start in the browser. When recovery is unavailable, the first edit creates the file.
+// Saving, the changed-on-disk check, drafts and the switcher work as for files on the computer.
 // Export → "Markdown file (.md)" moves one to a file on the computer.
 let scriptsDirP = null;
 function scriptsDir() {
@@ -3631,8 +3647,8 @@ async function nameTaken(own = "") {
   };
 }
 let keepAsked = false;
-async function createBrowserScript(name, text) {
-  const made = await copies.create(name, text); // never over another script, also one another tab makes at this moment
+async function createBrowserScript(name, text, options) {
+  const made = await copies.create(name, text, options); // never over another script, also one another tab makes at this moment
   // Ask once that the browser keeps the site's storage rather than clearing it to make room.
   if (!keepAsked) { keepAsked = true; navigator.storage.persist?.().catch(() => {}); }
   return made;
@@ -4283,6 +4299,7 @@ function setBrollFlags(flags) {
 // folder note.
 function refreshBar() { if (!bar.hidden) renderAsk(); }
 function brollChanged() {
+  if (state.blank && !state.handle && !state.saving && !state.saveError && brollLink()) saving.schedule();
   together?.sync(); // the host shares the list with guests when it changed
   const ok = brollStatus() === "ok";
   for (const b of $$('#exportMenu [data-export="broll"], #exportMenu [data-export="storyboard"]')) b.disabled = !ok;

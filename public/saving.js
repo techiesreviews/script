@@ -4,15 +4,21 @@
 import * as SaveQueue from "./save-queue.js";
 import { createDrafts, draftKey } from "./drafts.js";
 
-// About 1.5 s after the last change, to the opened file only. Ctrl/Cmd+S and page hide save at once.
+// About 1.5 s after the last change to an open file or a new browser script. Ctrl/Cmd+S and page hide save at once.
 export const AUTOSAVE_MS = 1500;
 
 // The browser's own files, as app.js hands them to createSaving and to the B-roll part. Gives the file's time, to
 // show; it proves nothing about whose words the file holds.
 export async function writeHandle(handle, text) {
   const w = await handle.createWritable();
-  await w.write(text);
-  await w.close();
+  try {
+    await w.write(text);
+    await w.close();
+  } catch (error) {
+    // A failed writer can still hold the empty file against recovery.
+    try { await w.abort(); } catch { /* the browser may already have closed it */ }
+    throw error;
+  }
   try { return (await handle.getFile()).lastModified; } catch { return Date.now(); }
 }
 // A script's fingerprint: the SHA-256 of its words as a file gives them back (UTF-8, so half of a character pair
@@ -176,14 +182,40 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
   const saving = (name, fn) => alone(locks, key(name), () => alone(locks, writing(name), fn, wait), wait, "shared");
   // A new script, never over another one (getFileHandle with create would open it): the look and the write are one
   // save, so of two tabs that take the same free name at once one makes the script and the other is told.
-  const create = (name, text) => saving(name, async () => {
-    const d = await dir();
-    let there = true;
-    try { await d.getFileHandle(name); } catch (e) { if (!isGone(e)) throw e; there = false; }
-    if (there) throw Object.assign(new Error(`${name} is in the browser already.`), { taken: true });
-    const handle = await d.getFileHandle(name, { create: true });
-    return { handle, modified: await write(handle, text) };
-  });
+  async function create(name, text, { blank = false, firstEdit = false } = {}) {
+    let empty;
+    try {
+      return await saving(name, async () => {
+        const d = await dir();
+        let there = true;
+        try { await d.getFileHandle(name); } catch (e) { if (!isGone(e)) throw e; there = false; }
+        if (there) throw Object.assign(new Error(`${name} is in the browser already.`), { taken: true });
+        const handle = await d.getFileHandle(name, { create: true });
+        // A tab without Web Locks can take the name between lookup and creation.
+        if (blank || firstEdit) {
+          const file = await handle.getFile();
+          if (file.size !== 0) throw fileChanged();
+          if (blank) empty = { name, handle, file };
+        }
+        try { return { handle, modified: await write(handle, text) }; }
+        catch (cause) {
+          throw Object.assign(new Error(cause?.message || "Could not save.", { cause }), { name: cause?.name || "Error", created: true });
+        }
+      });
+    } catch (error) {
+      // Only New script can retire its unwritten file. Release the save locks
+      // first, then verify the original empty snapshot under Delete's locks.
+      if (empty && error.created) {
+        try {
+          await unused(name, async () => {
+            const chosen = await prepareRemoval(empty);
+            await hold({ ...chosen, unwritten: true }, () => verifiedHandle(chosen), { automatic: true });
+          });
+        } catch { /* Leave uncertain files visible. Report the original save error. */ }
+      }
+      throw error;
+    }
+  }
   // A script takes another name (its title changed) only when no file has that name, looked up and moved under the
   // name's lock for writing. A name another tab is writing under right now is not waited for: false, as for a name
   // that is taken, and the script keeps its name until its next save. So does a script another tab has open: that tab
@@ -337,7 +369,7 @@ export async function underFreeName(name, free, make) {
  *   into that script in every tab (createLeftCopies saving; optional),
  *   heldFile(handle, fn) → fn's result: the same for a file on the computer, under a lock for that file; rejects when another
  *   tab keeps it too long (`alone`; optional) }
- * - browser: { name(from, doc) → a free name from the title, create(name, text) → { handle, modified },
+ * - browser: { name(from, doc) → a free name from the title, create(name, text, { firstEdit }) → { handle, modified },
  *   discard(name, text, handle) → takes one just made away again (optional) }
  * - drafts: local storage { get(key), set(key, value), del(key), keys(prefix) }; tab, gone: whose draft is whose
  *   (drafts.js createDrafts)
@@ -356,6 +388,9 @@ export { draftKey };
 export function createSaving({ script, editor, files, browser, drafts: store, tab, gone, keys = BY_NAME, clock, on }) {
   let queue = SaveQueue.emptyQueue();
   let timer = 0;
+  // Once creation left a file behind, repeated flushes must not create more.
+  // An explicit save can try again under a fresh name.
+  let partial = false;
   let opened = 0; // counts open(): a Save as that lands after another script opened must leave that script alone
 
   // A save into a script in the browser runs with its name held from its first step to the end of its write, alone
@@ -380,14 +415,17 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   const drafts = createDrafts({ store, tab, gone });
 
   function stop() { clock.cancel(timer); timer = 0; }
+  // Only New script sets blank. If recovery was unavailable, its first edit
+  // creates the browser file. Never open a file picker from an auto-save.
+  const canAutoSave = () => (script.handle || (browser && script.blank && !partial)) && !script.conflict && editor.dirty();
   function schedule() {
     stop();
     if (editor.paused()) return; // a "/" command is being typed: auto-save waits until the menu closes
-    if (script.handle && !script.conflict && editor.dirty()) timer = clock.later(() => save({ auto: true }), AUTOSAVE_MS);
+    if (canAutoSave()) timer = clock.later(() => save({ auto: true }), AUTOSAVE_MS);
   }
   function flush() {
     stop();
-    if (script.handle && !script.conflict && editor.dirty()) save({ auto: true });
+    if (canAutoSave()) save({ auto: true });
   }
 
   const request = (force, auto) => ({
@@ -461,9 +499,8 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
       if (script.handle || !auto) queue = SaveQueue.queueSave(queue, request(force, auto));
       return;
     }
-    // Auto-save only writes to a file that is already open; it never asks where to save.
-    if (!script.handle && auto) return;
-    if (!script.handle) return browser ? saveInBrowser() : saveAs();
+    if (!script.handle && auto && !canAutoSave()) return;
+    if (!script.handle) return browser ? saveInBrowser(auto) : saveAs();
     stop();
     const { handle, savedText, inBrowser } = script;
     const text = editor.text();
@@ -562,10 +599,11 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     // behind (an agent's answer in a script kept aside, saveLeft) still go to their own files first.
     if (queue.left.length) { queue = { waiting: null, left: queue.left }; return drain(true); }
     script.saving = false;
+    script.autoSaving = false;
     settleIdle();
     queue = SaveQueue.emptyQueue();
     on.done(true);
-    schedule();
+    if (script.handle || !script.saveError) schedule();
   }
 
   // "Markdown file (.md)" and Ctrl/Cmd+S without an open file where nothing can be saved in the browser: pick where to
@@ -636,25 +674,30 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
     while (script.saving) await idle();
     if (mine === opened && script.gone) return script.inBrowser && browser ? saveInBrowser() : saveAs();
   }
-  // Ctrl/Cmd+S on a script without a file (the demo, or a file opened where files can't be saved): into the browser.
-  async function saveInBrowser() {
+  // A first edit or Ctrl/Cmd+S on a script without a file saves it in the browser.
+  async function saveInBrowser(auto = false) {
     if (!editor.ready() || script.saving) return;
     const doc = editor.doc(), text = editor.text(), from = script.name, mine = opened;
+    const firstEdit = !!script.blank;
     script.saving = true;
+    script.autoSaving = auto;
     script.saveError = "";
     on.status();
     try {
-      const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text));
+      const { handle, modified } = await underFreeName(await browser.name(from, doc), () => browser.name(from, doc), (name) => browser.create(name, text, { firstEdit }));
       const place = () => {
         if (editor.doc() !== doc) return false;
-        Object.assign(script, { name: handle.name, handle, inBrowser: true, fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
+        Object.assign(script, { name: handle.name, handle, inBrowser: true, blank: "", fileModified: modified, savedText: text, needsPermission: false, conflict: false, gone: false });
         return true;
       };
       // Its B-roll list goes along in one step (app.js moveKeys), or the copy just made goes again.
       if (editor.doc() === doc) try { await on.renamed(from, handle.name, { clear: false, place }); } catch (e) { await browser.discard?.(handle.name, text, handle); throw e; }
       on.placed(handle, { browser: true });
     } catch (e) {
-      if (editor.doc() === doc) script.saveError = e?.message || "Could not save.";
+      if (editor.doc() === doc) {
+        if (e?.created) partial = true;
+        script.saveError = e?.message || "Could not save.";
+      }
     }
     return afterDirect(mine);
   }
@@ -662,6 +705,7 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   // Another script opens: its record starts from its file (a pending auto-save of the last one was flushed before).
   function open({ handle = null, name, browser: inBrowser = false, savedText, modified = 0 }) {
     opened++;
+    partial = false;
     // A waiting click without a file (the demo's Ctrl+S during its Save as) has nowhere to go once its script is left,
     // and never runs on the script opened now. Its words are in the draft the app keeps on leaving (loadText), which is
     // as new or newer, or the app found nothing unsaved.

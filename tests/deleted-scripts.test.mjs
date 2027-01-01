@@ -208,6 +208,28 @@ for (const stage of ["write", "close"]) {
   });
 }
 
+test("the first edit never overwrites words that arrived while the browser opened the new file", async () => {
+  const m = setup(), n = "untitled-script.md";
+  m.hooks.unsupported = true;
+  const blank = await newBlank(m);
+  m.hooks.beforeCreate = key => m.live.set(key, new File(["Other tab"], key));
+  const script = {}, words = blank.blank + "My edit.\n";
+  const saving = createSaving({
+    script, editor: { ready: () => true, doc: () => blank.doc, text: () => words, dirty: () => words !== script.savedText, paused: () => false },
+    files: {}, drafts: {}, clock: { cancel() {}, later() {} },
+    browser: { name: async () => n, create: m.copies.create },
+    on: { status() {}, done() {}, renamed: (_, __, { place }) => place(), placed() {} },
+  });
+  saving.open({ name: n, savedText: blank.blank });
+  script.blank = blank.blank;
+  saving.flush();
+  await saving.idle();
+  assert.equal(await m.live.get(n).text(), "Other tab");
+  assert.ok(script.saveError);
+  assert.equal(script.handle, null);
+  assert.equal(script.savedText, blank.blank);
+});
+
 test("an unwritten blank stays visible if another tab claims the name or a read fails", async () => {
   for (const reason of ["draft", "link", "list", "new draft", "read failed", "busy", "full"]) {
     const m = setup(), n = "untitled-script.md";

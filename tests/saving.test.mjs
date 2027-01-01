@@ -604,7 +604,9 @@ test("a deferred New script waits for an edit and then saves into the browser", 
     s.saving.schedule();
     if (action === "timer") s.time.run(AUTOSAVE_MS);
     else s.saving.flush();
+    assert.equal(s.script.autoSaving, true, "the first auto-save stays quiet too");
     await s.saving.idle();
+    assert.equal(s.script.autoSaving, false);
     assert.equal(s.files.disk.get("from-title.md")?.text, s.ed.text);
     assert.equal(s.script.blank, "");
     assert.equal(s.script.inBrowser, true);
