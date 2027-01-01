@@ -3406,7 +3406,7 @@ async function makeScript(mine) {
     return;
   }
   if (browserSaving) state.blank = text;
-  if (made) remember(made.handle, true).catch(() => {});
+  if (made) remember(made.handle, true).catch(() => {}); // The menu still finds the saved file in the scripts folder if history fails.
   state.doc = doc;
   state.savedText = text;
   renderTop();
