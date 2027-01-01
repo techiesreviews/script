@@ -53,7 +53,7 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | --- | --- |
 | no file | handle is null: the script lives only in the tab and its draft |
 | saved | handle set, text equals savedText, saving false |
-| dirty | text differs from savedText. An auto-save is due in 1.5 seconds, but not while conflict is true, a "/" command is being typed or there is no file |
+| dirty | text differs from savedText. The editor saves after 1.5 seconds unless there is a conflict or a "/" command is in progress. This needs a file except for a new blank waiting for its first edit. |
 | saving | saving true, queue.waiting empty |
 | saving with one waiting | saving true and queue.waiting set |
 | not saved | saveError holds a reason |
@@ -100,7 +100,9 @@ Type: implicit. Risk: high. Tests: tests/saving.test.mjs and tests/save-queue.te
 | file gone | another script opens | file gone | there are unsaved words: the line asks for a copy first | `public/app.js` wordsKept; "a script whose file is gone offers a copy…" |
 | dirty | auto-save without permission | needs permission | auto only | `public/saving.js` save |
 | needs permission | Allow | saving | browser says yes | `public/saving.js` allow |
+| saving | first edit fails after file creation | not saved | Keep the words on screen and leave the uncertain file visible. Stop automatic retries for this script until a manual save succeeds or a different script opens. | `public/saving.js` create, canAutoSave, saveInBrowser |
 | no file | Save as | saving | no save runs: Export's "Markdown file" says "Saving…" meanwhile, and a click leaves the menu open | `public/saving.js` saveAs, `public/app.js` renderSaveState |
+| no file | first edit of a new blank | saving | When the browser supports saving but recovery failed its check, create the file on the first auto-save or flush. An ask or a B-roll link counts as an edit. Wait for this save before switching scripts. If saving fails, keep the script open. | `public/saving.js` canAutoSave, saveInBrowser. See "a deferred New script" in tests/saving.test.mjs. |
 | no file | first save into the browser | saving | a name another tab just took: the next free one | `public/saving.js` saveInBrowser, underFreeName; "a first save whose name another tab just took…" |
 | saved (Studio script) | its prompter file could not be read or written | saved, prompter file missed | the file is the editor's own | `public/studio-helper.js` syncRole, `public/app.js` prompterSaved; "a prompter file that could not be read on opening…", "a prompter file written while the answer got lost…" (two tests), "a prompter file that can't be written shows…" |
 | saved, prompter file missed | the next save writes it | saved | the file is the editor's own | the same |
@@ -413,9 +415,11 @@ Type: explicit. Risk: medium. Tests for creation, renaming, discard and locks ar
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
+| free | New script | free | If the browser can’t lock, write, move or record a test file outside the scripts folder, open the blank without creating a file. Still check the name for drafts and B-roll. | `public/app.js` makeScript and `public/deleted-scripts.js` checkBlank. See "New script never creates" in tests/deleted-scripts.test.mjs. |
 | free | create | in use | name not taken | `public/saving.js` create |
 | in use | title changes | in use | the new name is free, no other tab has the script open and its B-roll list can go along; else the next save tries again | `public/saving.js` rename; "a script keeps its name while another tab has it open…" |
-| closed or left behind | untouched blank, failed first save or exported copy | held | no tab holds it. Check the original words, then verify the file again under the lock after saving the recovery record. Leave the original in place on failure. | `public/saving.js` discard, afterMove, retry and `public/deleted-scripts.js` hold. See "automatic cleanup" in tests/deleted-scripts.test.mjs. |
+| free | New script creates a file but the first write or close fails | held or closed | Only move the original empty file after checking its handle, time and bytes again. Leave it visible if another tab uses the name, drafts or B-roll appear, or recovery fails. | `public/saving.js` create, prepareRemoval and `public/deleted-scripts.js` hold |
+| closed or left behind | untouched blank, failed first save or exported copy | held | no tab holds it. Check the original words, then verify the file again under the lock after saving the recovery record. Leave the original in place on failure. If the file is already gone, keep its drafts and B-roll. They still reserve the name. | `public/saving.js` discard, afterMove, retry and `public/deleted-scripts.js` hold. See "automatic cleanup" in tests/deleted-scripts.test.mjs. |
 | in use or closed | exported copy busy or unreadable | left behind | reserve the name and remember the fingerprint. The next listing checks again. Changed copies go back on the list. | `public/saving.js` afterMove, listed. See the two-tab tests in tests/saving.test.mjs. |
 | closed | Delete unavailable | closed | the browser cannot lock, move or restore a file safely. Keep the original and explain why. | `public/deleted-scripts.js` hold |
 | closed | confirmed Delete | held | pending saves finish, the recovery record is saved and the row, file, time, size and bytes still match under the lock. Move the file by handle. | `public/saving.js` remove and `public/deleted-scripts.js` hold |
