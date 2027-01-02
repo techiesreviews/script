@@ -52,7 +52,7 @@ function fixture({ blocked = false } = {}) {
     },
   };
   const sandbox = {
-    indexedDB, Doc, state, browserSaving: true, scriptsDir: async () => { if (blocked) throw Error("Blocked"); }, recovery: async () => ({ checkBlank() {} }), askedSeq: 0, making: 0, underFreeName,
+    indexedDB, Doc, state, browserSaving: true, scriptsDir: async () => { if (blocked) throw Error("Blocked"); }, askedSeq: 0, making: 0, underFreeName,
     recentScripts: async () => [], copies: { names: () => [], rename: async (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
     LS: "script:", listKey: (name) => "brollList:" + name, localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
@@ -111,10 +111,11 @@ test("New script: an unread reservation leaves the current script alone instead 
   }
 });
 
-test("New script: a file-creation failure still falls back to an unsaved script, using its checked name", async () => {
+test("New script: checks the name for existing B-roll before opening without a file", async () => {
   const f = fixture();
   f.stored.set("brollList:untitled-script.md", "# Someone else's shots\n");
   await f.run("newScript()");
+  assert.deepEqual(f.created, []);
   assert.equal(f.loaded[0][1].name, "untitled-script-2.md");
   assert.equal(f.loaded[0][1].fresh, true);
 });

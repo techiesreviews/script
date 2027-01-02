@@ -182,40 +182,21 @@ export function createLeftCopies({ store, dir, hold, locks = tabLocks(), write =
   const saving = (name, fn) => alone(locks, key(name), () => alone(locks, writing(name), fn, wait), wait, "shared");
   // A new script, never over another one (getFileHandle with create would open it): the look and the write are one
   // save, so of two tabs that take the same free name at once one makes the script and the other is told.
-  async function create(name, text, { blank = false, firstEdit = false } = {}) {
-    let empty;
-    try {
-      return await saving(name, async () => {
-        const d = await dir();
-        let there = true;
-        try { await d.getFileHandle(name); } catch (e) { if (!isGone(e)) throw e; there = false; }
-        if (there) throw Object.assign(new Error(`${name} is in the browser already.`), { taken: true });
-        const handle = await d.getFileHandle(name, { create: true });
-        try {
-          // A tab without Web Locks can take the name between lookup and creation.
-          if (blank || firstEdit) {
-            const file = await handle.getFile();
-            if (file.size !== 0) throw fileChanged();
-            if (blank) empty = { name, handle, file };
-          }
-          return { handle, modified: await write(handle, text) };
-        } catch (cause) {
-          throw Object.assign(new Error(cause?.message || "Could not save.", { cause }), { name: cause?.name || "Error", created: true });
-        }
-      });
-    } catch (error) {
-      // Only New script can retire its unwritten file. Release the save locks
-      // first, then verify the original empty snapshot under Delete's locks.
-      if (empty && error.created) {
-        try {
-          await unused(name, async () => {
-            const chosen = await prepareRemoval(empty);
-            await hold({ ...chosen, unwritten: true }, () => verifiedHandle(chosen), { automatic: true });
-          });
-        } catch { /* Leave uncertain files visible. Report the original save error. */ }
+  async function create(name, text, { firstEdit = false } = {}) {
+    return saving(name, async () => {
+      const d = await dir();
+      let there = true;
+      try { await d.getFileHandle(name); } catch (e) { if (!isGone(e)) throw e; there = false; }
+      if (there) throw Object.assign(new Error(`${name} is in the browser already.`), { taken: true });
+      const handle = await d.getFileHandle(name, { create: true });
+      try {
+        // A tab without Web Locks can take the name between lookup and creation.
+        if (firstEdit && (await handle.getFile()).size !== 0) throw fileChanged();
+        return { handle, modified: await write(handle, text) };
+      } catch (cause) {
+        throw Object.assign(new Error(cause?.message || "Could not save.", { cause }), { name: cause?.name || "Error", created: true });
       }
-      throw error;
-    }
+    });
   }
   // A script takes another name (its title changed) only when no file has that name, looked up and moved under the
   // name's lock for writing. A name another tab is writing under right now is not waited for: false, as for a name
@@ -416,8 +397,8 @@ export function createSaving({ script, editor, files, browser, drafts: store, ta
   const drafts = createDrafts({ store, tab, gone });
 
   function stop() { clock.cancel(timer); timer = 0; }
-  // Only New script sets blank. If recovery was unavailable, its first edit
-  // creates the browser file. Never open a file picker from an auto-save.
+  // Only New script sets blank. Its first edit creates the browser file.
+  // Never open a file picker from an auto-save.
   const canAutoSave = () => (script.handle || (browser && script.blank && !partial)) && !script.conflict && editor.dirty();
   function schedule() {
     stop();

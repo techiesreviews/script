@@ -109,7 +109,7 @@ const state = {
   inBrowser: false, // saved in the browser, not in a file on the computer (step J)
   downloaded: false, // the person saved a new script by downloading it
   blankKey: "", // the private key for drafts and B-roll until a new script has a file
-  blank: "", // a new script's first text: left untouched, it moves to Deleted scripts (step J)
+  blank: "", // a new script's starting text until the first save
   saving: false,
   autoSaving: false,
   saveError: "",
@@ -2680,10 +2680,6 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, blan
     persistDraft();
     saving.flush();
   }
-  // A new script left as it came is not kept: empty ones would pile up in the browser. It goes once this tab has let
-  // go of its name (below), and only while no other tab has it open or has saved words into it.
-  const unused = state.doc && state.inBrowser && state.blank && handle !== state.handle && Doc.serialize(state.doc) === state.blank && !state.asks.length
-    ? { handle: state.handle, name: state.name, words: state.blank } : null;
   // Sharing ends when another script opens; the same file read again from disk stays shared.
   if (together?.sharing && !(handle && handle === state.handle)) together.stop();
   $("#emptyNote").hidden = true;
@@ -2692,8 +2688,7 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, blan
   closeBroll();
   state.doc = kept ? kept.doc : Doc.parse(text);
   saving.open({ handle, name, browser, blankKey, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
-  const freed = holdOpen();
-  if (unused) freed.then(() => copies.discard(unused.name, unused.words, unused.handle)).catch(() => {}); // The blank stays in the browser or in Deleted scripts.
+  holdOpen();
   state.undo = kept ? kept.undo : [];
   state.redo = kept ? kept.redo : [];
   state.lastStep = null;
@@ -3392,32 +3387,19 @@ async function makeScript(mine) {
   t.sep = "";
   Doc.insertBlock(doc, t.id, "para", "");
   const text = Doc.serialize(doc);
-  // Only New script can defer creating a file. An import or a first save already has words to keep.
-  let made = null, name = "untitled-script.md", canSave = browserSaving;
+  // Wait for the first edit. Leaving a new blank should create neither a
+  // script nor a Deleted scripts entry, even if another tab takes its name.
+  let name = "untitled-script.md", canSave = browserSaving;
   if (browserSaving) {
-    let ready = false;
-    try { await (await recovery()).checkBlank(); ready = true; } catch { /* wait for the first edit */ }
-    // Unknown B-roll reservations stop the open; even an unsaved fallback would use that name's old list. Storage the
-    // browser blocks as a whole keeps none, so there the check finds none (idbLinkedNames).
+    // An unchecked name could pick up another script's B-roll (TOOLS-436).
     try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { if (isNewest(mine)) openProblem("a new script"); return; }
-    if (ready) {
-      try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text, { blank: true })); } catch { made = null; }
-    }
     // With site storage blocked, keep the ordinary unsaved script and its Save as option.
-    if (!made) {
-      try { await scriptsDir(); } catch { canSave = false; }
-    }
+    try { await scriptsDir(); } catch { canSave = false; }
   }
   // Two tabs can show the same default name before either has a file.
-  // Keep their drafts and B-roll apart from the first lookup in loadText.
-  const blankKey = canSave && !made ? `new:${Doc.newId(20)}:${name}` : "";
-  // Words typed here while the file was made count too; the empty file goes when they have to stay.
-  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true, blankKey }, mine))) {
-    if (made) copies.discard(made.handle.name, text, made.handle).catch(() => {}); // left there, it is an empty script in the switcher
-    return;
-  }
+  const blankKey = canSave ? `new:${Doc.newId(20)}:${name}` : "";
+  if (!(await replaceScript("a new script", text, { name, fresh: true, blankKey }, mine))) return;
   if (canSave) state.blank = text;
-  if (made) remember(made.handle, true).catch(() => {}); // The menu still finds the saved file in the scripts folder if history fails.
   state.doc = doc;
   state.savedText = text;
   renderTop();
@@ -3540,7 +3522,7 @@ const remember = (handle, browser = false) => (handle?.helper ? Promise.resolve(
 const forget = (handle) => (handle?.helper ? Promise.resolve() : updateRecent((list) => without(list, handle)));
 
 /* ---------- Scripts saved in the browser (step J, Lex 2026-10-29) ---------- */
-// New scripts start in the browser. When recovery is unavailable, the first edit creates the file.
+// A new script gets its browser file on the first edit or an explicit save.
 // Saving, the changed-on-disk check, drafts and the switcher work as for files on the computer.
 // Export → "Markdown file (.md)" moves one to a file on the computer.
 let scriptsDirP = null;

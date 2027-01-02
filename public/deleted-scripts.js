@@ -111,42 +111,6 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
     return keys.map(key => [key.slice(0, -name.length), local.read(key)]).filter(([, value]) => value !== null);
   }
 
-  // Test a move between folders, as Delete does. Keep both ends outside
-  // scripts. Reuse a single temporary name even after a failed cleanup.
-  async function checkBlank() {
-    if (!locks?.request) throw new DOMException("Web Locks unavailable", "NotSupportedError");
-    await exclusive("blank-check", async () => {
-      const folder = await holding(true);
-      const checks = await folder.getDirectoryHandle("blank-check", { create: true });
-      const probe = await checks.getFileHandle("probe", { create: true });
-      if ((await probe.getFile()).size !== 0) throw new Error("Blank check file changed");
-      if (!probe.move) throw new DOMException("File moves unavailable", "NotSupportedError");
-      const writer = await exclusiveWriter(probe);
-      try {
-        await writer.write("");
-        await writer.close();
-      } catch (error) {
-        await cancelWriter(writer);
-        throw error;
-      }
-      const to = "blank-check-result";
-      const clearProbe = async () => {
-        const file = await (await folder.getFileHandle(to)).getFile();
-        if (file.size !== 0) throw new Error("Blank check file changed");
-        await folder.removeEntry(to); // Only this check's empty temporary file, never a recovery id.
-      };
-      if (await exists(folder, to)) await clearProbe();
-      await probe.move(folder, to);
-      await clearProbe();
-      // A file can be writable even when its recovery record would fail.
-      local.keys();
-      const previous = await idb.read("blank-check");
-      if (previous != null && previous !== true) throw new Error("Blank check record changed");
-      await idb.put("blank-check", true);
-      await idb.erase("blank-check");
-    });
-  }
-
   // Called inside the script's exclusive lock. A crash before move leaves the original in place.
   // After move the bytes at the instant of the move are recoverable, even for an outside writer.
   async function hold(chosen, verify) {
@@ -164,16 +128,10 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
         id, name: chosen.title ?? name, date: now(), history, local: localCopies(name),
         link: await idb.read(link(name)), list: await idb.read(listKey(name)),
       };
-      if (chosen.unwritten && (shared || history || item.local.length || item.link != null || item.list != null)) {
-        throw new Error("The new file is in use");
-      }
       const summary = { id, name: item.name, date: item.date };
       await idb.put(record(id), item);
       try {
-        // A draft can arrive while the recovery record is being written.
-        if (chosen.unwritten && await reserved(name)) throw new Error("The new file is in use");
         const handle = await verify();
-        if (chosen.unwritten && localCopies(name).length) throw new Error("The new file is in use");
         await handle.move(folder, id);
       } catch (error) {
         // A move may have completed even if the caller did not see its result.
@@ -374,5 +332,5 @@ export function createDeletedScripts({ dir, holding, local, idb, locks, taken, n
       });
     }
   }
-  return { checkBlank, hold, list, hasDeleted, unfinished, restore, expire };
+  return { hold, list, hasDeleted, unfinished, restore, expire };
 }
