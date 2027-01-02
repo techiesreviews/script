@@ -60,7 +60,7 @@ function makeTab(w) {
   const nothing = () => {};
   const kept = { getItem: (k) => w.local.get(k) ?? null, setItem(k, v) { if (w.full) throw new Error("full"); w.local.set(k, v); } }; // the browser's local storage: it outlives the tab
   const box = {
-    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console, scriptsDir: async () => ({}), recovery: async () => ({ checkBlank() {} }),
+    state, Doc, Changes, underFreeName, isHelperHandle, helperKeyOf, console, scriptsDir: async () => ({}),
     Date: class extends Date { static now() { return w.now; } }, clearTimeout: nothing, setTimeout: nothing, draftTimer: 0, opens: 0,
     scriptKeys: { forFile: async () => {}, keyOf: (h, name) => (h?.id ? `file:${h.id}` : name) },
     saveText: () => Doc.serialize(state.doc), brollLink: () => null, brollFlags: () => null, setBrollFlags: nothing, brollApi: null, clock: String,
@@ -647,12 +647,13 @@ test("New script waits too while the words here can be neither saved nor kept", 
 });
 
 for (const opener of ["New script", "an agent's new script"]) {
-  test(`words typed while the browser makes the file of ${opener} are not lost when its storage is full`, async () => {
+  test(`words typed while the browser prepares ${opener} are not lost when its storage is full`, async () => {
     const w = browser(), one = w.tab(), { box } = one, dropped = [];
     let made;
     box.loadText("# Demo\n", { name: "demo.md" }); // clean, without a file
     box.browserSaving = true;
     box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: one.script(name), modified: 1 }; };
+    if (opener === "New script") box.scriptsDir = () => new Promise(go => { made = go; });
     box.copies.discard = async (name) => { dropped.push(name); return true; };
     w.full = true;
     const opening = opener === "New script" ? box.newScript() : box.openScript({ markdown: "# Agent\n" });
@@ -663,7 +664,7 @@ for (const opener of ["New script", "an agent's new script"]) {
     assert.equal(one.text(), "# Demo\n\nTyped meanwhile.\n");
     if (opener === "New script") {
       assert.match(one.banner(), /can't keep the unsaved words here$/);
-      assert.deepEqual(dropped, ["untitled-script.md"], "the empty file made for it goes");
+      assert.deepEqual(dropped, [], "there was no file to discard");
     } else {
       assert.match(answer.result, /^Saved as agent\.md in the person's browser, not opened: .*can't be saved/);
       assert.equal(answer.kept.name, "agent.md", "the agent's words stay in their own file");
@@ -1437,26 +1438,53 @@ test("a demo asked for after a slow file still opens, and one asked for before i
   }
 });
 
-test("a double click on New script makes one script, with its file (SCRIPT-EDITOR-13)", async () => {
-  const w = browser(), t = w.tab(), tries = [];
-  t.box.browserSaving = true;
-  t.box.createBrowserScript = async (name, text) => {
-    tries.push(name);
-    await settle();
-    if (w.files.has(name)) throw Object.assign(new Error("taken"), { taken: true });
-    w.files.set(name, text);
-    return { handle: t.script(name), modified: 1 };
+test("leaving untouched new scripts adds nothing to the menu or Deleted scripts and keeps older blanks", async () => {
+  const prior = { "untitled-script.md": "# Untitled script\n\n\n", "old.md": "", "other.md": "# Keep this\n" };
+  const w = browser(prior), deleted = [], t = w.tab();
+  Object.assign(t.box, {
+    browserSaving: true,
+    nameTaken: async () => n => w.files.has(n),
+    createBrowserScript: async (name, text) => {
+      w.files.set(name, text);
+      return { handle: t.script(name), modified: w.now };
+    },
+  });
+  t.box.copies.discard = async name => { deleted.push(name); w.files.delete(name); return true; };
+  for (const name of Object.keys(prior)) {
+    await t.box.newScript();
+    assert.equal(t.state.name, "untitled-script-2.md");
+    t.hide();
+    await t.open(t.script(name));
+    assert.equal(t.text(), prior[name]);
+    assert.deepEqual(deleted, []);
+    assert.deepEqual(Object.fromEntries(w.files), prior);
+    assert.deepEqual(w.words(), []);
+  }
+});
+
+test("a double click on New script opens one blank and the first edit creates one file (SCRIPT-EDITOR-13)", async () => {
+  const w = browser(), tries = [];
+  w.browser = {
+    name: async () => "first.md",
+    create: async (name, text) => {
+      tries.push(name);
+      w.files.set(name, text);
+      return { handle: t.script(name), modified: w.now };
+    },
   };
-  t.box.newScript();
-  await t.box.newScript();
-  await settle();
-  await settle();
-  assert.deepEqual([tries, t.state.handle?.name], [["untitled-script.md"], "untitled-script.md"]);
-  // Later clicks work again, also after one that failed.
+  w.renamed = (_, __, { place }) => place();
+  const t = w.tab();
+  t.box.browserSaving = true;
+  await Promise.all([t.box.newScript(), t.box.newScript()]);
+  assert.equal(t.box.opens, 1);
+  assert.equal(t.state.handle, null);
+  assert.deepEqual(tries, []);
   t.type("# First\n");
-  t.box.createBrowserScript = async () => { throw new Error("The disk is full."); };
   await t.box.newScript();
-  assert.equal(t.state.handle, null, "a browser that can't save still opens a script without a file");
+  assert.deepEqual(tries, ["first.md"]);
+  assert.equal(w.files.get("first.md"), "# First\n");
+  assert.equal(t.box.opens, 2);
+  assert.equal(t.state.handle, null);
 });
 
 for (const failure of ["blocked storage", "a partial first save", "a partial first save with no draft space"]) {
@@ -1470,7 +1498,7 @@ for (const failure of ["blocked storage", "a partial first save", "a partial fir
       create: async () => { attempts++; throw Object.assign(Error("The disk is full."), { created: true }); },
     };
     const t = w.tab();
-    Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+    Object.assign(t.box, { browserSaving: true });
     if (blocked) t.box.scriptsDir = async () => { throw Error("Blocked"); };
     await t.box.newScript();
     t.type("# My words\n");
@@ -1502,7 +1530,7 @@ test("two deferred blanks keep separate B-roll and drafts before either gets a f
     w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, place, { clear });
     const t = w.tab();
     Object.assign(t.box, {
-      browserSaving: true, recovery: async () => { throw Error("No recovery"); },
+      browserSaving: true,
       idbLinkedNames: async () => [...links.keys()], readLink: async key => links.get(key),
       putLists: async (key, link) => link ? links.set(key, link) : links.delete(key),
     });
@@ -1535,7 +1563,7 @@ test("Undo after a switch starts does not cancel the switch while the first save
   };
   w.renamed = (_, __, { place }) => place();
   const t = w.tab();
-  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  Object.assign(t.box, { browserSaving: true });
   await t.box.newScript();
   const blank = t.text();
   t.type("# Edit\n");
@@ -1558,7 +1586,7 @@ test("a full draft store during the first save keeps the ask until it can reopen
   };
   w.renamed = (_, __, { place }) => place();
   const t = w.tab();
-  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  Object.assign(t.box, { browserSaving: true });
   await t.box.newScript();
   const key = t.box.scriptKey();
   const ask = Doc.makeAsk(t.state.doc, { scope: "script", action: "voice", by: { id: "me" } });
@@ -1595,7 +1623,7 @@ for (const fails of [false, true]) {
     };
     w.renamed = (_, __, { place }) => place();
     const t = w.tab();
-    Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+    Object.assign(t.box, { browserSaving: true });
     await t.box.newScript();
     const blank = t.text();
     t.type("# First edit\n");
@@ -1628,7 +1656,7 @@ test("a failed first B-roll transfer keeps the private draft until a manual save
   w.renamed = (from, to, { place, clear }) => t.box.moveKeys(from, to, place, { clear });
   const t = w.tab();
   Object.assign(t.box, {
-    browserSaving: true, recovery: async () => { throw Error("No recovery"); },
+    browserSaving: true,
     idbLinkedNames: async () => [...links.keys()], readLink: async key => links.get(key),
     putLists: async (key, link) => {
       if (refuse) throw Error("List not saved");
@@ -1666,7 +1694,7 @@ test("linking B-roll alone starts the first auto-save without leaving the blank"
   };
   w.renamed = (_, __, { place }) => place();
   const t = w.tab();
-  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); }, $$: () => [], renderFolderNote() {} });
+  Object.assign(t.box, { browserSaving: true, $$: () => [], renderFolderNote() {} });
   await t.box.newScript();
   t.box.brollLink = () => ({ name: "shots.md" });
   vm.runInContext(source("brollChanged"), t.box);
@@ -1689,7 +1717,7 @@ for (const edit of ["words", "an ask", "a B-roll link"]) {
     };
     w.renamed = (_, __, { place }) => place();
     const t = w.tab();
-    Object.assign(t.box, { asides: [], browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+    Object.assign(t.box, { asides: [], browserSaving: true });
     await t.box.newScript();
     const blank = t.state.doc, events = tabEvents(t);
     assert.equal(t.state.handle, null);
@@ -1723,7 +1751,7 @@ for (const detail of ["ask", "B-roll link"]) {
     };
     const t = w.tab();
     Object.assign(t.box, {
-      browserSaving: true, recovery: async () => { throw Error("No recovery"); },
+      browserSaving: true,
       brollLink: () => links.get(t.box.scriptKey()) ?? null,
     });
     await t.box.newScript();
@@ -1749,7 +1777,7 @@ test("typing after a download needs a fresh save before switching", async () => 
   w.download = text => downloads.push(text);
   w.browser = { name: async n => n, create: async () => { throw Error("Full"); } };
   const t = w.tab();
-  Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
+  Object.assign(t.box, { browserSaving: true });
   await t.box.newScript();
   for (const words of ["First", "Second"]) {
     t.type("# " + words + "\n");
@@ -1762,29 +1790,37 @@ test("typing after a download needs a fresh save before switching", async () => 
   assert.deepEqual(downloads, ["# First\n", "# Second\n"]);
 });
 
-test("New script takes the next free name when another tab just took the first one", async () => {
-  const w = browser(), t = w.tab(), taken = new Set();
-  Object.assign(t.box, { browserSaving: true, nameTaken: async () => (n) => taken.has(n) });
-  t.box.createBrowserScript = async (name) => {
-    if (name === "untitled-script.md") { taken.add(name); throw Object.assign(new Error("taken"), { taken: true }); }
-    return { handle: t.script(name), modified: 1 };
+test("a new script's first save takes the next free name when another tab takes the first one", async () => {
+  const w = browser(), taken = new Set();
+  w.browser = {
+    name: async () => Doc.scriptFileName("", t.state.doc, n => taken.has(n)),
+    create: async (name, text) => {
+      if (name === "untitled-script.md") { taken.add(name); throw Object.assign(new Error("taken"), { taken: true }); }
+      w.files.set(name, text);
+      return { handle: t.script(name), modified: w.now };
+    },
   };
+  w.renamed = (_, __, { place }) => place();
+  const t = w.tab();
+  t.box.browserSaving = true;
   await t.box.newScript();
+  t.type(t.text() + "Typed here.\n");
+  await t.save();
   assert.equal(t.state.handle?.name, "untitled-script-2.md");
+  assert.equal(w.files.get(t.state.name), t.text());
 });
 
-test("a script opened while the browser makes the file of New script stays open, and the empty file goes", async () => {
-  const w = browser({ f: "# F\n" }), t = w.tab(), dropped = [];
-  let made;
+test("a script opened while New script checks the folder stays open", async () => {
+  const w = browser({ f: "# F\n" }), t = w.tab(), folder = gate();
   t.box.browserSaving = true;
-  t.box.createBrowserScript = async (name) => { await new Promise((go) => { made = go; }); return { handle: t.script(name), modified: 1 }; };
-  t.box.copies.discard = async (name) => { dropped.push(name); return true; };
+  t.box.scriptsDir = () => folder.pass();
   const making = t.box.newScript();
-  await settle();
+  await folder.reached;
   await t.open(t.file("f"));
-  made();
+  folder.finish();
   await making;
-  assert.deepEqual([t.text(), dropped], ["# F\n", ["untitled-script.md"]]);
+  assert.equal(t.text(), "# F\n");
+  assert.equal(w.files.size, 1);
 });
 
 /* ---------- One rule for opening: the script asked for last is the one on screen (TOOLS-657) ---------- */
@@ -1804,7 +1840,7 @@ async function tabForOpening(w, empty) {
   Object.assign(box, {
     browserSaving: true, canPick: true, FILE_TYPES: [], window: { showOpenFilePicker: async () => [box.picked] }, permitted: async (h, ask) => ask || !h.locked,
     recentScripts: async () => { const found = [box.picked].filter(Boolean).map((handle) => ({ name: handle.name, handle })), g = lookup; lookup = null; await g?.pass(); return found; }, replaced: null, showReplaced: () => {}, putScript: (doc) => { t.state.doc = doc; },
-    nameTaken: async () => (n) => w.files.has(n), SAMPLE: { url: "/demo", name: "demo.md" }, fetch: async () => { await next.pass(); return { ok: true, text: async () => "# Demo\n" }; },
+    scriptsDir: () => next.pass(), nameTaken: async () => (n) => w.files.has(n), SAMPLE: { url: "/demo", name: "demo.md" }, fetch: async () => { await next.pass(); return { ok: true, text: async () => "# Demo\n" }; },
     forget: async (h) => { t.forgotten.push(h.name); },
     copies: { open: async () => {}, discard: async (name) => w.files.delete(name), rename: async () => false },
     createBrowserScript: async (name, text) => { await next.pass(); w.files.set(name, text); return { handle: t.script(name), modified: 1 }; },

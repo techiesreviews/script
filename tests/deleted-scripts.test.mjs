@@ -83,14 +83,12 @@ function setup() {
         return handle;
       },
       async removeEntry(n) {
-        if (hooks.cannotRemove) throw Error("Temporary cleanup failed");
         assert.ok(files === trash, "never permanently delete an active script");
         files.delete(n);
       },
     };
   }
-  const dir = directory(live), holding = directory(trash), checks = directory(new Map());
-  holding.getDirectoryHandle = async key => { assert.equal(key, "blank-check"); return checks; };
+  const dir = directory(live), holding = directory(trash);
   const local = {
     keys: () => [...raw.keys()], read: key => raw.get(key) ?? null,
     write(key, value) { if (hooks.full || value === hooks.partial) throw Error("quota"); raw.set(key, value); },
@@ -154,23 +152,28 @@ async function newRows(m) {
   return (await restartCopies(m).list()).filter(row => row.name !== name);
 }
 
+test("an overtaken New script leaves no file and no new entry in Deleted scripts", async () => {
+  const m = setup();
+  const earlier = await m.remove();
+  const before = await m.deleted.list();
+  assert.equal(before[0].id, earlier.id);
+  await newBlank(m, { accept: false });
+  assert.deepEqual(await m.restart().list(), before);
+  assert.deepEqual(await newRows(m), []);
+  assert.deepEqual(m.attempts, []);
+});
+
 for (const stage of ["write", "close"]) {
-  test("New script recovers a failed " + stage + " after creating the named file", async t => {
+  test("New script never reaches a failing " + stage + " until there are words to save", async () => {
     const m = setup();
     m.hooks.failNamed = stage;
-    for (let i = 0; i < 2; i++) {
-      const blank = await newBlank(m);
-      assert.equal(blank.fresh, true);
-    }
-    const rows = await newRows(m);
-    t.diagnostic(JSON.stringify({ stage, attempts: m.attempts, visible: rows.map(r => [r.name, r.file.size]), held: (await m.restart().list()).length }));
-    assert.equal(m.hooks.failed, 2, "both errors occurred in scripts, after create");
-    assert.equal(rows.length, 0, "no stranded blank on restart");
-    assert.equal((await m.restart().list()).length, 2, "a rejected write never authorizes permanent removal");
-    m.hooks.failNamed = null;
-    const made = await newBlank(m);
-    assert.equal(made.handle.name, "untitled-script.md");
-    assert.equal(await m.live.get(made.handle.name).text(), made.blank);
+    const blank = await newBlank(m);
+    assert.deepEqual(m.attempts, []);
+    assert.deepEqual(await m.deleted.list(), []);
+    await assert.rejects(m.copies.create(blank.name, "My edit", { firstEdit: true }), { created: true });
+    assert.equal(m.hooks.failed, 1);
+    assert.equal((await newRows(m))[0].name, blank.name, "an uncertain write stays visible");
+    assert.deepEqual(await m.deleted.list(), []);
   });
 }
 
@@ -235,37 +238,29 @@ test("the first edit never overwrites words that arrived while the browser opene
   assert.equal(script.savedText, blank.blank);
 });
 
-test("an unwritten blank stays visible if another tab claims the name or a read fails", async () => {
-  for (const reason of ["draft", "link", "list", "new draft", "read failed", "busy", "full"]) {
-    const m = setup(), n = "untitled-script.md";
-    m.hooks.failNamed = "write";
-    m.hooks.onFailure = () => {
-      if (reason === "draft") m.raw.set("tabDraft:other:" + n, "other draft");
-      if (reason === "link") m.db.set("broll:" + n, { name: "other list" });
-      if (reason === "list") m.db.set("brollList:" + n, "shots");
-      if (reason === "busy") m.copies.open(n);
-      if (reason === "read failed") m.hooks.beforeRead = () => { throw Error("unavailable"); };
-      if (reason === "new draft") m.hooks.onRecord = () => m.raw.set("draft:" + n, "another draft");
-      if (reason === "full") m.hooks.full = true;
-    };
-    await newBlank(m);
-    await m.copies.open(null);
-    assert.equal(m.hooks.failed, 1, reason);
-    assert.equal((await newRows(m))[0]?.name, n, reason);
-    assert.equal((await m.deleted.list()).length, 0, reason);
-    if (reason === "new draft") assert.equal(m.raw.get("draft:" + n), "another draft");
-  }
+test("a failed first edit keeps any draft, link and shots under the new name", async () => {
+  const m = setup(), blank = await newBlank(m), n = blank.name;
+  m.hooks.failNamed = "write";
+  m.hooks.onFailure = () => {
+    m.raw.set("tabDraft:other:" + n, "other draft");
+    m.db.set("broll:" + n, { name: "other list" });
+    m.db.set("brollList:" + n, "shots");
+  };
+  await assert.rejects(m.copies.create(n, "My edit", { firstEdit: true }), { created: true });
+  assert.equal((await newRows(m))[0].name, n);
+  assert.deepEqual(await m.deleted.list(), []);
+  assert.equal(m.raw.get("tabDraft:other:" + n), "other draft");
+  assert.equal(m.db.get("broll:" + n).name, "other list");
+  assert.equal(m.db.get("brollList:" + n), "shots");
 });
 
-test("a failed browser write releases its writer before trying recovery", async () => {
+test("a failed first edit releases its writer", async () => {
   const m = setup(), n = "untitled-script.md";
   m.hooks.failNamed = "write";
   let released = false;
   m.hooks.afterAbort = key => { if (key === n) released = true; };
-  m.hooks.beforeLock = key => { if (key === n && !released) throw Error("Writer still active"); };
-  await newBlank(m);
+  await assert.rejects(m.copies.create(n, "My edit", { firstEdit: true }), { created: true });
   assert.equal(released, true);
-  assert.equal((await newRows(m)).length, 0);
 });
 
 test("a replacement or uncertain write result stays visible after creation fails", async () => {
@@ -276,51 +271,38 @@ test("a replacement or uncertain write result stays visible after creation fails
       if (outcome === "replacement") m.live.set(key, new File([], key, { lastModified: 1 }));
       else m.live.set(key, outcome === "edited" ? new File(["Edited"], key) : pending);
     };
-    await newBlank(m);
+    await assert.rejects(m.copies.create(n, "My edit", { firstEdit: true }), { created: true });
     assert.equal(m.hooks.failed, 1);
     assert.deepEqual((await newRows(m)).map(r => r.name), [n]);
     assert.deepEqual(await m.deleted.list(), []);
-    assert.equal(await m.live.get(n).text(), outcome === "replacement" ? "" : outcome === "edited" ? "Edited" : "# Untitled script\n\n\n");
+    assert.equal(await m.live.get(n).text(), outcome === "replacement" ? "" : outcome === "edited" ? "Edited" : "My edit");
   }
 });
 
-test("storage filling after New leaves each copy visible until Delete can recover it", async t => {
-  const m = setup();
+test("New script never touches an existing blank, including when storage is full", async () => {
+  const m = setup(), n = "untitled-script.md", old = new File(["# Untitled script\n\n\n"], n);
+  m.live.set(n, old);
+  m.hooks.full = true;
   for (let i = 0; i < 2; i++) {
-    const blank = await newBlank(m);
-    m.hooks.full = true;
-    const n = blank.handle.name;
-    assert.equal(await m.copies.discard(n, blank.blank, blank.handle), false);
-    assert.equal(await m.live.get(n).text(), blank.blank);
-    const deferred = await newBlank(m);
-    assert.equal(deferred.fresh, true, "while full, another New does not create a file");
-    assert.equal((await newRows(m)).length, i + 1);
-    m.hooks.full = false;
+    assert.equal((await newBlank(m)).name, "untitled-script-2.md");
+    assert.equal(m.live.get(n), old);
+    assert.deepEqual((await newRows(m)).map(row => row.name), [n]);
+    assert.deepEqual(await m.deleted.list(), []);
   }
-  const rows = await newRows(m);
-  t.diagnostic(JSON.stringify({ afterSpaceReturns: rows.map(r => r.name) }));
-  for (const row of rows) {
-    const copies = restartCopies(m);
-    const held = await copies.remove(await copies.prepareRemoval(row));
-    assert.ok(held.id);
-  }
-  assert.equal((await newRows(m)).length, 0);
-  assert.equal((await m.restart().list()).length, 2);
-  assert.equal(await m.live.get(name).text(), "first");
 });
 
-test("losing recovery after creation never hides a blank and keeps its B-roll and draft", async () => {
-  const m = setup(), blank = await newBlank(m), n = blank.handle.name;
+test("losing recovery never hides an existing blank or its B-roll and draft", async () => {
+  const m = setup(), n = "untitled-script.md", words = "# Untitled script\n\n\n";
+  m.live.set(n, new File([words], n));
   m.hooks.unsupported = true;
   m.raw.set("draft:" + n, "keep words");
   m.db.set("brollList:" + n, "keep shots");
-  assert.equal(await m.copies.discard(n, blank.blank, blank.handle), false);
   assert.equal((await newBlank(m)).fresh, true);
   const copies = restartCopies(m), rows = await newRows(m);
   assert.equal(rows.length, 1);
   const chosen = await copies.prepareRemoval(rows[0]);
   await assert.rejects(copies.remove(chosen), { name: "NotSupportedError" });
-  assert.equal(await m.live.get(n).text(), blank.blank);
+  assert.equal(await m.live.get(n).text(), words);
   assert.equal(m.raw.get("draft:" + n), "keep words");
   assert.equal(m.db.get("brollList:" + n), "keep shots");
   m.hooks.unsupported = false;
@@ -347,42 +329,14 @@ for (const reason of ["no locks", "unsupported", "ignoresMode", "allowsTwo", "fu
   });
 }
 
-test("leftover check files never block a later New script or become recovery entries", async () => {
+test("New script leaves older check files alone and out of Deleted scripts", async () => {
   const m = setup();
-  for (const n of ["blank-check-a", "blank-check-b"]) m.trash.set(n, new File([], n));
-  assert.equal((await newBlank(m)).handle?.name, "untitled-script.md");
-  assert.deepEqual([...m.trash.keys()], ["blank-check-a", "blank-check-b"]);
+  m.trash.set("blank-check-result", new File([], "blank-check-result"));
+  m.db.set("blank-check", true);
+  assert.equal((await newBlank(m)).fresh, true);
+  assert.deepEqual([...m.trash.keys()], ["blank-check-result"]);
+  assert.equal(m.db.get("blank-check"), true);
   assert.deepEqual(await m.deleted.list(), []);
-});
-
-test("a refused check cleanup stays out of Deleted scripts and never piles up files", async () => {
-  const m = setup();
-  m.hooks.cannotRemove = true;
-  for (let i = 0; i < 3; i++) {
-    assert.equal((await newBlank(m)).fresh, true);
-    assert.deepEqual(await m.deleted.list(), []);
-    assert.equal(m.trash.size, 1);
-  }
-  m.hooks.cannotRemove = false;
-  assert.ok((await newBlank(m)).handle);
-  assert.equal(m.trash.size, 0);
-});
-
-test("a refused New script goes to Deleted scripts only if still unchanged", async () => {
-  for (const change of [false, true]) {
-    const m = setup(), n = "untitled-script.md";
-    if (change) m.hooks.afterClose = key => { if (key === n) m.live.set(n, new File(["Edited"], n)); };
-    await newBlank(m, { accept: false });
-    assert.deepEqual(m.attempts, [n]);
-    const items = await m.deleted.list();
-    if (change) {
-      assert.equal(await m.live.get(n).text(), "Edited");
-      assert.deepEqual(items, []);
-    } else {
-      assert.equal(m.live.has(n), false);
-      assert.deepEqual(items.map(i => i.name), [n]);
-    }
-  }
 });
 
 test("a blank already gone leaves its drafts and B-roll reserved for the original script", async () => {
@@ -400,10 +354,10 @@ test("a blank already gone leaves its drafts and B-roll reserved for the origina
   assert.equal((await page.nameTaken())(name), true, "a new script cannot inherit the old link");
 });
 
-for (const path of ["unused blank", "export", "later listing"]) {
+for (const path of ["failed first save", "export", "later listing"]) {
   async function cleanup(m) {
     const handle = await m.dir.getFileHandle(name);
-    if (path === "unused blank") return m.copies.discard(name, "", handle);
+    if (path === "failed first save") return m.copies.discard(name, "", handle);
     if (path === "later listing") await m.copies.open(name);
     await m.copies.afterMove(name, "first", handle);
     if (path === "later listing") {
@@ -414,7 +368,7 @@ for (const path of ["unused blank", "export", "later listing"]) {
   }
   function original() {
     const m = setup();
-    if (path === "unused blank") m.live.set(name, file(""));
+    if (path === "failed first save") m.live.set(name, file(""));
     // Model a browser that allows permanent removal, so a fallback would lose the file.
     m.dir.removeEntry = async n => m.live.delete(n);
     const page = vm.createContext({
@@ -441,7 +395,7 @@ for (const path of ["unused blank", "export", "later listing"]) {
     m.live.set(name, file("replacement"));
     const restored = await m.restart().restore(items[0].id);
     assert.equal(await m.live.get(name).text(), "replacement");
-    assert.equal(await m.live.get(restored).text(), path === "unused blank" ? "" : "first");
+    assert.equal(await m.live.get(restored).text(), path === "failed first save" ? "" : "first");
     assert.deepEqual(restoredDrafts(m, restored), ["draft", "words", reply].sort());
     assert.equal(m.db.get("brollList:" + restored), "shots");
   });
