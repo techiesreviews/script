@@ -1509,6 +1509,40 @@ for (const detail of ["an ask", "a B-roll link"]) {
   });
 }
 
+for (const fails of [false, true]) {
+  test("the agent opens a script before the first auto-save and the save " + (fails ? "fails" : "succeeds"), async () => {
+    const w = browser();
+    let attempts = 0;
+    async function create(name, text) {
+      attempts++;
+      if (fails) throw Error("Full");
+      w.files.set(name, text);
+      return { handle: t.script(name), modified: w.now };
+    }
+    w.browser = { name: async () => "agent-words.md", create };
+    w.renamed = (_, __, { place }) => place();
+    const t = w.tab();
+    Object.assign(t.box, { browserSaving: true, createBrowserScript: create });
+    await t.box.newScript();
+    t.type("# Agent words\n");
+    const next = { markdown: "# Next\n" };
+    const result = await t.box.openScript(next);
+    if (fails) {
+      assert.equal(t.state.saveError, "Full");
+      assert.match(result.error, /not saved yet/);
+      assert.match((await t.box.openScript(next)).error, /not saved yet/);
+      assert.equal(t.text(), "# Agent words\n");
+      assert.equal(w.files.size, 0);
+      assert.equal(attempts, 1);
+    } else {
+      assert.equal(result.error, undefined);
+      assert.equal(w.files.get("agent-words.md"), "# Agent words\n");
+      assert.equal(w.files.get("next.md"), next.markdown);
+      assert.equal(t.text(), next.markdown);
+    }
+  });
+}
+
 for (const failure of ["blocked storage", "a partial first save", "a partial first save with no draft space"]) {
   test(failure + " keeps the edit and the option to save as a file", async () => {
     const blocked = failure === "blocked storage";
