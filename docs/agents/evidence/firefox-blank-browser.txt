@@ -8,6 +8,6 @@ We typed a line in a new script and waited for auto-save at 1280 pixels. At 390 
 
 We opened New script in two tabs before editing either. Each showed untitled-script.md. We entered different words and added a different B-roll shot in each tab. After reloading, untitled-script.md and untitled-script-2.md each reopened with their own words and shot.
 
-We opened a new script, typed a line and followed a link to another script before the first auto-save. Both browsers saved the line before opening the link. Both scripts kept their exact words.
+We opened a new script, typed a line and followed a link to another script before the first auto-save. Both browsers saved the line before opening the link. Both scripts kept their exact words. We then blocked the first save and tried the link again. The original words, the save error and the Save as a file button stayed on screen.
 
 In Chrome we also checked double clicks on New script, changing the title, Ctrl+S, Save as a file, leaving the page and opening a script while another was still loading.
