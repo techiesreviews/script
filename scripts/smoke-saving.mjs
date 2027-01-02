@@ -173,7 +173,7 @@ const gone = (name) => `(async () => { const d = await (await navigator.storage.
 // The tags of the switcher's rows for one name ("Browser", or "file"), once this open's list is drawn.
 const rowTags = (name) => `[...document.querySelectorAll("#scriptList .scripts__open")].filter((b) => b.querySelector(".scripts__name").textContent === ${JSON.stringify(name)}).map((b) => b.querySelector(".scripts__tag")?.textContent || "file").sort()`;
 
-// 1. A new script is saved in the browser at once, its file follows the title, typing auto-saves after a short pause
+// 1. A new script gets a file on the first edit. Its name follows the title. Typing auto-saves after a short pause
 // and Ctrl+S saves at once.
 async function runNewScript() {
   const profile = await openProfile();
@@ -181,7 +181,7 @@ async function runNewScript() {
   await page.open();
   await page.click("#emptyNew");
   await page.until(`!document.querySelector("#layout").hidden`, "the new script");
-  check((await list(page, "scripts")).length === 1, "new script: saved in the browser at once", (await list(page, "scripts")).join());
+  check((await list(page, "scripts")).length === 0, "new script: no file before editing", (await list(page, "scripts")).join());
   await page.send("Input.insertText", { text: "Saving plan" });
   await page.until(`document.querySelector("#fileName").textContent === "saving-plan.md"`, "the name follows the title", 6000);
   check(await page.eval(`document.querySelector("#fileName").textContent`) === "saving-plan.md", "new script: the file takes the title's name");
@@ -208,6 +208,7 @@ async function runNewScript() {
   await switchTo(page, "saving-plan.md");
   await sleep(300);
   check(JSON.stringify(await list(page, "scripts")) === '["saving-plan.md"]', "a new script left untouched is not kept", (await list(page, "scripts")).join());
+  check(!(await list(page, "deleted-scripts")).length, "a new script left untouched stays out of Deleted scripts");
   // Reopen after a reload: the start screen offers the last script, with its saved text.
   await page.reload();
   check(await page.eval(`!document.querySelector("#emptyReopen").hidden && document.querySelector("#reopenLabel").textContent === "Reopen saving-plan.md"`), "reload: the start screen offers to reopen the browser script", await page.eval(`document.querySelector("#reopenLabel").textContent`));
@@ -376,7 +377,7 @@ async function runMoveToFile() {
   await profile.close();
 }
 
-// 4b. The browser copy can't be deleted when the script moves to a file (TOOLS-315): the switcher still lists the script
+// 4b. The browser copy can't go to Deleted scripts when the script moves to a file (TOOLS-315): the switcher still lists the script
 // once, as a file; no other script takes the copy's name while it is there, also with the file off the list; the copy
 // goes on a later visit.
 async function runMoveCopyStays() {
@@ -389,8 +390,8 @@ async function runMoveCopyStays() {
   await page.typeAtEnd("A line to move.");
   await page.until(`document.querySelector("#fileName").textContent === "stuck-copy.md"`, "named after its title", 6000);
   await page.settled();
-  // The browser refuses to delete its copy this time.
-  await page.eval(`(() => { const remove = FileSystemDirectoryHandle.prototype.removeEntry; FileSystemDirectoryHandle.prototype.removeEntry = function (name, ...a) { return name === "stuck-copy.md" ? Promise.reject(new DOMException("The file is in use.", "NoModificationAllowedError")) : remove.call(this, name, ...a); }; return true; })()`);
+  // The browser refuses to move its copy to Deleted scripts this time.
+  await page.eval(`(() => { const move = FileSystemFileHandle.prototype.move; FileSystemFileHandle.prototype.move = function (...a) { return this.name === "stuck-copy.md" ? Promise.reject(new DOMException("The file is in use.", "NoModificationAllowedError")) : move.apply(this, a); }; return true; })()`);
   await exportItem(page, "markdown");
   await page.until(`document.querySelector("#saveAsAction").hidden`, "the script is a file now");
   await sleep(400);
@@ -741,8 +742,8 @@ async function runStudioVideo() {
   await profile.close();
 }
 
-// 7b2. The script asked for last is the one that opens (TOOLS-657): a double click on New script makes one script, with
-// its file, and a demo that arrives late replaces nothing.
+// 7b2. The script asked for last is the one that opens (TOOLS-657): a double click on New script opens one blank,
+// and a demo that arrives late replaces nothing.
 async function runAskedLast() {
   const profile = await openProfile();
   const page = await profile.tab();
@@ -751,9 +752,10 @@ async function runAskedLast() {
   await page.eval(`(() => { const b = document.querySelector("#emptyNew"); b.click(); b.click(); })()`);
   await page.until(`!document.querySelector("#layout").hidden`, "the new script");
   await sleep(500);
-  check((await list(page, "scripts")).length === 1, "double click on New script: one script", (await list(page, "scripts")).join());
+  check((await list(page, "scripts")).length === 0, "double click on New script: no file before editing", (await list(page, "scripts")).join());
   await page.send("Input.insertText", { text: "Clicked twice" });
   await page.until(`document.querySelector("#fileName").textContent === "clicked-twice.md"`, "it saves itself under its title's name", 6000);
+  check((await list(page, "scripts")).length === 1, "double click on New script: one file after editing");
   check((await read(page, "scripts", "clicked-twice.md"))?.startsWith("# Clicked twice"), "double click on New script: the script has a file that saves itself");
   await page.settled();
   await page.reload();

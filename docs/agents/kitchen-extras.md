@@ -35,7 +35,8 @@ file wins. The project's own rules are in `AGENTS.md`; the build steps are in `d
 
 - **Feature list:** `docs/features.md` (`featureList`; `paths.visible` is `public/`). `kit pr` stops
   a change in `public/` that does not update it, unless the step's `## Done` says
-  `Feature list: no change (<reason>)`. No `kit ux` checks are scripted for this project yet.
+  `Feature list: no change (<reason>)`. `kit ux` reads its own list,
+  `docs/agents/features.md`; it has no pictures of this project yet.
 - **Motion:** a `requestAnimationFrame`, `setInterval` or `.animate(` that is real motion carries
   `// motion-exception: <reason>` on its line or the line above.
 - **Screenshots and real input:** start the site with

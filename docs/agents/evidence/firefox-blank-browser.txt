@@ -1,0 +1,13 @@
+2 January 2027. We tested this change locally in Firefox 162.0 and Google Chrome 159.0.8154.112. We used fresh profiles and test scripts.
+
+We opened the demo, chose New script, typed nothing and reloaded. We opened the demo again. Only the demo appeared in the menu. Neither the scripts folder nor Deleted scripts held a new file.
+
+We tried New script on the opening screen at 1280 pixels wide and in the script menu at 390 pixels. We switched straight to a saved script, reloaded and checked the menu and both folders. Neither browser kept the untouched script. All older files kept exactly the same bytes, including an empty file and a script with the default name and title.
+
+We typed a line in a new script and waited for auto-save at 1280 pixels. At 390 pixels we switched immediately. After a reload, both browsers had saved the exact words once. We also added an ask without typing a line. The ask survived switching and reloading. When we chose New script right after adding an ask, a fresh script opened and we could reopen the original with its ask.
+
+We opened New script in two tabs before editing either. Each showed untitled-script.md. We entered different words and added a different B-roll shot in each tab. After reloading, untitled-script.md and untitled-script-2.md each reopened with their own words and shot.
+
+We opened a new script, typed a line and followed a link to another script before the first auto-save. Both browsers saved the line before opening the link. Both scripts kept their exact words. We then blocked the first save and tried the link again. The original words, the save error and the Save as a file button stayed on screen.
+
+In Chrome we also checked double clicks on New script, changing the title, Ctrl+S, Save as a file, leaving the page and opening a script while another was still loading.

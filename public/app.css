@@ -128,6 +128,21 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
   .tb:not(.voice-btn, .agent-btn) .lbl { display: none; }
   .tb:has(.lbl) { padding-inline: 0.5rem; }
 }
+/* Enlarged text on a phone: the bar takes the lines it needs, so nothing covers the script's name (it opens the menu).
+   It then scrolls along with the page, which needs the room. */
+@container app (width < 19.6rem) {
+  .top { position: relative; display: flex; flex-wrap: wrap; block-size: auto; padding-block: 0.5rem; }
+  .doc { flex: 1 1 60%; flex-wrap: wrap; min-inline-size: 0; }
+  .doc__state { flex: 0 1 auto; min-inline-size: 0; }
+  .allow-save { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
+  .allow-save:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: clip; }
+  .top > techies-suite { align-self: start; }
+  .doc__switch { min-inline-size: 5rem; max-inline-size: 100%; }
+  .doc__title { inline-size: 100%; }
+  .top__end { flex-wrap: wrap; margin-inline-start: auto; }
+  .preview-version { flex-basis: 100%; }
+  .app .toc { inset-block-start: 0; }
+}
 
 /* Script | Storyboard */
 .view-switch { grid-column: 3; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line-strong); border-radius: calc(var(--radius) + 2px); }
@@ -158,6 +173,11 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .menu-action svg { color: var(--muted); }
 .menu-action:active { background: var(--pressed); }
 .menu-action__text { flex: 1; }
+a:is(.menu-action, .tb) { color: inherit; text-decoration: none; }
+@media (hover: hover) and (pointer: fine) {
+  a:is(.menu-action, .tb):hover { background: var(--hover); }
+  a:is(.menu-action, .tb):active { background: var(--pressed); }
+}
 .small-btn { min-block-size: 1.65rem; padding-inline: 0.55rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: transparent; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
 .small-btn:active { background: var(--pressed); }
 @media (hover: hover) and (pointer: fine) {
@@ -170,8 +190,13 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 /* ---------- Empty state ---------- */
 .empty { display: grid; place-items: center; min-block-size: calc(100svh - var(--top)); padding: 1.5rem; }
 .empty__actions { display: flex; flex-direction: column; gap: 0.6rem; inline-size: min(20rem, 100%); }
-.empty__actions .tb { justify-content: flex-start; }
+.empty__actions .tb { justify-content: flex-start; text-align: start; white-space: normal; }
 .empty__actions .tb svg { color: inherit; opacity: 0.75; }
+/* Enlarged text on a phone: room for whole words, such as a script's name. */
+@media (width < 19.6rem) {
+  .empty { padding-inline: 0.75rem; }
+  .empty__actions .tb { padding-inline: 0.6rem; }
+}
 #emptyReopen span { overflow: clip; text-overflow: ellipsis; }
 
 /* ---------- Layout ---------- */
@@ -567,6 +592,16 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .menu--scripts { inline-size: min(21rem, calc(100vw - 1.5rem)); }
 .menu--deleted { position-area: none; inset: 0; margin: auto; inline-size: min(25rem, calc(100vw - 1.5rem)); block-size: fit-content; }
 .menu--deleted .menu__head { margin: 0; }
+/* With enlarged text the date and Restore go below the name, so it always shows which script comes back. */
+.menu--deleted .scripts__recover { flex-wrap: wrap; }
+.menu--deleted .scripts__name { flex-basis: 6rem; }
+.menu--scripts, .menu--deleted { font-size: 0.875rem; } /* 14 px, or larger with the browser's text size */
+/* Enlarged text on a phone: a script's name keeps its room beside its tag, and Deleted scripts takes the menu's place. */
+@media (width < 19.6rem) {
+  .menu--scripts .scripts__open { flex-wrap: wrap; }
+  .menu--scripts .scripts__name { flex-basis: 6rem; }
+  :root:has(.menu--deleted:popover-open) .menu--scripts { visibility: hidden; }
+}
 .scripts__recover { min-inline-size: 0; inline-size: 100%; }
 .scripts__recover:focus-visible, .scripts__open:focus-visible { outline-offset: -2px; }
 .scripts__recover .scripts__action { flex: none; white-space: nowrap; color: var(--accent-ink); font-weight: 600; }
@@ -585,6 +620,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .scripts__row { display: flex; align-items: center; gap: 0.15rem; border-radius: var(--radius); }
 .scripts__row:has([aria-current="true"]) { background: var(--raised); }
 .scripts__recover, .scripts__open { display: flex; flex: 1; align-items: center; gap: 0.5rem; min-block-size: 2.25rem; padding: 0.3rem 0.5rem; border: 0; border-radius: var(--radius); background: transparent; text-align: start; cursor: pointer; }
+@media (pointer: coarse) { .menu--scripts .menu-action, .menu :is(.scripts__open, .scripts__recover) { min-block-size: 2.75rem; } }
 .scripts__recover:enabled:active, .scripts__open:active { background: var(--pressed); }
 .scripts__open svg { color: var(--accent-ink); }
 .scripts__name { flex: 1; font-weight: 600; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
@@ -631,6 +667,7 @@ button { font: inherit; color: inherit; user-select: none; -webkit-user-select: 
 .icon-btn { position: relative; display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); cursor: pointer; }
 .icon-btn::after { content: ""; position: absolute; inset: min(0px, (100% - 36px) / 2); }
 .icon-btn:active { background: var(--pressed); }
+@media (pointer: coarse) { .scripts__remove { inline-size: max(44px, 1.75rem); block-size: max(44px, 1.75rem); margin-inline-end: 0; } .scripts__delete { min-block-size: 44px; } }
 .menu-action[data-state="waiting"] .status-dot { background: var(--accent); opacity: 1; }
 .menu-action[data-state="on"] .status-dot { background: var(--agent); opacity: 1; }
 .menu-action__copy { display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; border-radius: var(--radius); color: var(--muted); }

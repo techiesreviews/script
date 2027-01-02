@@ -23,3 +23,14 @@ test("the voice and agent labels stay readable for screen readers", () => {
   assert.doesNotMatch(css, /^\.agent-btn \.lbl \{ max-inline-size/m);
 });
 
+// A finger needs 44 px. The rows of the script menu and of Deleted scripts have one height, so none stands out.
+test("on a touch screen every row of the script menu and Deleted scripts is 44 px high", () => {
+  const css = readFileSync(new URL("../public/app.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const rule = "@media (pointer: coarse) { .menu--scripts .menu-action, .menu :is(.scripts__open, .scripts__recover) { min-block-size: 2.75rem; } }";
+  assert.ok(css.indexOf(rule) > css.indexOf(".scripts__recover, .scripts__open {"), "after the rule it changes");
+  const press = "@media (pointer: coarse) { .scripts__remove { inline-size: max(44px, 1.75rem); block-size: max(44px, 1.75rem); margin-inline-end: 0; } .scripts__delete { min-block-size: 44px; } }";
+  assert.ok(css.indexOf(press) > css.indexOf(".icon-btn {"), "its × too, after the rule for small buttons");
+  assert.match(html, /<div class="menu menu--scripts" id="scriptMenu"/);
+  assert.match(html, /<div class="menu [^"]*" id="deletedMenu"/);
+});

@@ -88,7 +88,11 @@ export function createDrafts({ store, tab = "", gone = async () => false }) {
     }
     if (!draft) del(key);
     // An agent's note can live only in the asks, even when the file is up to date.
-    else if (set(key, draft) === false) return !requireDetails && draft.text == null;
+    else if (set(key, draft) === false) {
+      // A refused timestamp update does not put an already stored reply at risk.
+      if (own && JSON.stringify(own) === JSON.stringify({ ...draft, at: own.at })) return true;
+      return !requireDetails && draft.text == null && !draft.asks?.some(a => a.status === "answered" && a.answer?.kind === "note");
+    }
     writers.set(key, by);
     settled.set(key, step());
     for (const [id, raw] of taken) {

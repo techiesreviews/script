@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Unsaved changes · Script</title>
+<link rel="stylesheet" href="suite/tokens.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="unsaved.css">
+<script type="module" src="unsaved-page.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Unsaved changes</h1>
+    <button class="tb" id="refresh" type="button">Refresh</button>
+  </header>
+  <p id="status" role="status">Reading copies…</p>
+  <ul id="copies" aria-label="Copies in this browser"></ul>
+  <section id="preview" aria-labelledby="heading" hidden>
+    <button class="tb" id="back" type="button">All copies</button>
+    <h2 id="heading" tabindex="-1" dir="auto"></h2>
+    <div class="downloads">
+      <button class="tb tb--primary" id="markdown" type="button">Download words (.md)</button>
+      <button class="tb" id="details" type="button">Download copy with details (.json)</button>
+    </div>
+    <pre id="words" dir="auto"></pre>
+    <section id="noteSection">
+      <h3>Notes</h3>
+      <pre id="notes" dir="auto"></pre>
+    </section>
+  </section>
+</main>
+</body>
+</html>
