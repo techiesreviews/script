@@ -2645,10 +2645,14 @@ async function wordsKept(next) {
   saving.flush();
   await saving.idle();
   if (needsFile && opens !== opened) return false;
-  if ((!needsFile || state.handle || !isDirty()) && persistDraft()) return true;
+  const kept = persistDraft();
+  if (kept && (!needsFile || state.handle || !isDirty())) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   else {
-    const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;
+    const reason = needsFile && kept && state.saveError
+      ? `${displayName()} is not saved yet. ${state.saveError}`
+      : "this browser can't keep the unsaved words here";
+    const text = `Couldn't open ${next}: ${reason}`;
     addToQuestion(text) || quietLine(text, ["Save as a file", () => saving.saveAs()]);
   }
   return false;

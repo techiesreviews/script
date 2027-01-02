@@ -1459,14 +1459,15 @@ test("a double click on New script makes one script, with its file (SCRIPT-EDITO
   assert.equal(t.state.handle, null, "a browser that can't save still opens a script without a file");
 });
 
-for (const blocked of [true, false]) {
-  test((blocked ? "blocked storage" : "a partial first save") + " keeps the edit and the option to save as a file", async () => {
+for (const failure of ["blocked storage", "a partial first save", "a partial first save with no draft space"]) {
+  test(failure + " keeps the edit and the option to save as a file", async () => {
+    const blocked = failure === "blocked storage";
     const w = browser({ f: "# Other\n" });
     let attempts = 0;
-    w.full = blocked;
+    w.full = failure !== "a partial first save";
     w.browser = {
       name: async n => n,
-      create: async () => { attempts++; throw Object.assign(Error("Full"), { created: true }); },
+      create: async () => { attempts++; throw Object.assign(Error("The disk is full."), { created: true }); },
     };
     const t = w.tab();
     Object.assign(t.box, { browserSaving: true, recovery: async () => { throw Error("No recovery"); } });
@@ -1476,7 +1477,10 @@ for (const blocked of [true, false]) {
     for (let i = 0; i < 2; i++) {
       await t.open(t.file("f"));
       assert.equal(t.text(), "# My words\n");
-      assert.match(t.banner(), /^Couldn't open script\.md/);
+      assert.equal(t.banner(), w.full
+        ? "Couldn't open script.md: this browser can't keep the unsaved words here"
+        : "Couldn't open script.md: untitled-script.md is not saved yet. The disk is full.");
+      assert.deepEqual(w.words(), w.full ? [] : ["# My words\n"]);
       assert.deepEqual(t.choices(), ["Save as a file"]);
       assert.equal(attempts, blocked ? 0 : 1);
     }
