@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as Doc from "../public/doc.js";
+import { readNewLink } from "../public/new-link.js";
 import * as Aside from "../public/aside.js";
 import * as Changes from "../public/changes.js";
 import { createLeftCopies, createSaving, sameWords, underFreeName } from "../public/saving.js";
@@ -22,7 +23,7 @@ function source(name) {
 }
 const FROM_APP = ["displayName", "draftNow", "persistDraft", "loadText", "offerDraft", "adoptCopies", "adoptAsks", "persistKept", "keptFlags", "keptDraft",
   "restoreDraft", "discardDraft", "reloadFromDisk", "keyFor", "scriptKey", "isDirty", "takeNumber", "isNewest", "READ_WAIT_MS", "inTime", "OVERTAKEN", "openHandle", "newScript", "makeScript", "openSample", "openScript", "openBlockers", "busyChoice", "notKept", "replaceScript", "saveKept", "followTitle", "moveKeys",
-  "isOpening", "wordsKept", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
+  "isOpening", "wordsKept", "showSaveFailure", "helperSaveExtras", "prompterMissed", "prompterSaved", "retryPrompter", "addToQuestion", "quietLine", "openProblem",
   "fillLine", "showBanner", "hideBanner", "clearBanner", "askConflict", "askGone", "GONE", "lineOnScreen", "markQuestion", "questionOnScreen"].map(source).join("\n");
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -1543,6 +1544,62 @@ for (const fails of [false, true]) {
   });
 }
 
+for (const path of ["recent", "permission", "link"]) for (const fails of [false, true]) {
+  test("the first save " + (fails ? "fails" : "succeeds") + " while opening " + ({ recent: "a recent script", permission: "a file with permission", link: "a script link" })[path], async () => {
+    const w = browser({ "next.md": "# Next\n" });
+    w.browser = {
+      name: async n => n,
+      create: async (name, text) => {
+        if (fails) throw Error("Full");
+        w.files.set(name, text);
+        return { handle: t.script(name), modified: w.now };
+      },
+    };
+    w.renamed = (_, __, { place }) => place();
+    const t = w.tab(), target = t.script("next.md");
+    Object.assign(t.box, {
+      browserSaving: true,
+      recentScripts: async () => [{ name: target.name, handle: target, browser: true }],
+      permitted: async (_, ask) => ask || path !== "permission",
+      createBrowserScript: w.browser.create,
+    });
+    await t.box.newScript();
+    t.type("# My words\n");
+    if (path === "link") {
+      Object.assign(t.box, {
+        roomLink: null, parseLink: () => null, readNewLink, history: { replaceState() {} },
+        location: { hash: "#new=" + Buffer.from("# From link\n").toString("base64url"), pathname: "/", search: "" },
+      });
+      vm.runInContext(source("openNewLink"), t.box);
+      t.box.openNewLink();
+      await settle();
+    } else {
+      const result = await t.box.openScript({ name: target.name }, { name: "Agent" });
+      if (path === "permission") await t.click("Open");
+      else if (fails) assert.match(result.error, /not saved yet/);
+      else assert.match(result.result, /^Opened next.md/);
+    }
+    assert.equal(t.box.askingToOpen, null);
+    if (fails) {
+      assert.equal(t.text(), "# My words\n");
+      assert.match(t.banner(), /not saved yet. Full/);
+      if (path === "link") {
+        w.full = true;
+        t.type("# More words\n");
+        t.box.openNewLink();
+        await settle();
+        assert.equal(t.text(), "# More words\n");
+        assert.match(t.banner(), /can't keep the unsaved words here/);
+      }
+      assert.deepEqual(t.choices(), ["Save as a file"]);
+      assert.match((await t.box.openScript({ name: target.name })).error, /not saved yet/);
+    } else {
+      assert.equal(w.files.get("untitled-script.md"), "# My words\n");
+      assert.equal(t.text(), path === "link" ? "# From link\n" : "# Next\n");
+    }
+  });
+}
+
 for (const failure of ["blocked storage", "a partial first save", "a partial first save with no draft space"]) {
   test(failure + " keeps the edit and the option to save as a file", async () => {
     const blocked = failure === "blocked storage";
@@ -1837,6 +1894,7 @@ test("typing after a download needs a fresh save before switching", async () => 
   await t.box.newScript();
   for (const words of ["First", "Second"]) {
     t.type("# " + words + "\n");
+    if (words === "Second") assert.equal(t.box.openBlockers().unsaved, true);
     await t.open(t.file("f"));
     assert.equal(t.text(), "# " + words + "\n");
     await t.click("Save as a file");

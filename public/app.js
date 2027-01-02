@@ -2648,14 +2648,15 @@ async function wordsKept(next) {
   const kept = persistDraft();
   if (kept && (!needsFile || state.handle || !isDirty())) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
-  else {
-    const reason = needsFile && kept && state.saveError
-      ? `${displayName()} is not saved yet. ${state.saveError}`
-      : "this browser can't keep the unsaved words here";
-    const text = `Couldn't open ${next}: ${reason}`;
-    addToQuestion(text) || quietLine(text, ["Save as a file", () => saving.saveAs()]);
-  }
+  else showSaveFailure(next, needsFile && kept);
   return false;
+}
+function showSaveFailure(next, draftKept) {
+  const reason = draftKept && state.saveError
+    ? `${displayName()} is not saved yet. ${state.saveError}`
+    : "this browser can't keep the unsaved words here";
+  const text = `Couldn't open ${next}: ${reason}`;
+  addToQuestion(text) || quietLine(text, ["Save as a file", () => saving.saveAs()]);
 }
 // Another script takes the open one's place, checked right here: nothing can be typed between the check and the change.
 // False: the open one stays (wordsKept says why), or another script was asked for since this one (`mine`, its number).
@@ -4865,7 +4866,7 @@ function openBlockers() {
     draft: open && !!state.pendingDraft,
     conflict: open && !!state.conflict,
     // A new script can still save on the way out. wordsKept waits for that first file.
-    unsaved: open && !state.handle && (!state.blank || !!state.saveError) && isDirty(),
+    unsaved: open && !state.handle && (!state.blank || !!state.saveError || state.downloaded) && isDirty(),
   };
 }
 function busyChoice(blockers = openBlockers()) {
@@ -4952,7 +4953,7 @@ async function openScript(args, by) {
     if (here) return { result: `${label} is already open.` };
     if (await openHandle(r.handle, { mine })) return { result: `Opened ${label}. get_script reads it.` };
     if (!isNewest(mine)) return { error: OVERTAKEN };
-    if (!persistDraft()) return { error: notKept() };
+    if ((state.blank && state.saveError) || !persistDraft()) return { error: notKept() };
     return { error: `The editor couldn't open ${label}: it may have been moved or deleted.` };
   }
   // The browser asks the person before reading a file again; that takes their click.
@@ -4983,9 +4984,10 @@ async function openScript(args, by) {
     if (state.doc && (await sameFile(r.handle, state.handle))) return notNow(); // opened meanwhile: not read again
     if (choice !== "open") return; // again: a Not now may have come during that await
     choice = "done";
-    // The line, and with it the wait for the agent, stays until the file is open (or why it isn't shows).
-    if ((await openHandle(r.handle, { mine })) || isNewest(mine)) return;
-    choice = null; // overtaken: this line goes, unless another one took its place
+    // The person answered. Let a failed save replace this question with Save as a file.
+    if (line === lineSeq) delete lineOnScreen()?.dataset.question;
+    if (await openHandle(r.handle, { mine })) return;
+    choice = null; // remove only this question, never the line that replaced it
     notNow();
   };
   if (state.doc) showBanner(text, [["Open", open], ["Not now", notNow]]);
@@ -5456,6 +5458,9 @@ function openNewLink() {
   // The file-changed answer can still be owed while another line covers its question; opening another script clears it.
   const failed = () => {
     const blockers = openBlockers();
+    if (blockers.unsaved && state.blank && state.saveError && !blockers.conflict && !blockers.draft && !blockers.sharing) {
+      return showSaveFailure("the new script", persistDraft());
+    }
     say(`Couldn't open the new script. ${questionOnScreen() ? "Answer the question first, then send it again."
       : blockers.conflict ? "The file changed on disk: open another script, then send it again."
       : blockers.draft ? "Choose Restore or Discard first, then send it again."
