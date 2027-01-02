@@ -376,7 +376,7 @@ async function runMoveToFile() {
   await profile.close();
 }
 
-// 4b. The browser copy can't be deleted when the script moves to a file (TOOLS-315): the switcher still lists the script
+// 4b. The browser copy can't go to Deleted scripts when the script moves to a file (TOOLS-315): the switcher still lists the script
 // once, as a file; no other script takes the copy's name while it is there, also with the file off the list; the copy
 // goes on a later visit.
 async function runMoveCopyStays() {
@@ -389,8 +389,8 @@ async function runMoveCopyStays() {
   await page.typeAtEnd("A line to move.");
   await page.until(`document.querySelector("#fileName").textContent === "stuck-copy.md"`, "named after its title", 6000);
   await page.settled();
-  // The browser refuses to delete its copy this time.
-  await page.eval(`(() => { const remove = FileSystemDirectoryHandle.prototype.removeEntry; FileSystemDirectoryHandle.prototype.removeEntry = function (name, ...a) { return name === "stuck-copy.md" ? Promise.reject(new DOMException("The file is in use.", "NoModificationAllowedError")) : remove.call(this, name, ...a); }; return true; })()`);
+  // The browser refuses to move its copy to Deleted scripts this time.
+  await page.eval(`(() => { const move = FileSystemFileHandle.prototype.move; FileSystemFileHandle.prototype.move = function (...a) { return this.name === "stuck-copy.md" ? Promise.reject(new DOMException("The file is in use.", "NoModificationAllowedError")) : move.apply(this, a); }; return true; })()`);
   await exportItem(page, "markdown");
   await page.until(`document.querySelector("#saveAsAction").hidden`, "the script is a file now");
   await sleep(400);

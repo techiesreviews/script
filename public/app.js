@@ -1,6 +1,6 @@
 // script.techies.tools · the editor UI. Plain ES module, no build step.
 import * as Doc from "./doc.js";
-import { alone, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY, underFreeName } from "./saving.js";
+import { alone, withDiskLock, createSaving, createLeftCopies, tabLocks, writeHandle, permitted, sameWords, draftKey, LEFT_COPIES_KEY, underFreeName } from "./saving.js";
 import * as Changes from "./changes.js";
 import * as Links from "./links.js";
 import * as Cues from "./cues.js";
@@ -107,7 +107,9 @@ const state = {
   savedText: "",
   fileModified: 0,
   inBrowser: false, // saved in the browser, not in a file on the computer (step J)
-  blank: "", // a new script's first text: left untouched, it is removed from the browser (step J)
+  downloaded: false, // the person saved a new script by downloading it
+  blankKey: "", // the private key for drafts and B-roll until a new script has a file
+  blank: "", // a new script's first text: left untouched, it moves to Deleted scripts (step J)
   saving: false,
   autoSaving: false,
   saveError: "",
@@ -152,9 +154,20 @@ const blockOf = (node) => {
   const b = el?.closest?.(".block");
   return b && scriptEl.contains(b) ? b : null;
 };
-const isDirty = () => !!state.doc && Doc.serialize(state.doc) !== state.savedText;
+function isDirty() {
+  if (!state.doc) return false;
+  if (Doc.serialize(state.doc) !== state.savedText) return true;
+  // Even with the original title, an ask or a shot needs a file to come back to.
+  return !!(state.blank && !state.handle && !state.downloaded && (state.asks.length || brollLink() || brollFlags()));
+}
+// A stored time as a date, null when it is damaged: new Date() throws on some values and makes 1970 of others.
+function storedDate(t) {
+  const d = new Date(Number.isFinite(t) ? t : NaN);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 const clock = (t) => {
-  const d = new Date(t), now = new Date();
+  const d = storedDate(t), now = new Date();
+  if (!d) return "";
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 };
@@ -238,7 +251,7 @@ function placeCaret(id, offset) {
   el.focus({ preventScroll: true });
   setCaretAt(el, offset);
   const r = el.getBoundingClientRect();
-  const top = $(".top").getBoundingClientRect().bottom + 8;
+  const top = scriptView().top + 8;
   if (r.top < top || r.top > innerHeight - 40) { editorJump(); el.scrollIntoView({ block: "center", behavior: "instant" }); }
 }
 
@@ -454,8 +467,9 @@ const arrived = new Map();
 const passedHere = new Set();
 const seenMarks = new Set(); // the asks whose mark has been on screen here
 const shownMarked = (a) => Changes.isMarked(a) && !passedHere.has(a.id);
-// The visible part of the script: below the top bar.
-const scriptView = () => ({ top: $(".top").getBoundingClientRect().bottom, bottom: innerHeight });
+// The visible part of the script: below the top bar, or all of the screen once the bar has scrolled away (enlarged text
+// on a phone).
+const scriptView = () => ({ top: Math.max(0, $(".top").getBoundingClientRect().bottom), bottom: innerHeight });
 // Each drawn mark is watched for when it is on screen (not under the top bar); the observer follows the bar's height.
 let seenObserver = null, seenTop = -1;
 function watchMark(m) {
@@ -463,7 +477,8 @@ function watchMark(m) {
   seenObserver.observe(m);
 }
 function watchSeen() {
-  const top = Math.round($(".top").getBoundingClientRect().height);
+  // A bar that scrolls along with the page never lies over the script.
+  const bar = $(".top"), top = getComputedStyle(bar).position === "sticky" ? Math.round(bar.getBoundingClientRect().height) : 0;
   if (top === seenTop) return;
   seenObserver?.disconnect();
   seenTop = top;
@@ -1444,7 +1459,7 @@ function spanAutoScroll() {
   cancelAnimationFrame(spanScroll);
   spanScroll = 0;
   if (!spanDrag || !spanPoint) return;
-  const top = $(".top").getBoundingClientRect().bottom + 40, end = innerHeight - 40, { x, y } = spanPoint;
+  const top = scriptView().top + 40, end = innerHeight - 40, { x, y } = spanPoint;
   const over = y < top ? y - top : y > end ? y - end : 0;
   if (!over) return;
   scrollBy(0, Math.sign(over) * Math.min(28, 2 + Math.ceil(Math.abs(over) / 3)));
@@ -1886,7 +1901,7 @@ function currentSelection() {
 function placeBar(r) {
   const rects = [...r.getClientRects()].filter((x) => x.width > 0), first = rects[0] || r.getBoundingClientRect(), last = rects[rects.length - 1] || first;
   bar.hidden = false;
-  const top = $(".top").getBoundingClientRect().bottom;
+  const top = scriptView().top;
   if (matchMedia("(width < 40rem)").matches) {
     const v = window.visualViewport, lift = v ? Math.max(0, innerHeight - v.height - v.offsetTop) : 0;
     bar.style.setProperty("--bar-lift", lift + "px");
@@ -2130,7 +2145,7 @@ function placeBoldPop() {
   const r = bar.getBoundingClientRect(), b = boldBtn.getBoundingClientRect();
   // What is seen: below the top bar (and a pan), down to the end of the visual viewport. A short window or large text: the
   // colours are no taller than that; they scroll inside themselves.
-  const v = window.visualViewport, top = seenFrom($(".top").getBoundingClientRect().bottom, v?.offsetTop), vh = v ? v.height + v.offsetTop : innerHeight;
+  const v = window.visualViewport, top = seenFrom(scriptView().top, v?.offsetTop), vh = v ? v.height + v.offsetTop : innerHeight;
   boldPop.style.setProperty("--pop-room-y", `${vh - top - 16}px`);
   const rects = barSel?.range ? [...barSel.range.getClientRects()].filter((x) => x.width > 0) : [];
   const words = rects.length ? { top: Math.min(...rects.map((x) => x.top)), bottom: Math.max(...rects.map((x) => x.bottom)), left: Math.min(...rects.map((x) => x.left)), right: Math.max(...rects.map((x) => x.right)) } : { top: 0, bottom: 0, left: 0, right: 0 };
@@ -2598,8 +2613,10 @@ function draftNow() {
   // Waiting pictures (step K) stay out: local storage is small. After a reload a sketch ask's shot waits for its
   // sketch again; a suggested add shows without its picture.
   const open = Changes.carriedAsks(state.asks, state.doc);
-  const dirty = isDirty();
   const flags = brollFlags();
+  // A Markdown download holds only words. Keep them with the private draft
+  // so its asks and B-roll still have a script to go with after switching.
+  const dirty = isDirty() || (state.downloaded && state.blankKey && (open.length || flags || brollLink()));
   if (!dirty && !open.length && !flags) return null;
   return { text: dirty ? saveText() : null, at: Date.now(), asks: open, ...(flags ? { broll: flags } : {}) };
 }
@@ -2620,10 +2637,15 @@ async function wordsKept(next) {
     if (!addToQuestion(text)) { askGone(); addToQuestion(text); }
     return false;
   }
-  if (persistDraft()) return true;
+  // A draft alone cannot put a new script in the menu. Wait for its first
+  // file before switching, so its asks and B-roll stay with it.
+  const opened = opens;
+  const needsFile = state.blank && !state.handle && (isDirty() || state.saving);
+  if (persistDraft() && !needsFile) return true;
   saving.flush();
   await saving.idle();
-  if (persistDraft()) return true;
+  if (needsFile && opens !== opened) return false;
+  if ((!needsFile || state.handle || !isDirty()) && persistDraft()) return true;
   if (state.pendingDraft) showBanner(`Couldn't open ${next}. Choose Restore or Discard first`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   else {
     const text = `Couldn't open ${next}: this browser can't keep the unsaved words here`;
@@ -2641,7 +2663,7 @@ async function replaceScript(next, text, how, mine) {
 
 // `kept`: a script kept aside (TOOLS-358), opened again as it is in memory; `place`: where it was scrolled and its caret.
 // `draft`: this tab's own draft of it, handed over (a script kept aside whose file changed), instead of the one stored.
-function loadText(text, { name, handle = null, modified = 0, fresh = false, browser = false, kept = null, place = null, draft: own = null }) {
+function loadText(text, { name, handle = null, modified = 0, fresh = false, blankKey = "", browser = false, kept = null, place = null, draft: own = null }) {
   opens++;
   // Leaving a script: keep its place (and the script itself while its agent works in it), write what is still waiting
   // to its own file, and keep a draft as a safety net, under the script's own key (TOOLS-361), also for a script
@@ -2665,9 +2687,9 @@ function loadText(text, { name, handle = null, modified = 0, fresh = false, brow
   closeCard();
   closeBroll();
   state.doc = kept ? kept.doc : Doc.parse(text);
-  saving.open({ handle, name, browser, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
+  saving.open({ handle, name, browser, blankKey, savedText: kept ? kept.savedText : fresh ? Doc.serialize(state.doc) : text, modified });
   const freed = holdOpen();
-  if (unused) freed.then(() => copies.discard(unused.name, unused.words)).then((gone) => { if (gone) { forget(unused.handle).catch(() => {}); dropKeys(unused.name); } }).catch(() => {});
+  if (unused) freed.then(() => copies.discard(unused.name, unused.words, unused.handle)).catch(() => {}); // The blank stays in the browser or in Deleted scripts.
   state.undo = kept ? kept.undo : [];
   state.redo = kept ? kept.redo : [];
   state.lastStep = null;
@@ -2704,7 +2726,8 @@ function offerDraft(own = null) {
   if (!copy) return false;
   state.pendingDraft = { ...copy.draft, copy };
   setBrollFlags(copy.draft.broll);
-  showBanner(`Unsaved changes from ${clock(copy.draft.at)}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
+  const when = clock(copy.draft.at);
+  showBanner(`Unsaved changes${when && ` from ${when}`}`, [["Restore", restoreDraft], ["Discard", discardDraft]]);
   return true;
 }
 // The asks and "Check" flags kept for the open script beside words its file holds. This tab goes on with them, so what
@@ -2808,7 +2831,7 @@ function goToPlace(kept, place) {
   if (fold && !fold.open && ui.view === "script") { fold.open = true; state.frontOpen = true; }
   if (el && ui.view === "script") {
     lookFor = new Set(kept.unseen);
-    const top = $(".top").getBoundingClientRect().bottom;
+    const top = scriptView().top;
     scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + scrollY - top - (innerHeight - top) * 0.3) });
     checkLookFor();
     return;
@@ -2831,7 +2854,7 @@ function goToPlace(kept, place) {
 // The agent's changes from while the script was aside are seen once they have been on screen, below the top bar.
 function checkLookFor() {
   if (!lookFor?.size) return;
-  const top = $(".top").getBoundingClientRect().bottom;
+  const top = scriptView().top;
   for (const id of [...lookFor]) {
     const el = scriptEl.querySelector(`[data-ask="${CSS.escape(id)}"]`);
     const r = el?.getBoundingClientRect();
@@ -2892,11 +2915,11 @@ function saveKept(s) {
 }
 // The draft of a script kept aside, under its own key; none once it was deleted. When the same script is open under
 // that key, the copy there is the open script's.
-function persistKept(s) {
+function persistKept(s, requireDetails = s.browser) {
   if (s.gone) return;
   const key = keyFor(s.handle, s.name);
   if (state.doc && key === scriptKey()) return;
-  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails: s.browser });
+  return saving.drafts.keep(key, keptDraft(s), s.handle, { requireDetails });
 }
 // Its own B-roll "Check" flags: the ones it had when it was left, and the ones its answers gave.
 const keptFlags = (s) => (s.brollFlags || s.flags ? { ...s.brollFlags, ...s.flags } : null);
@@ -3193,7 +3216,7 @@ const saving = createSaving({
     heldFile: (handle, fn) => fileHeld(handle, fn),
   },
   // Scripts saved in the browser (step J), named after their title. A copy of one whose file is gone takes another name.
-  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: (name, text) => createBrowserScript(name, text), discard: (name, text) => copies.discard(name, text) } : null,
+  browser: browserSaving ? { name: async (from, doc) => Doc.scriptFileName("", doc, await nameTaken(state.gone ? "" : from)), create: createBrowserScript, discard: (name, text, handle) => copies.discard(name, text, handle) } : null,
   drafts: store,
   // Each tab keeps drafts of its own (drafts.js). A tab holds a lock on its id while it lives; where that can't be
   // asked, no other tab counts as closed.
@@ -3223,12 +3246,12 @@ const saving = createSaving({
     },
     leftGone: (handle) => leftGone(handle),
     // A copy of a script whose file is gone: its B-roll list kept in the browser may be gone too, so the one here goes along.
-    renamed: (from, to, { clear, place }) => moveKeys(from, to, () => place() && (from === to || saving.drafts.move(from, to, { clear }), true), { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
+    renamed: (from, to, { clear, place }) => moveKeys(from, to, place, { clear, link: brollLink(), list: state.gone && !brollLink()?.handle && brollStatus() === "ok" ? brollApi.listText() : null }),
     placed(handle, { was = null, words, browser = false }) {
       remember(handle, browser).catch(() => {});
       // A script that moved to a file lets go of its browser copy's name first, so the cleanup can take it.
       const freed = holdOpen();
-      if (was) Promise.all([freed, forget(was).catch(() => {})]).then(() => copies.afterMove(was.name, words)).catch(() => {}); // Optional history must not block the browser copy's existing cleanup policy.
+      if (was) freed.then(() => copies.afterMove(was.name, words, was)).catch(() => {}); // The file is already saved. Cleanup only moves the browser copy to Deleted scripts.
     },
   },
 });
@@ -3353,7 +3376,7 @@ async function openSample() {
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
-  if (state.doc && state.inBrowser && state.blank && Doc.serialize(state.doc) === state.blank) { takeNumber(); return selectTitle(); }
+  if (state.doc && state.blank && Doc.serialize(state.doc) === state.blank) { takeNumber(); return selectTitle(); }
   if (making && making === askedSeq) return; // a double click: that script is being made
   const mine = making = takeNumber();
   try { await makeScript(mine); } finally { if (making === mine) making = 0; }
@@ -3365,23 +3388,32 @@ async function makeScript(mine) {
   t.sep = "";
   Doc.insertBlock(doc, t.id, "para", "");
   const text = Doc.serialize(doc);
-  // Saved in the browser at once (step J); where it can't be, it waits for the first save as before.
-  let made = null, name = "untitled-script.md";
+  // Only New script can defer creating a file. An import or a first save already has words to keep.
+  let made = null, name = "untitled-script.md", canSave = browserSaving;
   if (browserSaving) {
+    let ready = false;
+    try { await (await recovery()).checkBlank(); ready = true; } catch { /* wait for the first edit */ }
     // Unknown B-roll reservations stop the open; even an unsaved fallback would use that name's old list. Storage the
     // browser blocks as a whole keeps none, so there the check finds none (idbLinkedNames).
     try { name = Doc.scriptFileName("", doc, await nameTaken()); } catch { if (isNewest(mine)) openProblem("a new script"); return; }
-    try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text)); } catch { made = null; }
+    if (ready) {
+      try { made = await underFreeName(name, async () => Doc.scriptFileName("", doc, await nameTaken()), (n) => createBrowserScript(n, text, { blank: true })); } catch { made = null; }
+    }
+    // With site storage blocked, keep the ordinary unsaved script and its Save as option.
+    if (!made) {
+      try { await scriptsDir(); } catch { canSave = false; }
+    }
   }
+  // Two tabs can show the same default name before either has a file.
+  // Keep their drafts and B-roll apart from the first lookup in loadText.
+  const blankKey = canSave && !made ? `new:${Doc.newId(20)}:${name}` : "";
   // Words typed here while the file was made count too; the empty file goes when they have to stay.
-  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true }, mine))) {
-    if (made) copies.discard(made.handle.name, text).catch(() => {}); // left there, it is an empty script in the switcher
+  if (!(await replaceScript("a new script", made ? text : "", made ? { name: made.handle.name, handle: made.handle, modified: made.modified, browser: true } : { name, fresh: true, blankKey }, mine))) {
+    if (made) copies.discard(made.handle.name, text, made.handle).catch(() => {}); // left there, it is an empty script in the switcher
     return;
   }
-  if (made) {
-    state.blank = text;
-    remember(made.handle, true).catch(() => {});
-  }
+  if (canSave) state.blank = text;
+  if (made) remember(made.handle, true).catch(() => {}); // The menu still finds the saved file in the scripts folder if history fails.
   state.doc = doc;
   state.savedText = text;
   renderTop();
@@ -3504,8 +3536,8 @@ const remember = (handle, browser = false) => (handle?.helper ? Promise.resolve(
 const forget = (handle) => (handle?.helper ? Promise.resolve() : updateRecent((list) => without(list, handle)));
 
 /* ---------- Scripts saved in the browser (step J, Lex 2026-10-29) ---------- */
-// Every new script is saved in the browser's private file system at once ("always in the browser first"); its
-// files are real handles, so saving, the changed-on-disk check, drafts and the switcher work as for files.
+// New scripts start in the browser. When recovery is unavailable, the first edit creates the file.
+// Saving, the changed-on-disk check, drafts and the switcher work as for files on the computer.
 // Export → "Markdown file (.md)" moves one to a file on the computer.
 let scriptsDirP = null;
 function scriptsDir() {
@@ -3514,11 +3546,11 @@ function scriptsDir() {
 }
 // The scripts in the browser, for all tabs (saving.js): saves into one script run one at a time, a new or renamed
 // script never lands on a name another tab is taking, and a browser copy left behind by a move to a file is kept off
-// the list and deleted on a later listing, never while a tab has it open or saves into it, and never with words the
+// the list and moved to Deleted scripts on a later listing, never while a tab has it open or saves into it, and never with words the
 // tab that moved it did not know. Web Locks tell the tabs apart; a browser without them gets one tab's stand-in.
 const copies = createLeftCopies({
   store, dir: scriptsDir, locks: navigator.locks ?? tabLocks(),
-  hold: async (chosen, verify) => (await recovery()).hold(chosen, verify),
+  hold: holdBrowserScript,
 });
 // The open script and the ones kept aside for the agent, those in the browser, are held against the other tabs'
 // deletes, renames and cleanups: called whenever the open script, its place or its name changes, or one is kept aside.
@@ -3549,10 +3581,10 @@ const scriptKeys = createScriptKeys({
   live: () => [state.handle, ...asides.map((s) => s.handle)],
   inUse: filesInUse,
 });
-// A write into a file on the computer, and into a B-roll list kept in the browser, runs alone among the tabs from its
-// look at what is there to the end of the write (saving.js alone). A file is held by its plain name, which every tab
-// knows also where its id can't be looked up: two files of one name only wait for each other. Studio files by their key.
-const fileHeld = (handle, fn) => alone(fileIdLocks, `script-editor:write-file:${isHelperHandle(handle) ? helperKeyOf(handle) : handle.name.toLowerCase()}`, fn);
+// Studio checks the version on the server. Disk files need an exclusive lock across tabs.
+const fileHeld = (handle, fn) => isHelperHandle(handle)
+  ? alone(fileIdLocks, `script-editor:write-file:${helperKeyOf(handle)}`, fn)
+  : withDiskLock(navigator.locks, handle, fn);
 const listHeld = (name, fn, wait) => alone(fileIdLocks, `script-editor:broll:${name}`, fn, wait);
 // The same under the locks of all `names`, always taken in one order, so two steps never wait for each other. When one
 // is not free in time, that is an error and nothing was changed.
@@ -3564,7 +3596,7 @@ async function putLists(name, link, list) {
   if (list == null) store.del(listKey(name));
 }
 const keyFor = (handle, name) => (isHelperHandle(handle) ? helperKeyOf(handle) : scriptKeys.keyOf(handle, name));
-const scriptKey = () => keyFor(state.handle, state.name);
+const scriptKey = () => state.blankKey || keyFor(state.handle, state.name);
 // What was kept under a file name before TOOLS-361 goes to the files of that name (script-keys.js createHandOver):
 // each gets a copy of the B-roll link and list, the newest the draft, and the name lets go of them, unless a script in
 // the browser has that name (then they are its own; only the files on the list at the move get a copy). The demo
@@ -3617,13 +3649,13 @@ async function nameTaken(own = "") {
   return (n) => {
     const l = n.toLowerCase();
     if (names.has(l)) return true;
-    if (l === mine) return false;
+    if (l === mine) return !!state.blankKey && saving.drafts.all(n).length > 0;
     return saving.drafts.all(n).length > 0 || (!!state.doc && l === state.name.toLowerCase());
   };
 }
 let keepAsked = false;
-async function createBrowserScript(name, text) {
-  const made = await copies.create(name, text); // never over another script, also one another tab makes at this moment
+async function createBrowserScript(name, text, options) {
+  const made = await copies.create(name, text, options); // never over another script, also one another tab makes at this moment
   // Ask once that the browser keeps the site's storage rather than clearing it to make room.
   if (!keepAsked) { keepAsked = true; navigator.storage.persist?.().catch(() => {}); }
   return made;
@@ -3691,13 +3723,13 @@ async function followTitle(handle) {
 // is kept, or a browser script on the list? A script open without a file counts too (keep the data). Files on the
 // computer have keys of their own (TOOLS-361): one open, kept aside or with a kept place counts only while it still
 // goes by its name (storage refused); files on the list do not.
-async function nameShared(name, handle) {
+async function nameShared(name, handle, checkList = true) {
   if (state.doc && state.name === name && !state.handle) return true;
   const known = [
     ...(state.doc ? [{ name: state.name, handle: state.handle }] : []),
     ...asides.map((s) => ({ name: s.name, handle: s.handle })),
     ...places.map((p) => ({ name: p.handle?.name, handle: p.handle })),
-    ...(await recentScripts()).filter((x) => x.browser).map((x) => ({ name: x.name, handle: x.handle })),
+    ...(checkList ? (await recentScripts()).filter((x) => x.browser) : []),
   ].filter((k) => keyFor(k.handle, k.name) === name);
   for (const k of known) if (k.handle && !(await sameFile(k.handle, handle))) return true;
   return false;
@@ -3739,6 +3771,17 @@ async function checkDeletedScripts(newId) {
   } catch { /* unavailable storage or a busy tab: keep the files */ }
 }
 
+async function holdBrowserScript(chosen, verify, { automatic = false } = {}) {
+  const deleted = await recovery();
+  if (!automatic) return deleted.hold(chosen, verify);
+  // Cleanup already holds the inventory lock. Reading Recents here would start cleanup again.
+  const { name, handle } = chosen;
+  const item = await deleted.hold({ ...chosen, title: displayName(name, true), shared: await nameShared(name, handle, false) }, verify);
+  showDeleted(true);
+  void checkDeletedScripts(item.id);
+  return item;
+}
+
 async function deleteBrowserScript(r) {
   if (await copies.elsewhere(r.name)) return false;
   // An answer for it has nowhere to go now; a write of it on its way ends before the file goes, and none follows.
@@ -3750,7 +3793,7 @@ async function deleteBrowserScript(r) {
     try {
       // New replies are blocked. Let accepted replies save their words and drafts first.
       if (kept) {
-        if (await kept.writes === false && !persistKept(kept)) throw new Error("Unsaved answer");
+        if (await kept.writes === false && !persistKept(kept)) throw Object.assign(new Error("Unsaved answer"), { name: "UnsavedAnswer" });
         kept.gone = true;
         await holdOpen();
       }
@@ -3769,11 +3812,6 @@ async function deleteBrowserScript(r) {
   } finally {
     deleting.splice(deleting.indexOf(r.handle), 1);
   }
-}
-function dropKeys(name) {
-  saving.drafts.drop(name);
-  // Unless a new script has the name by now.
-  keyed(() => listHeld(name, async () => { if (!(await browserHas(name))) await putLists(name); })).catch(() => {}); // another tab keeps the lock: they stay, and the name stays taken
 }
 
 // The end of a row: for a script kept aside (TOOLS-358) a spinner and "AI working", then "AI done" and the orange dot
@@ -3859,6 +3897,7 @@ async function renderScriptList(notice = "", retry) {
       if (refocus && r.name === retry.name) replacement = x;
       x.innerHTML = icon("x");
       let selected, checking;
+      const chooseAgain = () => renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
       const refuse = (message, reason = message) => {
         selected = null;
         delete x.dataset.confirm;
@@ -3881,12 +3920,13 @@ async function renderScriptList(notice = "", retry) {
             // Unreadable file or unexpected rejection. A failed lock query already counts as busy.
             if (checking !== check || token !== listToken || !x.isConnected) return;
             checking = null;
-            return renderScriptList(`${label} changed or can’t be checked. Choose the script again.`, { button: x, name: r.name });
+            return chooseAgain();
           }
           if (checking !== check) return; // the button lost focus
           checking = null;
           if (token !== listToken || !x.isConnected) return;
           if (busy) return refuse("In use elsewhere");
+          $("#scriptNotice").textContent = "";
           selected = { ...chosen, title: label };
           x.dataset.confirm = "";
           delete x.dataset.refused;
@@ -3916,8 +3956,15 @@ async function renderScriptList(notice = "", retry) {
           }
           refuse("In use elsewhere");
         } catch (error) {
-          if (error.name === "NotSupportedError") {
-            $("#scriptNotice").textContent = "This browser can’t undo Delete";
+          if (token !== listToken || !x.isConnected) return;
+          if (error.name === "FileChangedError") {
+            // A queued reply may have changed the script since the first click.
+            refuse("Not deleted");
+            return chooseAgain();
+          }
+          if (error.name === "UnsavedAnswer" || error.name === "NotSupportedError") {
+            $("#scriptNotice").textContent = error.name === "UnsavedAnswer"
+              ? "Your agent’s reply couldn’t be saved" : "This browser can’t undo Delete";
             refuse("Not deleted", $("#scriptNotice").textContent);
           } else refuse("Couldn’t delete file");
         }
@@ -3959,7 +4006,7 @@ function recoveryRow(item, action) {
   when.textContent = item.date ? clock(item.date) : "";
   label.textContent = action;
   button.append(name, when, label);
-  button.setAttribute("aria-label", `${action} ${item.name}` + (item.date ? ", deleted " + when.textContent : ""));
+  button.setAttribute("aria-label", `${action} ${item.name}` + (when.textContent && ", deleted " + when.textContent));
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     button.disabled = true;
@@ -4087,6 +4134,7 @@ $("#menuOpen").addEventListener("click", async () => {
   if (state.handle === was) menuSlash.switching = false;
 });
 $("#menuNew").addEventListener("click", () => { if (menuSlash) menuSlash.switching = true; $("#scriptMenu").hidePopover(); newScript(); });
+$("#menuUnsaved").addEventListener("click", () => $("#scriptMenu").hidePopover()); // the link opens its own tab
 (async () => {
   if (!(canPick || browserSaving) || roomLink) return;
   const latest = (await recentScripts())[0];
@@ -4116,12 +4164,21 @@ document.addEventListener("keydown", (e) => {
   hideBar(); closeCard(); brollApi?.escape();
 });
 addEventListener("beforeunload", (e) => {
+  if (!saveBeforeHide()) { e.preventDefault(); e.returnValue = ""; }
+});
+// Closing cannot wait for the file queue. Try each reply in storage now, even
+// when its first save has not started yet. A note needs a draft even on a clean file.
+function saveBeforeHide() {
   const kept = persistDraft();
   saving.flush();
-  if ((isDirty() || !kept) && !state.guest) { e.preventDefault(); e.returnValue = ""; }
-});
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { persistDraft(); saving.flush(); } });
-addEventListener("pagehide", () => { persistDraft(); saving.flush(); });
+  let safe = state.guest || (kept && !isDirty());
+  for (const s of asides) {
+    if (s.writes && !s.gone && !persistKept(s, false)) safe = false;
+  }
+  return safe;
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveBeforeHide(); });
+addEventListener("pagehide", saveBeforeHide);
 // A tab looked at again: the keys of the scripts it has in use go back on the id list if other tabs pushed them off
 // meanwhile (TOOLS-361: the list holds 200), so a reload still finds what it wrote under them.
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") scriptKeys.keep(); });
@@ -4249,6 +4306,7 @@ function setBrollFlags(flags) {
 // folder note.
 function refreshBar() { if (!bar.hidden) renderAsk(); }
 function brollChanged() {
+  if (state.blank && !state.handle && !state.saving && !state.saveError && brollLink()) saving.schedule();
   together?.sync(); // the host shares the list with guests when it changed
   const ok = brollStatus() === "ok";
   for (const b of $$('#exportMenu [data-export="broll"], #exportMenu [data-export="storyboard"]')) b.disabled = !ok;
@@ -4837,7 +4895,8 @@ function scriptProblem(markdown) {
 async function scriptList() {
   const recent = [];
   for (const r of await recentScripts()) {
-    recent.push({ name: displayName(r.name, !!r.browser), ...(r.at ? { openedAt: new Date(r.at).toISOString() } : {}), open: !!state.doc && (await sameFile(r.handle, state.handle)), ...(r.browser ? { inBrowser: true } : {}) });
+    const at = r.at ? storedDate(r.at) : null;
+    recent.push({ name: displayName(r.name, !!r.browser), ...(at ? { openedAt: at.toISOString() } : {}), open: !!state.doc && (await sameFile(r.handle, state.handle)), ...(r.browser ? { inBrowser: true } : {}) });
   }
   return { open: state.doc ? displayName() : null, recent };
 }
@@ -5276,7 +5335,7 @@ function loadGuest(doc, name, sharedBroll = null) {
   closeCard();
   if (first) closeBroll();
   Object.assign(state, {
-    guest: true, locked: false, doc, name, handle: null, savedText: Doc.serialize(doc), saveError: "",
+    guest: true, locked: false, doc, name, handle: null, blank: "", blankKey: "", savedText: Doc.serialize(doc), saveError: "",
     needsPermission: false, conflict: false, gone: false, undo: [], redo: [], lastStep: null, pendingDraft: null,
     // A fresh snapshot keeps the host's asks, placed again in the new copy; the first one starts with none.
     asks: first ? [] : fitAsks(state.asks, doc),

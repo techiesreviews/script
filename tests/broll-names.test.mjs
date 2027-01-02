@@ -52,7 +52,7 @@ function fixture({ blocked = false } = {}) {
     },
   };
   const sandbox = {
-    indexedDB, Doc, state, browserSaving: true, askedSeq: 0, making: 0, underFreeName,
+    indexedDB, Doc, state, browserSaving: true, scriptsDir: async () => { if (blocked) throw Error("Blocked"); }, recovery: async () => ({ checkBlank() {} }), askedSeq: 0, making: 0, underFreeName,
     recentScripts: async () => [], copies: { names: () => [], rename: async (...args) => renamed.push(args) }, SAMPLE: { name: "demo.md" },
     LS: "script:", listKey: (name) => "brollList:" + name, localStorage: { length: 0 }, saving: { drafts: { all: () => [], ready: async () => () => {}, move() {} } }, wordsKept: async () => true,
     createBrowserScript: async (...args) => { created.push(args); throw new Error("file creation refused"); },
@@ -127,6 +127,7 @@ test("New script: storage the browser blocks opens an unsaved script, as without
   await f.run("newScript()");
   assert.deepEqual(f.notices, [], "no failed-open notice");
   assert.equal(f.loaded.length, 1, "a script opens");
+  assert.ok(!f.state.blank, "no automatic file creation when storage is blocked");
   assert.equal(f.loaded[0][1].name, "untitled-script.md");
   assert.equal(f.loaded[0][1].fresh, true);
 });

@@ -28,6 +28,7 @@
       <div class="menu__divider"></div>
       <button class="menu-action" id="menuOpen" type="button"><span data-icon="open"></span><span class="menu-action__text">Open a script…</span></button>
       <button class="menu-action" id="menuNew" type="button"><span data-icon="plus"></span><span class="menu-action__text">New script</span></button>
+      <a class="menu-action" id="menuUnsaved" href="unsaved.html" target="_blank" rel="noopener noreferrer"><span data-icon="doc"></span><span class="menu-action__text">Unsaved changes</span></a>
       <button class="menu-action" id="menuDeleted" popovertarget="deletedMenu" type="button" hidden><span data-icon="archive"></span><span class="menu-action__text">Deleted scripts</span></button>
     </div>
     <div class="view-switch" id="viewSwitch" role="group" aria-label="View" hidden>
@@ -88,6 +89,7 @@
       <button class="tb tb--big" type="button" id="emptyNew"><span data-icon="plus"></span>New script</button>
       <button class="tb tb--big" type="button" id="emptySample"><span data-icon="prompter"></span>Try a demo script</button>
       <button class="tb tb--big" type="button" id="emptyReopen" hidden><span data-icon="undo"></span><span id="reopenLabel">Reopen</span></button>
+      <a class="tb tb--big" id="emptyUnsaved" href="unsaved.html" target="_blank" rel="noopener noreferrer"><span data-icon="doc"></span>Unsaved changes</a>
       <button class="tb tb--big" id="emptyDeleted" popovertarget="deletedMenu" type="button" hidden><span data-icon="archive"></span>Deleted scripts</button>
       <form class="join" id="joinForm" hidden>
         <input id="joinName" type="text" placeholder="Your name" aria-label="Your name" autocomplete="nickname" maxlength="40" spellcheck="false" enterkeyhint="go">

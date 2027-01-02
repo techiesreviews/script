@@ -225,7 +225,7 @@ function appSource(name) {
   if (fn !== undefined) return app.slice(fn, app.indexOf("\n}", fn) + 2);
   return new RegExp(`^const ${name} = .*;`, "m").exec(app)?.[0].replace("const", "var") ?? "";
 }
-const LIST_STEPS = ["keyed", "brollKey", "listKey", "readLink", "readKept", "getLinkKey", "listsHeld", "LATER_MS", "putLists", "moveKeys", "followTitle", "dropKeys"].map(appSource).join("\n");
+const LIST_STEPS = ["keyed", "brollKey", "listKey", "readLink", "readKept", "getLinkKey", "listsHeld", "LATER_MS", "putLists", "moveKeys", "followTitle"].map(appSource).join("\n");
 
 // Tabs of one browser: one store for the links and the lists kept in it, one lock manager, and files both can write.
 // Each tab is a real B-roll part whose shot card is worked as a person does. `slow`: what the next write waits for.
@@ -609,15 +609,4 @@ test("B-roll: a script saved over a file with a B-roll list of its own keeps tha
     if (how === "left") assert.equal(await move, false); else await assert.rejects(move);
     assert.deepEqual([placed, w.db.get("brollList:x.md"), w.db.get("brollList:file:f"), t.lines], [how === "left" ? 1 : 0, ONE, other, []], how);
   }
-});
-
-test("B-roll: a deleted script's list goes, but never one of a new script that has the name by then (TOOLS-656)", async () => {
-  const world = await brollTabs({ stored: KEPT }), a = await world.tab();
-  a.app.dropKeys("x.md");
-  await pauseMs(5);
-  assert.equal(world.db.get("brollList:x.md"), ONE, "a script has the name");
-  world.files.delete("x.md");
-  a.app.dropKeys("x.md");
-  await pauseMs(5);
-  assert.deepEqual([world.db.get("broll:x.md"), world.db.get("brollList:x.md")], [null, null]);
 });
