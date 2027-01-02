@@ -304,6 +304,16 @@ test("the page knows every kind of thing the editor's own code stores", async ()
   }
 });
 
+test("Unsaved changes lists a draft and ignores the old blank-check marker", async () => {
+  const f = fixture([["blank-check", true]], [["draft:" + name, draft]]);
+  const result = await f.scan();
+  assert.equal(result.unsupported, 0);
+  assert.deepEqual(result.items.map(item => item.name), [name]);
+  assert.deepEqual(await result.items[0].read(), draft);
+  assert.equal((await openReader(f.scan)).buttons().length, 1);
+  assert.equal(f.calls.writes, 0);
+});
+
 test("a kind of record this version does not know is counted, so the page is never called empty", async () => {
   const f = fixture([["cloudDraft:9", draft], ["pendingScript:v3:x", { version: 3 }], ["my.md", draft]], [["roomDraft:abc:my.md", draft]]);
   const result = await f.scan();

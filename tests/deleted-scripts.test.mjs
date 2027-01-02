@@ -3,7 +3,7 @@ import vm from "node:vm";
 import { functionSource } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import * as Doc from "../public/doc.js";
-import { createLeftCopies, createSaving, tabLocks, underFreeName } from "../public/saving.js";
+import { createLeftCopies, createSaving, tabLocks } from "../public/saving.js";
 import { createDeletedScripts, RETENTION, trustedTime } from "../public/deleted-scripts.js";
 import { createDrafts } from "../public/drafts.js";
 import { fixture } from "./unsaved-controls.mjs";
@@ -113,8 +113,8 @@ function setup() {
       db.set("recent", rows);
     },
   };
-  function restart(precision = 0, manager = locks) {
-    return createDeletedScripts({ dir: async () => dir, holding: async () => holding, local, idb, locks: manager,
+  function restart(precision = 0) {
+    return createDeletedScripts({ dir: async () => dir, holding: async () => holding, local, idb, locks,
       precision, now: () => time, taken: async () => false, clock: async () => hooks.now ?? null });
   }
   const deleted = restart();
@@ -123,24 +123,20 @@ function setup() {
   return { hooks, live, trash, db, raw, restart, deleted, remove, history, dir, attempts, locks, copies };
 }
 
-// Run New script through the real file creation and recovery code. A refused open
-// can happen after another script opens while the browser is still making the file.
-async function newBlank(m, { accept = true, locks = m.locks } = {}) {
-  const state = {}, deleted = m.restart(0, locks);
-  let clearing;
+// A second request can take over while New script checks the folder and name.
+async function newBlank(m, { accept = true } = {}) {
+  const state = {};
   const page = vm.createContext({
-    Doc, state, browserSaving: true, scriptsDir: async () => m.dir, keepAsked: true, underFreeName,
-    wordsKept: async () => true, nameTaken: async () => n => m.live.has(n), recovery: async () => deleted,
-    copies: { ...m.copies, discard: (...args) => clearing = m.copies.discard(...args) },
+    Doc, state, browserSaving: true, scriptsDir: async () => m.dir,
+    wordsKept: async () => true, nameTaken: async () => n => m.live.has(n),
     replaceScript: async (_, text, how) => {
       if (accept) Object.assign(state, how);
       return accept;
     },
-    remember: async () => {}, renderTop() {}, renderAll() {}, renderDerived() {}, selectTitle() {},
+    renderTop() {}, renderAll() {}, renderDerived() {}, selectTitle() {},
   });
-  vm.runInContext(["makeScript", "createBrowserScript"].map(functionSource).join("\n"), page);
+  vm.runInContext(functionSource("makeScript"), page);
   await page.makeScript(1);
-  await clearing;
   return state;
 }
 
@@ -312,22 +308,16 @@ test("losing recovery never hides an existing blank or its B-roll and draft", as
   assert.equal(m.db.get("brollList:" + restored), "keep shots");
 });
 
-for (const reason of ["no locks", "unsupported", "ignoresMode", "allowsTwo", "full", "writeQuota", "closeQuota", "failMove", "renameOnly", "unreadable"]) {
-  test("New script never creates an uncollectable blank with " + reason, async () => {
-    const m = setup(), locks = reason === "no locks" ? null : m.locks;
-    if (reason === "unreadable") m.hooks.beforeRead = () => { throw Error("unavailable"); };
-    else m.hooks[reason] = true;
-    const before = [...m.db], files = [...m.live];
-    const state = await newBlank(m, { locks });
-    assert.deepEqual(m.attempts, [], "no empty file even briefly in the scripts folder");
-    assert.equal(state.fresh, true);
-    assert.equal(state.blank, Doc.serialize(state.doc));
-    await newBlank(m, { locks, accept: false });
-    assert.deepEqual([...m.live], files);
-    assert.deepEqual([...m.db], before);
-    assert.equal(m.raw.get("draft:" + name), "draft");
-  });
-}
+test("New script opens without recovery and leaves every stored draft alone", async () => {
+  const m = setup(), before = [...m.db], files = [...m.live];
+  const state = await newBlank(m);
+  assert.deepEqual(m.attempts, [], "no empty file even briefly in the scripts folder");
+  assert.equal(state.fresh, true);
+  assert.equal(state.blank, Doc.serialize(state.doc));
+  assert.deepEqual([...m.live], files);
+  assert.deepEqual([...m.db], before);
+  assert.equal(m.raw.get("draft:" + name), "draft");
+});
 
 test("New script leaves older check files alone and out of Deleted scripts", async () => {
   const m = setup();

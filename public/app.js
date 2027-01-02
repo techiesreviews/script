@@ -4855,7 +4855,7 @@ function handleCall(call, ws = agent.ws) {
 const NO_SCRIPT = "No script is open in the editor. Open one with open_script (list_scripts gives the person's recent scripts), or ask the person to open one.";
 // Everything that stops another script from opening now, each one that holds: an agent's open waits for the person's
 // Open or Not now (asking), the script is shared, Restore or Discard waits (draft), the file changed on disk and waits
-// for a choice (conflict), or a script with no file has unsaved changes. Each caller picks them in its own order and
+// for a choice (conflict), or edits need a manual save. Each caller picks them in its own order and
 // says them in its own words: the agent's open_script, the agent's Open button and the new-script link.
 function openBlockers() {
   const open = !!state.doc;
@@ -4864,7 +4864,8 @@ function openBlockers() {
     sharing: !!together?.sharing,
     draft: open && !!state.pendingDraft,
     conflict: open && !!state.conflict,
-    unsaved: open && !state.handle && isDirty(),
+    // A new script can still save on the way out. wordsKept waits for that first file.
+    unsaved: open && !state.handle && (!state.blank || !!state.saveError) && isDirty(),
   };
 }
 function busyChoice(blockers = openBlockers()) {
@@ -4887,14 +4888,16 @@ async function scriptList() {
   return { open: state.doc ? displayName() : null, recent };
 }
 const OVERTAKEN = "Another script opened meanwhile. Try again.";
-const notKept = () => `The words in the script open now (${displayName()}) can't be saved, and the browser can't keep them. Ask the person to save it as a file first.`;
+function notKept() {
+  if (state.blank && state.saveError) return `The script open now (${displayName()}) is not saved yet. Ask the person to save it as a file first.`;
+  return `The words in the script open now (${displayName()}) can't be saved, and the browser can't keep them. Ask the person to save it as a file first.`;
+}
 async function openScript(args, by) {
   const blockers = openBlockers();
   if (blockers.asking) return { error: busyChoice(blockers) };
   if (blockers.sharing) return { error: "The person is sharing this script with others; opening another one would end that. Ask them to stop sharing first." };
   const busy = busyChoice(blockers);
   if (busy) return { error: busy };
-  // A script without a file can't be saved on the way out: leaving it would leave it only as a hidden draft.
   if (blockers.unsaved) return { error: `The script open now (${displayName()}) is not saved yet. Ask the person to save it first (Ctrl/Cmd+S).` };
   if (args.markdown != null) {
     const problem = scriptProblem(args.markdown);
