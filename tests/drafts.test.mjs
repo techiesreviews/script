@@ -1487,6 +1487,28 @@ test("a double click on New script opens one blank and the first edit creates on
   assert.equal(t.state.handle, null);
 });
 
+for (const detail of ["an ask", "a B-roll link"]) {
+  test("New script saves the previous script with only " + detail + " before opening another", async () => {
+    const w = browser();
+    w.browser = {
+      name: async n => n,
+      create: async (name, text) => { w.files.set(name, text); return { handle: t.script(name), modified: w.now }; },
+    };
+    w.renamed = (_, __, { place }) => place();
+    const t = w.tab();
+    t.box.browserSaving = true;
+    await t.box.newScript();
+    const key = t.box.scriptKey(), text = t.text();
+    if (detail === "an ask") t.state.asks.push(Doc.makeAsk(t.state.doc, { scope: "script", action: "voice", by: { id: "me" } }));
+    else t.box.brollLink = () => t.box.scriptKey() === key ? { name: "shots.md" } : null;
+    await t.box.newScript();
+    assert.equal(w.files.get("untitled-script.md"), text);
+    assert.notEqual(t.box.scriptKey(), key);
+    assert.equal(t.state.asks.length, 0);
+    assert.equal(t.state.handle, null);
+  });
+}
+
 for (const failure of ["blocked storage", "a partial first save", "a partial first save with no draft space"]) {
   test(failure + " keeps the edit and the option to save as a file", async () => {
     const blocked = failure === "blocked storage";

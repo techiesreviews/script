@@ -3375,7 +3375,7 @@ async function openSample() {
 }
 async function newScript() {
   // A new script still as it came is the new script: its title is selected again.
-  if (state.doc && state.blank && Doc.serialize(state.doc) === state.blank) { takeNumber(); return selectTitle(); }
+  if (state.doc && state.blank && !state.downloaded && !isDirty()) { takeNumber(); return selectTitle(); }
   if (making && making === askedSeq) return; // a double click: that script is being made
   const mine = making = takeNumber();
   try { await makeScript(mine); } finally { if (making === mine) making = 0; }
