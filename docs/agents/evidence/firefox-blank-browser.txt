@@ -1,19 +1,11 @@
-1 January 2027. Firefox 162.0 and Google Chrome 159.0.8154.112, each in a fresh profile with test scripts.
+2 January 2027. We tested this change locally in Firefox 162.0 and Google Chrome 159.0.8154.112. We used fresh profiles and test scripts.
 
-On f78d6c7, Firefox kept an untouched blank in the menu after switching scripts and reloading. Delete refused it. This happened with New script on the opening screen and in the script menu.
+We opened the demo, chose New script, typed nothing and reloaded. We opened the demo again. Only the demo appeared in the menu. Neither the scripts folder nor Deleted scripts held a new file.
 
-On 07e57a3, both buttons passed in both browsers. The opening screen ran at 1280 pixels wide and the script menu at 390. We opened a new script, switched to a saved script, reloaded and checked the menu and the browser's files. Firefox created no file for the blank. Chrome moved the blank to Deleted scripts. Three existing files, including one with the default title, kept exactly the same bytes.
+We tried New script on the opening screen at 1280 pixels wide and in the script menu at 390 pixels. We switched straight to a saved script, reloaded and checked the menu and both folders. Neither browser kept the untouched script. All older files kept exactly the same bytes, including an empty file and a script with the default name and title.
 
-We typed in another new script, waited for auto-save at 1280 pixels or switched immediately at 390, then reloaded and reopened the script. Both browsers saved the exact words once. An ask and a B-roll shot also survived switching and reopening.
+We typed a line in a new script and waited for auto-save at 1280 pixels. At 390 pixels we switched immediately. After a reload, both browsers had saved the exact words once. We also added an ask without typing a line. The ask survived switching and reloading. When we chose New script right after adding an ask, a fresh script opened and we could reopen the original with its ask.
 
-We simulated a failed first save after the browser created a file. The edit stayed on screen. Both attempts to switch named the script that could not open and offered Save as a file. Neither attempt created another file. Each manual save during the failure could leave another empty file. After the failure cleared, a manual save kept the words under a free name. Delete still refused to remove files without recovery.
+We opened New script in two tabs before editing either. Each showed untitled-script.md. We entered different words and added a different B-roll shot in each tab. After reloading, untitled-script.md and untitled-script-2.md each reopened with their own words and shot.
 
-In Chrome we also checked that a second tab's edits survived leaving the original blank. We simulated a blocked move, a failed write or close, and storage filling after the blank was created. A failed cleanup kept the file visible until Delete could move it safely.
-
-In Firefox we opened New script in two tabs before editing either. Each showed untitled-script.md. We entered different words and added a different shot in each tab. After reloading, untitled-script.md and untitled-script-2.md each reopened with their own words and shot.
-
-In Firefox we paused the first save, pressed Undo and let the save finish. The file matched the editor again. After another edit, the same file held the new words and there was no second file.
-
-In Firefox we made file creation fail. We clicked Save as a file, checked that the Markdown download matched the editor, switched scripts and reloaded. In one run the browser still held the draft and its ask. In another it held the draft, its B-roll link and the shot.
-
-In Firefox, new words typed after a download prevented switching until we saved those words too. We also let the browser keep an ask but refused to store it under the new file name. The editor kept the draft open. After we allowed the write and pressed Ctrl+S, we switched, reloaded and reopened the saved script with the same ask.
+In Chrome we also checked double clicks on New script, changing the title, Ctrl+S, Save as a file, leaving the page and opening a script while another was still loading.
